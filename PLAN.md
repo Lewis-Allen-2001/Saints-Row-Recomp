@@ -34,3 +34,6 @@ It stopped on a GPU control register (read during the CPU-interrupt handshake) h
 1. Each change targets one confirmed cause and states what the next run should show. If it doesn't, undo it rather than stack on it.
 2. After two failed attempts at the same problem, go back to the reference (Xenia) or add better logging, never a third guess.
 3. Keep `FINDINGS.md` up to date: what we learned, what was ruled out, which workarounds are active.
+
+**Status 2026-11-26:** step 3 main audit done (locks, kernel data imports, wait/sleep timing fixed). The loading
+stall (command-buffer objects run out) remains. Option 2 in progress: run the game in Xenia Canary as a reference.

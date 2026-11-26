@@ -94,3 +94,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
     really took ~15 ms. Expectation: the loader's loop gets much faster / the reset pattern changes.
   - Correctness (as Xenia): absolute (positive) timeouts were treated as "already expired"; sleeps were capped
     at 1 s. Both now handled properly.
+- Test 5 (19:26): timer fix confirmed — 900 frames in 60 s (was 600). Objects still run out.
+  The three worker threads stuck in "D3D wait for GPU" (devices 40013600/4000E500/40018680, GPU position 0)
+  are a consequence: they got object 00000000 and recorded into nothing.
+  Unimplemented calls in the log are network/XAM only (sockets, XUID, system version) — not threading/GPU.
+  **Step 3 result:** 3 real kernel bugs fixed (guest locks, data imports, timing), loading stall unchanged.
+  Moving to option 2: run the game in Xenia Canary and compare (does it load? what does its log show?).
