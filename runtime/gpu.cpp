@@ -759,7 +759,8 @@ PPC_FUNC(sub_82196600)
     // overwrites command lists that haven't been played yet. So hand out extra objects of our own, made
     // exactly like the game's (sub_82196500), from a ring big enough that one is never reused while busy.
     const uint32_t kCounter = 0x8370D788;
-    if ((int32_t)LD32(kCounter) >= 4)
+    extern bool g_noWorkarounds;
+    if ((int32_t)LD32(kCounter) >= 4 && !g_noWorkarounds)
     {
         static std::mutex s_m; static uint32_t s_extra[24] = {}; static uint32_t s_next = 0; static int s_logs = 0;
         std::lock_guard<std::mutex> lk(s_m);
@@ -779,6 +780,11 @@ PPC_FUNC(sub_82196600)
         if (s_logs++ < 20)
             Log(">> command-buffer objects ran out before the next frame: handing out extra object %08X (thread %lu)\n", obj, GetCurrentThreadId());
         if (obj) { ctx.r3.u64 = obj; return; }
+    }
+    if ((int32_t)LD32(kCounter) >= 4 && g_noWorkarounds)
+    {
+        static std::atomic<int> s_out{0};
+        if (s_out++ < 5) Log("!! command-buffer objects ran out before the next frame (workarounds off): game gets no object\n");
     }
     __imp__sub_82196600(ctx, base);
     static std::atomic<int> s_logs{0};

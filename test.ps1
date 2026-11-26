@@ -3,12 +3,14 @@
 #   .\test.ps1 -NoBuild         run again without building
 #   .\test.ps1 -NoPull          don't fetch Claude's latest changes from GitHub first
 #   .\test.ps1 -Seconds 90 -Press "10,14,20"
+#   .\test.ps1 -NoBuild -Extra "--no-workarounds"   pass extra options to the game
 # The summary goes to test_summary.txt (and the full log stays in runtime\build\saintsrow_log.txt).
 param(
   [int]$Seconds = 60,
   [string]$Press = "10,14,18,22,26",
   [switch]$NoBuild,
-  [switch]$NoPull
+  [switch]$NoPull,
+  [string]$Extra = ""
 )
 try {
 Set-Location $PSScriptRoot
@@ -29,7 +31,7 @@ if (-not $NoBuild) {
 Write-Host "== Running the game for $Seconds s (A pressed at $Press s). Keep your hands off the keyboard." -ForegroundColor Cyan
 Set-Location "$PSScriptRoot\runtime\build"
 $t = Get-Date
-$p = Start-Process -FilePath "$PSScriptRoot\runtime\build\SaintsRowPC.exe" -WorkingDirectory "$PSScriptRoot\runtime\build" -ArgumentList "--skip-videos","--autotest",$Seconds,"--press",$Press -PassThru
+$p = Start-Process -FilePath "$PSScriptRoot\runtime\build\SaintsRowPC.exe" -WorkingDirectory "$PSScriptRoot\runtime\build" -ArgumentList (@("--skip-videos","--autotest",$Seconds,"--press",$Press) + ($Extra -split ' ' | Where-Object { $_ })) -PassThru
 # safety net: the exe stops itself, but don't wait forever if it hangs on the way out
 if (-not $p.WaitForExit(($Seconds + 30) * 1000)) { Stop-Process -Id $p.Id -Force; $code = "killed (did not stop by itself)" }
 else { $code = $p.ExitCode }
@@ -40,7 +42,7 @@ Set-Location $PSScriptRoot
 # ---- summary ----
 $log = Get-Content "runtime\build\saintsrow_log.txt"
 $out = New-Object System.Collections.Generic.List[string]
-$out.Add("Saints Row test run - $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
+$out.Add("Saints Row test run - $(Get-Date -Format 'yyyy-MM-dd HH:mm')$(if ($Extra) { "  (options: $Extra)" })")
 $out.Add("")
 if ($log -match '^-- autotest finished') { $result = "OK: still running after $Seconds s (no crash)" }
 elseif ($log -match '^!! CRASH') { $result = "CRASHED" }
@@ -55,6 +57,8 @@ $out.Add("Frames:   $(if ($frames) { $frames.Matches[0].Groups[1].Value } else {
 $out.Add("GPU:      $(if ($gpu) { $gpu.Line.Trim() } else { 'no activity' })")
 $files = $log | Select-String 'open "([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Last 3
 $out.Add("Last files opened: $($files -join ', ')")
+$extraObjs = ($log | Select-String 'handing out extra object').Count
+$out.Add("Workaround: extra command-buffer objects handed out: $extraObjs (logged up to 20)")
 $presses = ($log | Select-String 'autotest: pressing A').Count
 $out.Add("A presses delivered to the game: $presses")
 $out.Add("")

@@ -331,6 +331,7 @@ static uint8_t* ReserveGuestMemory()
     return nullptr;
 }
 
+bool g_noWorkarounds = false;   // --no-workarounds: disable game-specific workarounds (see FINDINGS.md)
 int main(int argc, char** argv)
 {
     // keep the previous runs: saintsrow_log_1.txt = last run, _2 = the one before
@@ -352,6 +353,7 @@ int main(int argc, char** argv)
     {
         std::string a = argv[i];
         if (a == "--skip-videos") { g_skipVideos = true; Log("skip-videos mode: .bik files are hidden from the game\n"); }
+        else if (a == "--no-workarounds") { g_noWorkarounds = true; Log("workarounds OFF: running the game exactly as recompiled\n"); }
         else if (a == "--autotest" && i + 1 < argc) autotestSeconds = atoi(argv[++i]);
         else if (a == "--press" && i + 1 < argc)
         {
