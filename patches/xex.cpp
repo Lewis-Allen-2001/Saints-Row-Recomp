@@ -124,6 +124,11 @@ std::unordered_map<size_t, const char*> XboxKernelExports =
     #include "xbox/xboxkrnl_table.inc"
 };
 
+// Data imports found while loading (address of the import slot, ordinal, from xboxkrnl.exe?).
+// The recompiled runtime fills each slot with the address of the variable, like the Xbox loader does.
+struct XexVariableImport { uint32_t address; uint16_t ordinal; bool kernel; };
+std::vector<XexVariableImport> g_xexVariableImports;
+
 Image Xex2LoadImage(const uint8_t* data, size_t dataSize)
 {
     auto* header = reinterpret_cast<const Xex2Header*>(data);
@@ -332,7 +337,13 @@ Image Xex2LoadImage(const uint8_t* data, size_t dataSize)
                 auto originalData = originalThunk;
                 originalData->data = ByteSwap(originalData->data);
 
-                if (originalData->originalData.type != 0)
+                if (originalData->originalData.type == 0)
+                {
+                    // Data import (a kernel/XAM variable): the runtime must put the variable's address here.
+                    g_xexVariableImports.push_back({ descriptors[im].firstThunk, originalData->originalData.ordinal,
+                                                     stringTable[i] == "xboxkrnl.exe" });
+                }
+                else
                 {
                     uint32_t thunk[4] = { 0x00000060, 0x00000060, 0x00000060, 0x2000804E };
                     auto name = names->find(originalData->originalData.ordinal);

@@ -380,6 +380,7 @@ int main(int argc, char** argv)
     VirtualAlloc(g_base + img.base, img.size, MEM_COMMIT, PAGE_READWRITE);
     memcpy(g_base + img.base, img.data.get(), img.size);
     Log("loaded image: base 0x%zX size 0x%X entry 0x%zX\n", img.base, img.size, img.entry_point);
+    void ResolveVariableImports(); ResolveVariableImports();   // kernel_threads.cpp
 
     VirtualAlloc(g_base + PPC_IMAGE_BASE + PPC_IMAGE_SIZE, PPC_CODE_SIZE * 2, MEM_COMMIT, PAGE_READWRITE);
     FillFunctionTable();

@@ -32,6 +32,11 @@ if (Test-Path runtime\hooks.txt) {
     } else { Write-Host "WARNING: could not find sub_$h to hook" -ForegroundColor Yellow }
   }
 }
+# Keep XenonRecomp's XEX loader in step with our patched copy (only copy when it changed, to avoid rebuilds).
+$xexDst = "deps\XenonRecomp\XenonUtils\xex.cpp"
+if ((Test-Path $xexDst) -and ((Get-FileHash patches\xex.cpp).Hash -ne (Get-FileHash $xexDst).Hash)) {
+  Copy-Item -Force patches\xex.cpp $xexDst; Write-Host "updated the XEX loader from patches\xex.cpp"
+}
 cmake -S runtime -B runtime\build -G Ninja -DCMAKE_BUILD_TYPE=Release `
   -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER="$llvm\lld-link.exe"
 if ($LASTEXITCODE) { Write-Host "CMake configure failed" -ForegroundColor Red; exit 1 }

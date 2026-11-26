@@ -74,3 +74,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Test 1 result (19:08): stuck on "starting". Main thread waits forever in RtlEnterCriticalSection on 0xC1010000,
   whose header is not a lock (type 0, never set). With the old hidden locks the contents did not matter.
   Next: logging (rule 2) — reports entering an invalid lock, who initialised it (if anyone) and the memory there.
+- Cause found (test 2): the lock address comes from the import slot at 0x8200059C = kernel variable
+  **VdHSIOCalibrationLock** (ordinal 0x1C1). Our XEX loader never filled *data* imports (kernel variables);
+  the slot still held its import record (0x000101C1, read back as C1010000). The old hidden locks hid this.
+  **Change 2:** the loader records data imports; the runtime fills every one at start-up the way Xenia does
+  (VdHSIOCalibrationLock = initialised critical section, VdGpuClockInMHz = 500, XboxHardwareInfo, versions,
+  KeTimeStampBundle kept updated, object types, etc.) and logs each one ("data import ...").
+  build_exe.ps1 now copies patches/xex.cpp into deps when it changes.
+  Expectation: no hang on "starting"; also any other code that read a kernel variable now gets real data,
+  which may change loading behaviour.

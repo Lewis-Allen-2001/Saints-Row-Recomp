@@ -618,3 +618,74 @@ IMPL(KeSetAffinityThread)       // (KTHREAD*, affinity mask) -> previous mask
 IMPL(KeSetBasePriorityThread)   { ENTER(KeSetBasePriorityThread); RET(0); }
 IMPL(KeQueryBasePriorityThread) { ENTER(KeQueryBasePriorityThread); RET(0); }
 IMPL(KeSetDisableBoostThread)   { ENTER(KeSetDisableBoostThread); RET(0); }
+
+// ---------------- kernel data imports (variables), filled the way Xenia does ----------------
+// The XEX loader leaves each data-import slot holding its import record; the Xbox loader (and Xenia)
+// replace it with the address of the kernel's variable. Without this, game code that reads e.g.
+// VdHSIOCalibrationLock gets a garbage address.
+struct XexVariableImport { uint32_t address; uint16_t ordinal; bool kernel; };
+extern std::vector<XexVariableImport> g_xexVariableImports;   // patches/xex.cpp
+static uint32_t g_timeStampBundle = 0;
+static void StoreVersion(uint32_t a, uint16_t build) { ST16(a, 2); ST16(a + 2, 0); ST16(a + 4, build); ST16(a + 6, 0); }
+void ResolveVariableImports()
+{
+    std::unordered_map<uint32_t, uint32_t> made;   // ordinal(+0x10000 for xam) -> variable address
+    for (const auto& vi : g_xexVariableImports)
+    {
+        uint32_t key = vi.ordinal | (vi.kernel ? 0 : 0x10000);
+        uint32_t v = made[key];
+        const char* name = "unknown";
+        if (!v)
+        {
+            v = AllocSystem(0x1000);               // zeroed
+            if (vi.kernel) switch (vi.ordinal)
+            {
+            case 0x00C: name = "ExConsoleGameRegion"; ST16(v, 0xFFFF); break;
+            case 0x00E: name = "ExEventObjectType"; break;
+            case 0x012: name = "ExMutantObjectType"; break;
+            case 0x017: name = "ExSemaphoreObjectType"; break;
+            case 0x01B: name = "ExThreadObjectType"; break;
+            case 0x01C: name = "ExTimerObjectType"; break;
+            case 0x036: name = "IoCompletionObjectType"; break;
+            case 0x03A: name = "IoDeviceObjectType"; break;
+            case 0x03E: name = "IoFileObjectType"; break;
+            case 0x059: name = "KeDebugMonitorData"; break;
+            case 0x0AD: name = "KeTimeStampBundle"; g_timeStampBundle = v; break;
+            case 0x106: name = "ObDirectoryObjectType"; break;
+            case 0x112: name = "ObSymbolicLinkObjectType"; break;
+            case 0x156: name = "XboxHardwareInfo"; ST32(v, 0x20); GPtr(v)[4] = 6; break;
+            case 0x157: name = "XboxKrnlBaseVersion"; StoreVersion(v, 1888); break;
+            case 0x158: name = "XboxKrnlVersion"; StoreVersion(v, 1888); break;
+            case 0x193: name = "XexExecutableModuleHandle"; break;
+            case 0x1AE: name = "ExLoadedCommandLine"; strcpy((char*)GPtr(v), "\"default.xex\""); break;
+            case 0x1AF: name = "ExLoadedImageName"; break;
+            case 0x1BE: name = "VdGlobalDevice"; break;
+            case 0x1BF: name = "VdGlobalXamDevice"; break;
+            case 0x1C0: name = "VdGpuClockInMHz"; ST32(v, 500); break;
+            case 0x1C1: name = "VdHSIOCalibrationLock"; InitCS(v, 10000, 0); break;
+            case 0x266: name = "KeCertMonitorData"; break;
+            default: break;
+            }
+            made[key] = v;
+            Log("data import %s ordinal 0x%X (%s) at slot %08X -> %08X\n", vi.kernel ? "xboxkrnl" : "xam",
+                vi.ordinal, name, vi.address, v);
+            if (!strcmp(name, "unknown")) Log("!! data import ordinal 0x%X is not known: given an empty block\n", vi.ordinal);
+        }
+        ST32(vi.address, v);
+    }
+    if (g_xexVariableImports.empty()) Log("!! no data imports found: the XEX loader patch is not active\n");
+    if (g_timeStampBundle)
+        std::thread([] {   // KeTimeStampBundle: interrupt time, system time (100 ns), tick count (ms)
+            auto start = std::chrono::steady_clock::now();
+            for (;;)
+            {
+                uint64_t up100ns = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::steady_clock::now() - start).count() / 100;
+                FILETIME ft; GetSystemTimeAsFileTime(&ft);
+                ST64(g_timeStampBundle + 0, up100ns);
+                ST64(g_timeStampBundle + 8, ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime);
+                ST32(g_timeStampBundle + 16, (uint32_t)(up100ns / 10000));
+                Sleep(1);
+            }
+        }).detach();
+}
