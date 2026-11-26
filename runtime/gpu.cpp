@@ -493,7 +493,7 @@ static uint32_t ExecutePacket(auto&& read, uint32_t i, int depth)
             if ((g_drawDumps < 3 && g_draws > 200) || (g_drawDumps >= 3 && g_drawDumps < 6 && g_draws > 2000)) { DumpDraw(op, d, count); g_drawDumps++; }
             break;
         case 0x10:                                                   // NOP - VdSwap's end-of-frame marker
-            if (count >= 2 && d(0) == SWAP_MAGIC) { RendererSwap(); PresentFrame(g_frameTextures, ++g_presented, g_draws); g_frameTextures.clear(); }
+            if (count >= 4 && d(0) == SWAP_MAGIC) { RendererSwap(d(1), d(2), d(3)); PresentFrame(g_frameTextures, ++g_presented, g_draws); g_frameTextures.clear(); }
             break;
         case 0x2D:                                                   // SET_CONSTANT
         {
@@ -682,7 +682,20 @@ IMPL(VdSwap)   // (u32* buffer[64 dwords reserved for the swap packet], ...)
 {
     ENTER(VdSwap);
     // The kernel fills the reserved space with its swap packet; we place a 64-dword NOP there.
-    if (ctx.r3.u32) { ST32(ctx.r3.u32, 0xC03E1000); ST32(ctx.r3.u32 + 4, SWAP_MAGIC); for (int k = 2; k < 64; k++) ST32(ctx.r3.u32 + k * 4, 0); }
+    // r4 = the front buffer's texture fetch constant (6 dwords): its base address is the finished frame.
+    // The NOP carries: SWAP_MAGIC, front buffer physical address, width, height (for the renderer).
+    uint32_t fbAddr = 0, fbW = 0, fbH = 0;
+    if (ctx.r4.u32)
+    {
+        uint32_t d1 = LD32(ctx.r4.u32 + 4), d2 = LD32(ctx.r4.u32 + 8);
+        fbAddr = (d1 & 0xFFFFF000u) & 0x1FFFFFFFu; fbW = (d2 & 0x1FFF) + 1; fbH = ((d2 >> 13) & 0x1FFF) + 1;
+    }
+    if (ctx.r3.u32)
+    {
+        ST32(ctx.r3.u32, 0xC03E1000); ST32(ctx.r3.u32 + 4, SWAP_MAGIC);
+        ST32(ctx.r3.u32 + 8, fbAddr); ST32(ctx.r3.u32 + 12, fbW); ST32(ctx.r3.u32 + 16, fbH);
+        for (int k = 5; k < 64; k++) ST32(ctx.r3.u32 + k * 4, 0);
+    }
     uint32_t f = ++g_swapCount;
     if (f == 1 || f % 300 == 0) Log(">> VdSwap: game presented frame %u\n", f);
     // Present at TV rate: wait for the next 60 Hz slot (the real kernel syncs swaps to vblank).

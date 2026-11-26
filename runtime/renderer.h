@@ -21,5 +21,5 @@ struct XeShaderCode { uint64_t hash; const std::vector<uint32_t>* words; };
 bool RendererEnabled();                       // false when --no-renderer is given or start-up failed
 void RendererSetDisabled();                   // --no-renderer
 void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vs, XeShaderCode ps);
-void RendererSwap();                          // end of frame (VdSwap)
+void RendererSwap(uint32_t frontBuffer, uint32_t width, uint32_t height);   // end of frame (VdSwap): show this image
 void RendererStatus(char* buf, size_t n);     // one line for the window title / log

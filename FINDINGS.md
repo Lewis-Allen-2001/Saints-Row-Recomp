@@ -265,3 +265,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   base + format, RB_SURFACE_INFO pitch/MSAA); resolve = copy the rect into a host texture keyed by the guest
   destination address (RB_COPY_DEST_BASE / _PITCH / _INFO); texture fetches of that address use it; present the
   texture the game swaps to (VdSwap front buffer) instead of the single scene target.
+- **6c part 2 (21:30): render targets + resolves.**
+  - Colour target per (RB_COLOR_INFO base, RB_SURFACE_INFO pitch), RGBA16F, size = max(pitch, scissor BR x) x
+    scissor BR y; depth target per (RB_DEPTH_INFO base, size). Viewport/NDC and scissor use the target size.
+  - Resolve (RB_MODECONTROL 6): source = RB_COLOR_INFO/COLOR1-3 by RB_COPY_CONTROL bits 0-2; commands 0/1 copy
+    (RB_COPY_DEST_PITCH width/height) into a host image keyed by RB_COPY_DEST_BASE; texture fetches of that
+    address use it. Colour clear (bit 8, RB_COLOR_CLEAR ARGB) and depth clear (bit 9) applied to the source.
+  - VdSwap passes the front buffer (fetch constant at r4) in the swap packet; the swap blits that resolved image
+    to the window (fallback: last drawn target). Log: ">> renderer targets: ..." every 300 frames.
+  - Not yet: EDRAM aliasing, write-back to guest memory, depth resolves, MSAA, texture sign/gamma.
