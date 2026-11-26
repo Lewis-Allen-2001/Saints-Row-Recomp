@@ -28,7 +28,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 
 ## Open problem (plan step 2)
 
-- **Loading runs out of command-buffer objects.** The counter at 0x8370D788 allows 3 hand-outs per frame and is reset by the present callback `sub_8223C6D0` (called from `sub_8263DE08`). During loading the loader thread starts a new stage before a frame is presented. Next: the loading timeline (dumped at the first run-out) shows the order of slot resets, hand-outs, main-thread frames and presents.
+- **Loading runs out of command-buffer objects.** The counter at 0x8370D788 allows 3 hand-outs per frame and is reset by the frame callback `sub_8223C6D0`, which the present routine `sub_8263DE08` calls through shared frame context 0x828399E0 +100.
+  - Loading timeline (2026-11-26): during loading the main thread presents about every 15 ms (24 presents in the 250-event window), and the loader thread resets its 6 slots between frames. The first stage that records (17,025 ms) takes objects 2, 3, 4; the next stage gets none.
+  - The callback never runs during loading: `sub_82184260` -> `sub_8263D8D8` clears the frame context (`memset` 176 bytes, +100 included) when loading starts, and only the normal game loop (`sub_82185498` -> `sub_8223CF30`) sets it again. So in the game's own design the counter is not reset while loading.
+  - So on a real Xbox the loader must not need more than 3 objects during loading. Our run does, probably because of timing or scheduling in our kernel layer (plan step 3). Three theories so far failed (extra objects, waiting for a frame, switching sets); per rule 2, next is the reference.
 
 - Repeatable crash (3 of 3 runs, about 18 s): `sub_825DF708` reads past the end of guest memory while walking command-buffer records; one record's callback is null. Expected to be a consequence of the corruption below; re-test after the audit fixes.
 
