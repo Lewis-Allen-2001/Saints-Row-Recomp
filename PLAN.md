@@ -37,3 +37,6 @@ It stopped on a GPU control register (read during the CPU-interrupt handshake) h
 
 **Status 2026-11-26:** step 3 main audit done (locks, kernel data imports, wait/sleep timing fixed). The loading
 stall (command-buffer objects run out) remains. Option 2 in progress: run the game in Xenia Canary as a reference.
+
+**Status 2026-11-26 20:11:** the "objects ran out" stall is fixed (threads had no thread id in their KTHREAD).
+Starting a game now loads past the city stream. Step 5 (get in-game) in progress.

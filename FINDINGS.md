@@ -180,3 +180,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   **Change 6:** KTHREAD+0x14C = thread id and +0x150 = start address (as Xenia), unique ids for our own
   threads (main / GPU interrupt / audio from 0x100); KTHREAD blocks enlarged to a page.
   Expectation: the callback lands in context 0 and survives; "ran out" disappears after the 2nd press.
+- **Test 13 (20:11, thread-id fix, `-Press "10,14"`): FIXED.** 0 errors, no "ran out", no null call.
+  GPU: 64.7 M packets, 3.6 M draws, 2203 swaps (was ~0 useful work after the press). 2100 frames.
+  Loading now goes past sr_city_stream into initial_population_files.vpp_xbox2 (furthest yet).
+  At 55 s the main thread waits on an event inside loading code (sub_82250C28 <- sub_821FFAF0), set 291
+  times by worker thread 3 — still progressing. Next: longer run to see where loading ends up.
