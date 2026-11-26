@@ -154,3 +154,17 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   (sub_82185498). So the callback is installed once and cleared 3.2 s later on purpose.
   Yet when city loading starts the counter is at 1, so *something else* resets it. **Logging:** second
   hardware watchpoint (DR1) on the counter 0x8370D788; every write logged with value and game stack.
+- **Test 12 (20:02, counter watchpoint) — who resets the counter:** thread 13 (start 82186AF0, created once by
+  sub_82186F08) = boot loading-screen thread. It presents every 30 ms (sub_8263DE08 -> callback 8223C6D0 ->
+  8223C5E8 writes counter = 1) until flag byte 0x8370DA95 is set (by sub_821FF480), then exits — before the
+  first press. After that nothing resets the counter; city loading (2nd press) runs it 1 -> 7 and out.
+  Ruled out: sub_82186C10 never returns non-zero (the `li r3,1` lines are arguments to sub_8262FFE0), so the
+  top level is not re-run and thread 13 is never re-created.
+  **An empty object is not a designed path:** with object 0 the game reads +152/+164/+176 from address 0 and
+  calls through it (825D9C94..825D9CC4) with no check. On a real Xbox address 0 is unmapped -> crash. Our
+  runtime returns zeros and skips the call (stall); Xenia likely crashes here (its log does not say).
+  So on hardware the hand-out must not run dry at this point: the difference is upstream.
+  Lead: sub_82196660 (slot reset, called only by the loader thread sub_82188FB8 each pass) resets slots, calls
+  sub_8263DC28 / sub_8263DCF0 on the loader's device (+5432) and switches the thread's TLS frame context
+  (+7720 = 0x828399E0, +7716, +7696, device +7688). Next: read sub_82188FB8's loop and 8263DC28/8263DCF0 to
+  see how the loader expects objects to be recycled per pass.
