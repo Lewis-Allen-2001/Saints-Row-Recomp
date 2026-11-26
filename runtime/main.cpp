@@ -248,6 +248,10 @@ void SetupGuestThread(PPCContext& ctx, uint32_t stackSize, uint32_t kthread)
     memcpy(GPtr(tls), GPtr(kTlsInit), kTlsData);
     uint32_t thread = kthread ? kthread : AllocSystem(0x1000);
     if (!kthread) GPtr(thread)[0] = 6;
+    // Threads we create ourselves (main, GPU interrupt, audio) need a unique id at KTHREAD+0x14C too
+    // (ExCreateThread threads already have theirs: 1, 2, 3, ...).
+    static std::atomic<uint32_t> s_ownIds{0x100};
+    if (!LD32(thread + 0x14C)) ST32(thread + 0x14C, s_ownIds++);
     t_kthread = thread;
     ST32(pcr + 0x00, tls);
     ST32(pcr + 0x70, stack + stackSize);

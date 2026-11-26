@@ -168,3 +168,15 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   sub_8263DC28 / sub_8263DCF0 on the loader's device (+5432) and switches the thread's TLS frame context
   (+7720 = 0x828399E0, +7716, +7696, device +7688). Next: read sub_82188FB8's loop and 8263DC28/8263DCF0 to
   see how the loader expects objects to be recycled per pass.
+- **Cause found (static analysis, 20:10): every thread had thread id 0.** The game's "current thread"
+  (sub_827166C0) = *(*(PCR+0x100) + 0x14C) = KTHREAD.thread_id. Our KTHREADs were zeroed blocks, so every
+  thread had id 0. Consequences:
+  - sub_8263D818 ("frame context for this thread": owner thread at 0x83710344 -> its own context, other
+    threads -> context 0) saw "current 0 == owner 0" on every thread, so the intro's sub_8223CF30 installed
+    the counter-reset callback into context 1 instead of context 0. The later copy context 0 -> context 1
+    (sub_82186F08) then wiped it, instead of carrying it over. No reset during city loading -> objects run
+    out -> empty object -> null call (real Xbox would crash; Xenia's crash at the same step fits).
+  - sub_82637670 (matches the current thread against a table) could not tell threads apart either.
+  **Change 6:** KTHREAD+0x14C = thread id and +0x150 = start address (as Xenia), unique ids for our own
+  threads (main / GPU interrupt / audio from 0x100); KTHREAD blocks enlarged to a page.
+  Expectation: the callback lands in context 0 and survives; "ran out" disappears after the 2nd press.

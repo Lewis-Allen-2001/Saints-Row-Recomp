@@ -623,7 +623,11 @@ IMPL(ExCreateThread)   // (u32* handle, stackSize, u32* threadId, xapiStartup, s
     auto* ts = new ThreadStart{};
     ts->xapi = ctx.r6.u32; ts->start = ctx.r7.u32; ts->param = ctx.r8.u32; ts->stackSize = ctx.r4.u32;
     ts->id = g_threadIds++;
-    ts->kthread = AllocSystem(0x200); GPtr(ts->kthread)[0] = 6;
+    ts->kthread = AllocSystem(0x1000); GPtr(ts->kthread)[0] = 6;
+    // KTHREAD+0x14C = thread id, +0x150 = start address (as Xenia). The game identifies threads by
+    // KTHREAD+0x14C (sub_827166C0 "current thread"); with 0 everywhere every thread looked identical.
+    ST32(ts->kthread + 0x14C, ts->id);
+    ST32(ts->kthread + 0x150, ts->start);
     uint32_t h;
     {
         std::lock_guard<std::mutex> lk(g_km);
