@@ -119,3 +119,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   exactly where Xenia Canary crashed. Earlier labels "loading loop"/"main game loop" were wrong.
 - Next test (logging only, rule 2): `.\test.ps1 -Press none` + log when the menu loop starts/returns.
   Expectation: with no presses the menu loop never returns and objects never run out.
+- **Test 7 (19:43, `-Press none`): healthy.** 3300 frames in 60 s (55 fps), 0 errors, 3.2 M GPU packets,
+  318 k draws, 3455 swaps; the game plays its attract-mode videos. Objects never run out.
+  sub_82185498 returned after ~2.6 s even with no presses, so it is an early intro phase, not the menus
+  (label corrected: the in-game loop sub_82186C10 also runs the menus/attract mode).
+  **Conclusion:** the "loading stall" only happens after the A presses — i.e. when starting a game, the same
+  step where Xenia Canary crashed. Start-up and front-end loading work. Next: find which press triggers it.
