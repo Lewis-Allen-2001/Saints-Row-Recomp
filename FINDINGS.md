@@ -6,7 +6,6 @@ What we have learned about the game and our runtime, what was ruled out, and whi
 
 | Where | What it does | Why it exists |
 | --- | --- | --- |
-| `runtime/gpu.cpp`, hook on `sub_82196600` | When the game's 8 command-buffer objects are all handed out for the frame, hands out extra objects of our own (ring of 24), built like `sub_82196500` builds them | During loading the loader thread records several stages before a frame is presented, so the per-frame counter (0x8370D788, reset by the present callback `sub_8223C6D0`) runs out and recording hangs on a null object |
 | `runtime/gpu.cpp`, hook on `sub_825DA380` | Checks the shader-constant lists before upload and logs empty/looping blocks | Diagnostic from the mirror bug; probably removable |
 | `runtime/main.cpp`, `GuestIndirectCall` | Skips calls through invalid function pointers (0, 0xFFFFFFFF, 0x0BADF00D) instead of crashing | Keeps runs alive while the causes are found |
 
@@ -29,6 +28,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 
 ## Open problem (plan step 2)
 
+- **Loading runs out of command-buffer objects.** The counter at 0x8370D788 allows 3 hand-outs per frame and is reset by the present callback `sub_8223C6D0` (called from `sub_8263DE08`). During loading the loader thread starts a new stage before a frame is presented. Next: the loading timeline (dumped at the first run-out) shows the order of slot resets, hand-outs, main-thread frames and presents.
+
 - Repeatable crash (3 of 3 runs, about 18 s): `sub_825DF708` reads past the end of guest memory while walking command-buffer records; one record's callback is null. Expected to be a consequence of the corruption below; re-test after the audit fixes.
 
 - GPU control registers (scratch address `0x1DD`, scratch mask `0x1DC`, scratch regs `0x578+`, `0xA31`) end up holding floating-point shader data. The CPU-interrupt handshake (`sub_825D3A80`: scratch writes, `WAIT_REG_MEM`, `INTERRUPT`, `WAIT_REG_MEM`, reset to `0x0BADF00D`) then times out. Suspect: a packet handler in `gpu.cpp` writing constants to the wrong register index, or a misparsed packet length.
@@ -44,6 +45,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - **Ring buffer:** stops at the write pointer even if a packet overshoots.
 
 ## Ruled out
+- **Handing out extra command-buffer objects** when the game's 8 run out (removed 2026-11-26). A/B: with it on, 4 of 4 runs crashed at about 18 s (null function pointer at 0x821902D8, then `sub_82190268` / `sub_825DF708`); with `--no-workarounds`, no crash but loading stalls. The game ties each object to its table position, so made-up objects break it.
 
 - Physical allocations failing (none fail; `MmAllocatePhysicalMemoryEx` logs failures).
 - Reusing the other set of 4 command-buffer objects early (overwrites command lists not yet played; caused register corruption).

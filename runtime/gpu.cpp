@@ -35,6 +35,26 @@ static constexpr uint32_t REG_SCRATCH_UMSK = 0x01DC, REG_SCRATCH_ADDR = 0x01DD, 
 static inline uint32_t Phys(uint32_t p) { return 0xA0000000u + (p & 0x1FFFFFFFu); }   // physical -> our guest view
 
 static uint32_t g_regs[0x8000];
+// Timeline of loading events (object hand-outs, slot resets, frames, presents): the last 250 are kept
+// and written to the log when the game first runs out of command-buffer objects.
+static std::mutex g_tlMutex; static std::deque<std::string> g_tl;
+static void Timeline(const char* fmt, ...)
+{
+    static auto t0 = std::chrono::steady_clock::now();
+    long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    char b[200]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    char line[260]; snprintf(line, sizeof line, "%7lld ms  host thread %-6lu %s", ms, GetCurrentThreadId(), b);
+    std::lock_guard<std::mutex> lk(g_tlMutex);
+    g_tl.push_back(line); if (g_tl.size() > 250) g_tl.pop_front();
+}
+static void DumpTimeline(const char* why)
+{
+    static std::atomic<int> s_dumps{0}; if (s_dumps++ >= 1) return;
+    std::lock_guard<std::mutex> lk(g_tlMutex);
+    Log("-- loading timeline (last %zu events) - %s:\n", g_tl.size(), why);
+    for (auto& l : g_tl) Log("TL %s\n", l.c_str());
+}
+
 // Short history of GPU <-> CPU interrupt handshake events, dumped when a GPU wait times out.
 static std::mutex g_trMutex; static std::deque<std::string> g_trace;
 static void GpuTrace(const char* fmt, ...)
@@ -752,41 +772,20 @@ extern "C" PPC_FUNC(__imp__sub_82196600);
 PPC_FUNC(sub_82196600)
 {
     uint32_t slot = ctx.r31.u32, lr = (uint32_t)ctx.lr;
-    // The game allows 3 of these per frame: the per-frame callback (sub_8223C6D0, run when a frame is
+    // The game allows 3 of these per frame; the per-frame callback (sub_8223C6D0, run when a frame is
     // presented) sets the counter back to 1 and flips to the other set of 4 objects. During loading the
-    // loader thread records several stages before a frame is presented, so the counter runs out, the game
-    // gets no object and recording hangs. Waiting doesn't help (no frame comes) and reusing the other set
-    // overwrites command lists that haven't been played yet. So hand out extra objects of our own, made
-    // exactly like the game's (sub_82196500), from a ring big enough that one is never reused while busy.
+    // counter runs out and recording hangs. (An earlier workaround handed out extra objects of our own;
+    // A/B runs showed it causes a crash at ~18 s, so it was removed. See FINDINGS.md.)
     const uint32_t kCounter = 0x8370D788;
-    extern bool g_noWorkarounds;
-    if ((int32_t)LD32(kCounter) >= 4 && !g_noWorkarounds)
-    {
-        static std::mutex s_m; static uint32_t s_extra[24] = {}; static uint32_t s_next = 0; static int s_logs = 0;
-        std::lock_guard<std::mutex> lk(s_m);
-        uint32_t& obj = s_extra[s_next++ % 24];
-        if (!obj)
-        {
-            const uint32_t kSize = 0x160000;
-            uint32_t o = g_virtualRegion.Alloc(184, 16), buf = g_physicalRegion.Alloc(kSize, 0x10000);
-            if (o && buf)
-            {
-                memset(GPtr(o), 0, 184);
-                ST32(o + 0, 0x00100009); ST32(o + 4, 1); ST32(o + 20, 0xFFFF0000);
-                ST32(o + 152, buf); ST32(o + 156, kSize);
-                obj = o;
-            }
-        }
-        if (s_logs++ < 20)
-            Log(">> command-buffer objects ran out before the next frame: handing out extra object %08X (thread %lu)\n", obj, GetCurrentThreadId());
-        if (obj) { ctx.r3.u64 = obj; return; }
-    }
-    if ((int32_t)LD32(kCounter) >= 4 && g_noWorkarounds)
+    uint32_t before = LD32(kCounter);
+    if ((int32_t)before >= 4)
     {
         static std::atomic<int> s_out{0};
-        if (s_out++ < 5) Log("!! command-buffer objects ran out before the next frame (workarounds off): game gets no object\n");
+        if (s_out++ < 5) Log("!! command-buffer objects ran out before the next frame: game gets no object\n");
     }
     __imp__sub_82196600(ctx, base);
+    Timeline("hand out object %08X to slot %08X (counter %u -> %u, set %u)", ctx.r3.u32, slot, before, LD32(kCounter), LD32(0x8370D78C));
+    if ((int32_t)before >= 4) DumpTimeline("objects ran out");
     static std::atomic<int> s_logs{0};
     if (s_logs++ < 40)
         Log(">> hand out command-buffer object %08X to slot %08X (counter now %u, frame set %u, thread %lu, called from %08X)\n",
@@ -799,6 +798,7 @@ PPC_FUNC(sub_82196738)
     if (s_logs++ < 40)
         Log(">> reset slot %08X (had object %08X, busy %u) thread %lu, called from %08X\n",
             ctx.r3.u32, LD32(ctx.r3.u32 + 5436), GPtr(ctx.r3.u32)[5449], GetCurrentThreadId(), (uint32_t)ctx.lr);
+    Timeline("reset slot %08X (had object %08X), from %08X", ctx.r3.u32, LD32(ctx.r3.u32 + 5436), (uint32_t)ctx.lr);
     __imp__sub_82196738(ctx, base);
 }
 extern "C" PPC_FUNC(__imp__sub_8223CF30);
@@ -816,7 +816,9 @@ PPC_FUNC(sub_8223C6D0)
 {
     static std::atomic<int> s_logs{0};
     if (s_logs++ < 15) Log(">> frame callback (sub_8223C6D0): object counter reset (thread %lu)\n", GetCurrentThreadId());
+    uint32_t before = LD32(0x8370D788);
     __imp__sub_8223C6D0(ctx, base);
+    Timeline("frame callback: counter %u -> %u, set now %u", before, LD32(0x8370D788), LD32(0x8370D78C));
 }
 extern "C" PPC_FUNC(__imp__sub_8263DE08);
 PPC_FUNC(sub_8263DE08)
@@ -830,5 +832,16 @@ PPC_FUNC(sub_8263DE08)
         Log(">> present (sub_8263DE08) on thread %lu: context %08X, frame callback (+100) %08X\n",
             GetCurrentThreadId(), c, c ? LD32(c + 100) : 0);
     }
+    Timeline("present start (loader-done flag %u)", GPtr(0x829D4F4C)[0]);
     __imp__sub_8263DE08(ctx, base);
+    Timeline("present end");
+}
+
+// Main thread's frame during loading (sub_821887D0, called from the loading loop sub_821888C0).
+extern "C" PPC_FUNC(__imp__sub_821887D0);
+PPC_FUNC(sub_821887D0)
+{
+    Timeline("main frame start (loader-done flag %u)", GPtr(0x829D4F4C)[0]);
+    __imp__sub_821887D0(ctx, base);
+    Timeline("main frame end");
 }
