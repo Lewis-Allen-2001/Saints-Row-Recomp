@@ -18,8 +18,15 @@ $ErrorActionPreference = "Continue"
 
 if (-not $NoPull -and (Test-Path .git)) {
   Write-Host "== Getting the latest changes from GitHub" -ForegroundColor Cyan
+  $before = git rev-parse HEAD:test.ps1
   git pull --ff-only
   if ($LASTEXITCODE) { Write-Host "git pull failed (see above). Tell Claude 'done', or run again with -NoPull." -ForegroundColor Red; exit 1 }
+  if ((git rev-parse HEAD:test.ps1) -ne $before) {
+    # this script itself was updated: run the new version so new options work this time
+    Write-Host "== test.ps1 was updated - restarting it" -ForegroundColor Cyan
+    & $PSCommandPath @PSBoundParameters -NoPull
+    exit $LASTEXITCODE
+  }
 }
 
 if (-not $NoBuild) {
