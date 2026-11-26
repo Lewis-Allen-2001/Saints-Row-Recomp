@@ -598,9 +598,9 @@ XenosTranslation Translator::Run()
     h += "    } while (false);\n";
     if (!ps_) h += "    xe_pos.xyz = xe_pos.xyz * xe_ndc_scale.xyz + xe_ndc_offset.xyz * xe_pos.w;\n";
     else h += "    if (xe_flags.x & 8u) { uint af = xe_flags.x & 7u; float al = xe_color[0].a, rf = xe_alpha_ref.x;\n"
-              "        bool pass = af == 1u ? al < rf : af == 2u ? al == rf : af == 3u ? al <= rf : af == 4u ? al > rf :\n"
+              "        bool xe_pass = af == 1u ? al < rf : af == 2u ? al == rf : af == 3u ? al <= rf : af == 4u ? al > rf :\n"
               "                    af == 5u ? al != rf : af == 6u ? al >= rf : af == 7u;\n"
-              "        if (!pass) discard; }\n";
+              "        if (!xe_pass) discard; }\n";
     h += "}\n";
     out_.hlsl = h;
     out_.ok = true;

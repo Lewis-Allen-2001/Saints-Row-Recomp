@@ -228,3 +228,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   Skipped: resolves (RB_MODECONTROL 6), immediate indices, 3D/cube textures, other render targets, culling.
   The log reports ">> renderer: frame N, draws, drawn, skipped (by reason) ..." every 300 frames.
   Checked here with a Windows syntax check (clang --target=x86_64-w64-mingw32 + MinGW-w64 headers + libc++ 18).
+- 6c test 1 (21:00): renderer started (D3D12 OK) but drew 0 of 143,880 draws: every pixel shader failed to
+  compile — the alpha-test epilogue used a variable named `pass`, a reserved word in HLSL. Renamed to
+  xe_pass. Rule from now on: after any translator change, run `.\test.ps1 -ShaderCheck` before a game run
+  (the epilogue was added after the last shader check, so it was never compiled).
+  Also seen: 1 draw per frame skipped as a resolve (RB_MODECONTROL copy) — expected for now.
