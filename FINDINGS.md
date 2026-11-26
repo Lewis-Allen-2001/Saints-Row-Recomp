@@ -296,3 +296,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   y0 = 0-7, x1 = 24-31, y1 = 16-23; dword 1 = DXT-style 2-bit indices, 4-step blend) -> R = x, G = y.
   If the skin is still wrong next: texture sign (fetch dword 0 sign_x..w bits 2-9: signed formats)
   and gamma are the next suspects.
+- 6c part 2 test 4 (21:41): with CTX1 the face shows detail and shading; still pale / slightly see-through,
+  whole image hazy. **Changes (standard Xenos behaviour, as Xenia):**
+  - texture sign per channel (fetch dword 0 bits 2-9: unsigned / signed / biased *2-1 / gamma -> linear),
+    passed per slot in XeSystem.xe_tex_sign and applied after every sample (remapped through the CPU swizzle);
+  - gamma render target (RB_COLOR_INFO format 1 = 8_8_8_8_GAMMA): pixel shader converts linear -> gamma;
+  - culling: PA_SU_SC_MODE_CNTL bits 0/1 cull front/back, bit 2 face (0 = CCW front); off for rectangle lists.
+  Translator changed -> shader check first.

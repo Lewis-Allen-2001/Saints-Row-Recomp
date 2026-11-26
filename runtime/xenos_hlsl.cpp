@@ -443,12 +443,15 @@ void Translator::EmitTextureFetch(const uint32_t* i)
     case 0: case 1:
         if (denorm) Line(Fmt("{ float tw, th; xe_tex%u.GetDimensions(tw, th); tc.xy /= float2(tw, th); }", slot));
         Line(Fmt("float4 f = xe_tex%u.%s(xe_samp%u, tc.xy%s);", slot, sample, slot, lod));
+        Line(Fmt("f = XeTexSign(f, %uu);", slot));
         break;
     case 2:
         Line(Fmt("float4 f = xe_tex3d%u.%s(xe_samp%u, tc%s);", slot, sample, slot, lod));
+        Line(Fmt("f = XeTexSign(f, %uu);", slot));
         break;
     default:
         Line(Fmt("float4 f = xe_texcube%u.%s(xe_samp%u, XeCubeDir(tc)%s);", slot, sample, slot, lod));
+        Line(Fmt("f = XeTexSign(f, %uu);", slot));
         break;
     }
     for (int c = 0; c < 4; c++)
@@ -468,8 +471,25 @@ const char* kPrologue = R"(// Generated from Xbox 360 shader microcode by the Sa
 cbuffer XeFloatConsts : register(b0) { float4 c[256]; };
 cbuffer XeBoolLoopConsts : register(b1) { uint4 xe_bool[2]; uint4 xe_loop[8]; };
 cbuffer XeFetchConsts : register(b2) { uint4 xe_fetch[48]; };
-cbuffer XeSystem : register(b3) { float4 xe_ndc_scale; float4 xe_ndc_offset; uint4 xe_flags; float4 xe_alpha_ref; };
-// xe_flags.x: alpha test (bits 0-2 function, bit 3 enable)
+cbuffer XeSystem : register(b3) { float4 xe_ndc_scale; float4 xe_ndc_offset; uint4 xe_flags; float4 xe_alpha_ref; uint4 xe_tex_sign[2]; };
+// xe_flags.x: alpha test (bits 0-2 function, bit 3 enable); xe_flags.y bit 0: colour target 0 is a gamma target
+// xe_tex_sign: per texture slot 8 bits = 2 bits per channel (0 unsigned, 1 signed, 2 biased *2-1, 3 gamma)
+float XeGammaToLinear(float v) { return pow(saturate(v), 2.2); }
+float XeLinearToGamma(float v) { return pow(saturate(v), 1.0 / 2.2); }
+float XeSignChannel(float v, uint m)
+{
+    if (m == 1u) { float b = round(v * 255.0); if (b > 127.5) b -= 256.0; return max(b / 127.0, -1.0); }
+    if (m == 2u) return v * 2.0 - 1.0;
+    if (m == 3u) return XeGammaToLinear(v);
+    return v;
+}
+float4 XeTexSign(float4 f, uint slot)
+{
+    uint bits = (xe_tex_sign[slot >> 4][(slot >> 2) & 3] >> ((slot & 3) * 8)) & 0xFFu;
+    if (bits == 0u) return f;
+    return float4(XeSignChannel(f.x, bits & 3u), XeSignChannel(f.y, (bits >> 2) & 3u),
+                  XeSignChannel(f.z, (bits >> 4) & 3u), XeSignChannel(f.w, (bits >> 6) & 3u));
+}
 
 bool XeBool(uint i) { return ((xe_bool[i >> 7][(i >> 5) & 3] >> (i & 31)) & 1) != 0; }
 uint XeFetchDword(uint i) { return xe_fetch[i >> 2][i & 3]; }
@@ -597,7 +617,8 @@ XenosTranslation Translator::Run()
     h += body_;
     h += "    } while (false);\n";
     if (!ps_) h += "    xe_pos.xyz = xe_pos.xyz * xe_ndc_scale.xyz + xe_ndc_offset.xyz * xe_pos.w;\n";
-    else h += "    if (xe_flags.x & 8u) { uint af = xe_flags.x & 7u; float al = xe_color[0].a, rf = xe_alpha_ref.x;\n"
+    else h += "    if (xe_flags.y & 1u) xe_color[0].rgb = float3(XeLinearToGamma(xe_color[0].r), XeLinearToGamma(xe_color[0].g), XeLinearToGamma(xe_color[0].b));\n"
+              "    if (xe_flags.x & 8u) { uint af = xe_flags.x & 7u; float al = xe_color[0].a, rf = xe_alpha_ref.x;\n"
               "        bool xe_pass = af == 1u ? al < rf : af == 2u ? al == rf : af == 3u ? al <= rf : af == 4u ? al > rf :\n"
               "                    af == 5u ? al != rf : af == 6u ? al >= rf : af == 7u;\n"
               "        if (!xe_pass) discard; }\n";

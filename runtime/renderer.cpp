@@ -356,10 +356,11 @@ D3D12_BLEND_OP XeBlendOp(uint32_t o)
 }
 
 ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t psHash, D3D12_PRIMITIVE_TOPOLOGY_TYPE topo,
-                            bool rect, uint32_t blend, uint32_t depthCtl, uint32_t colorMask)
+                            bool rect, uint32_t blend, uint32_t depthCtl, uint32_t colorMask, uint32_t cull)
 {
     uint64_t key = vsHash * 0x100000001B3ull ^ psHash ^ ((uint64_t)topo << 56) ^ ((uint64_t)rect << 60)
-                 ^ ((uint64_t)blend * 0x9E3779B1ull) ^ ((uint64_t)depthCtl << 32) ^ ((uint64_t)(colorMask & 0xF) << 52);
+                 ^ ((uint64_t)blend * 0x9E3779B1ull) ^ ((uint64_t)depthCtl << 32) ^ ((uint64_t)(colorMask & 0xF) << 52)
+                 ^ ((uint64_t)(cull & 7) << 61) ^ ((uint64_t)(cull & 7) * 0xC2B2AE3D27D4EB4Full);
     auto it = g.psos.find(key);
     if (it != g.psos.end()) return it->second;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
@@ -377,7 +378,11 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     bt.RenderTargetWriteMask = (UINT8)(colorMask & 0xF);
     d.SampleMask = 0xFFFFFFFF;
     d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-    d.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;              // first version: no culling
+    // PA_SU_SC_MODE_CNTL: bit 0 cull front, bit 1 cull back, bit 2 face (0 = counter-clockwise is front), as Xenia
+    d.RasterizerState.CullMode = (topo == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE && !rect && (cull & 2)) ? D3D12_CULL_MODE_BACK
+                               : (topo == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE && !rect && (cull & 1)) ? D3D12_CULL_MODE_FRONT
+                               : D3D12_CULL_MODE_NONE;
+    d.RasterizerState.FrontCounterClockwise = ((cull >> 2) & 1) == 0;
     d.RasterizerState.DepthClipEnable = TRUE;
     bool zEnable = (depthCtl >> 1) & 1, zWrite = (depthCtl >> 2) & 1;
     static const D3D12_COMPARISON_FUNC kCmp[8] = { D3D12_COMPARISON_FUNC_NEVER, D3D12_COMPARISON_FUNC_LESS, D3D12_COMPARISON_FUNC_EQUAL,
@@ -405,8 +410,9 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
 }
 
 // Texture for a fetch slot (decoded + uploaded once, then cached).
-D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint32_t dim)
+D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint32_t dim, bool* fromResolve = nullptr)
 {
+    if (fromResolve) *fromResolve = false;
     D3D12_CPU_DESCRIPTOR_HANDLE fallback = dim == 2 ? g.nullSrv3D : dim == 3 ? g.nullSrvCube : g.nullSrv2D;
     if (dim > 1) return fallback;                                   // 3D / cube textures: not yet
     const uint32_t* f = &regs[0x4800 + slot * 6];
@@ -418,7 +424,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint
     if (!t.address || t.width > 4096 || t.height > 4096) return fallback;
     {
         auto rit = g.resolved.find(t.address & 0x1FFFF000u);             // an image the GPU copied there (resolve)
-        if (rit != g.resolved.end() && rit->second.res) return rit->second.srv;
+        if (rit != g.resolved.end() && rit->second.res) { if (fromResolve) *fromResolve = true; return rit->second.srv; }
     }
     uint64_t key = (uint64_t)t.address << 32 ^ (uint64_t)t.format << 26 ^ (uint64_t)t.width << 13 ^ t.height ^ (uint64_t)t.pitch << 40;
     auto it = g.textures.find(key);
@@ -811,7 +817,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         float sys[16] = { xs / hw, -ys / hh, zs, 1.0f,
                           xo / hw - 1.0f, 1.0f - yo / hh, zo, 0.0f };
         uint32_t colorCtl = regs[0x2202];
-        uint32_t flags[4] = { (colorCtl & 7) | (((colorCtl >> 3) & 1) << 3), 0, 0, 0 };
+        uint32_t flags[4] = { (colorCtl & 7) | (((colorCtl >> 3) & 1) << 3), ((regs[0x2001] >> 16) & 0xF) == 1 ? 1u : 0u, 0, 0 };
         memcpy(&sys[8], flags, 16);
         sys[12] = RegF(regs, 0x210E);                                // RB_ALPHA_REF
         memcpy(fr.cpu + cSys, sys, sizeof(sys));
@@ -833,19 +839,37 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         v.Buffer.FirstElement = cVs / 16; g.dev->CreateShaderResourceView(fr.upload, &v, at(40));
         v.Buffer.FirstElement = cPs / 16; g.dev->CreateShaderResourceView(fr.upload, &v, at(41));
     }
+    uint32_t texSign[8] = {};
     for (UINT slot = 0; slot < 32; slot++)
     {
         uint32_t used = (vs->info.textureMask | ps->info.textureMask) & (1u << slot);
         uint32_t dim = (ps->info.textureMask & (1u << slot)) ? ps->info.textureDim[slot] : vs->info.textureDim[slot];
-        D3D12_CPU_DESCRIPTOR_HANDLE s = used ? GetTexture(regs, slot, dim) : g.nullSrv2D;
+        bool fromResolve = false;
+        D3D12_CPU_DESCRIPTOR_HANDLE s = used ? GetTexture(regs, slot, dim, &fromResolve) : g.nullSrv2D;
         g.dev->CopyDescriptorsSimple(1, at(1 + slot), s, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        if (used)
+        {
+            // per channel sign (fetch dword 0 bits 2-9), following the swizzle the CPU decode already applied
+            const uint32_t* f = &regs[0x4800 + slot * 6];
+            uint32_t signs = (f[0] >> 2) & 0xFF, swz = fromResolve ? 0x688 : ((f[3] >> 1) & 0xFFF), bits = 0;
+            for (int c = 0; c < 4; c++)
+            {
+                uint32_t sel = (swz >> (3 * c)) & 7;
+                uint32_t m = sel < 4 ? (signs >> (2 * sel)) & 3 : 0;
+                bits |= m << (2 * c);
+            }
+            texSign[slot >> 2] |= bits << ((slot & 3) * 8);
+        }
     }
+    memcpy(fr.cpu + cSys + 64, texSign, sizeof(texSign));                  // xe_tex_sign[2]
     for (UINT i = 33; i < 40; i++) g.dev->CopyDescriptorsSimple(1, at(i), g.nullBuffer, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
     // ---- pipeline + draw ----
     uint32_t colorMask = mode == 5 ? 0 : (regs[0x2104] & 0xF);
     if ((regs[0x2200] >> 1) & 1) g.depthFuncDraws[(regs[0x2200] >> 4) & 7]++;
-    ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask);
+    uint32_t cull = regs[0x2205] & 7;
+    if ((cull & 3) == 3 && topoType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE && !rect) { Skip(2); return; }   // both faces culled
+    ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask, cull);
     if (!pso) { Skip(6); return; }
     ID3D12DescriptorHeap* heaps[] = { g.srvHeap };
     g.list->SetDescriptorHeaps(1, heaps);
