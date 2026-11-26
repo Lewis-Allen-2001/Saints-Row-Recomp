@@ -10,6 +10,23 @@
 #include "runtime.h"
 #include "xenos_hlsl.h"
 
+// D3DCompile inside structured exception handling: a crash in the compiler on one shader is reported
+// as a failure for that shader instead of ending the check. (No C++ objects here, so __try is allowed.)
+static HRESULT SafeCompile(const std::string* hlsl, const char* name, bool ps, ID3DBlob** code, ID3DBlob** err, bool* crashed)
+{
+    *crashed = false;
+    __try
+    {
+        return D3DCompile(hlsl->data(), hlsl->size(), name, nullptr, nullptr, "main",
+                          ps ? "ps_5_0" : "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, code, err);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        *crashed = true;
+        return E_FAIL;
+    }
+}
+
 int RunShaderCheck()
 {
     namespace fs = std::filesystem;
@@ -34,13 +51,15 @@ int RunShaderCheck()
             if (logged++ < 15) Log("!! shader %s: translation failed: %s\n", name.c_str(), t.error.c_str());
             continue;
         }
-        ID3DBlob* code = nullptr; ID3DBlob* err = nullptr;
-        HRESULT hr = D3DCompile(t.hlsl.data(), t.hlsl.size(), name.c_str(), nullptr, nullptr, "main",
-                                ps ? "ps_5_0" : "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
+        Log("   checking %s (%u instructions)\n", name.c_str(), t.instructionCount);
+        fflush(nullptr);
+        ID3DBlob* code = nullptr; ID3DBlob* err = nullptr; bool crashed = false;
+        HRESULT hr = SafeCompile(&t.hlsl, name.c_str(), ps, &code, &err, &crashed);
         if (FAILED(hr))
         {
             failCompile++;
-            std::string msg = err ? std::string((const char*)err->GetBufferPointer(), err->GetBufferSize()) : "no message";
+            std::string msg = crashed ? "the shader compiler crashed on this shader"
+                            : err ? std::string((const char*)err->GetBufferPointer(), err->GetBufferSize()) : "no message";
             std::ofstream("shaders_hlsl\\" + name + ".hlsl") << t.hlsl;
             std::ofstream("shaders_hlsl\\" + name + ".error.txt") << msg;
             if (logged++ < 15) Log("!! shader %s: compile failed: %s\n", name.c_str(), msg.substr(0, msg.find('\n')).c_str());

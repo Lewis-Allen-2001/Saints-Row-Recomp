@@ -312,8 +312,13 @@ static void FillFunctionTable()
 
 static LONG WINAPI LastChanceFilter(EXCEPTION_POINTERS* ep)
 {
-    Log("!! UNHANDLED exception 0x%08lX at host %p (game function sub_%08X) on thread %lu, last Xbox call %s\n",
-        ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress,
+    // name the module (exe or DLL) the crash happened in
+    char module[MAX_PATH] = "?"; HMODULE hm = nullptr;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)ep->ExceptionRecord->ExceptionAddress, &hm) && hm)
+        GetModuleFileNameA(hm, module, MAX_PATH);
+    Log("!! UNHANDLED exception 0x%08lX at host %p in %s (game function sub_%08X) on thread %lu, last Xbox call %s\n",
+        ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress, module,
         GuestFunctionAt((uintptr_t)ep->ExceptionRecord->ExceptionAddress), GetCurrentThreadId(), g_lastImport);
     return EXCEPTION_EXECUTE_HANDLER;
 }
