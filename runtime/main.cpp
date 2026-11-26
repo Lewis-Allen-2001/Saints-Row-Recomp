@@ -350,6 +350,7 @@ static uint8_t* ReserveGuestMemory()
 }
 
 bool g_noWorkarounds = false;   // --no-workarounds: disable game-specific workarounds (see FINDINGS.md)
+int RunShaderCheck();   // shader_check.cpp
 int main(int argc, char** argv)
 {
     // keep the previous runs: saintsrow_log_1.txt = last run, _2 = the one before
@@ -373,7 +374,7 @@ int main(int argc, char** argv)
         if (a == "--skip-videos") { g_skipVideos = true; Log("skip-videos mode: .bik files are hidden from the game\n"); }
         else if (a == "--no-workarounds") { g_noWorkarounds = true; Log("workarounds OFF: running the game exactly as recompiled\n"); }
         else if (a == "--autotest" && i + 1 < argc) autotestSeconds = atoi(argv[++i]);
-        else if (a == "--shader-check") { int RunShaderCheck(); int r = RunShaderCheck(); fflush(nullptr); return r; }
+        else if (a == "--shader-check") { int r = RunShaderCheck(); fflush(nullptr); return r; }
         else if (a == "--press" && i + 1 < argc)
         {
             // comma-separated seconds, e.g. 10,14,18

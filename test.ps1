@@ -26,7 +26,7 @@ if (-not $NoPull -and (Test-Path .git)) {
   if ((git rev-parse HEAD:test.ps1) -ne $before) {
     # this script itself was updated: run the new version so new options work this time
     Write-Host "== test.ps1 was updated - restarting it" -ForegroundColor Cyan
-    & $PSCommandPath @PSBoundParameters -NoPull
+    & $PSCommandPath @PSBoundParameters @args -NoPull   # @args: options the old version did not know yet
     exit $LASTEXITCODE
   }
 }
