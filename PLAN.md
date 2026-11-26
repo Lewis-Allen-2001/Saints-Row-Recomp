@@ -16,9 +16,9 @@ It stopped on a GPU control register (read during the CPU-interrupt handshake) h
 
 ## Steps
 
-1. **Make testing automatic.** *(in progress: `test.ps1` added)* `test.ps1` builds, launches, presses Start/A on its own, closes after a fixed time, and writes a short summary.
+1. **Make testing automatic.** *(done: `test.ps1`; 3 runs gave the same crash)* `test.ps1` builds, launches, presses Start/A on its own, closes after a fixed time, and writes a short summary.
    - Done when: a test is "run `test.ps1`, say done", and two runs in a row give the same result.
-2. **Check the virtual GPU against Xenia, command by command** (register writes, constant loads, command lists, waits, interrupts, tiling, events), plus a self-test with known command sequences.
+2. **Check the virtual GPU against Xenia, command by command** *(in progress: handlers audited, 8 fixes)* (register writes, constant loads, command lists, waits, interrupts, tiling, events), plus a self-test with known command sequences.
    - Done when: the self-test passes and no GPU control register ever holds junk.
 3. **Check the Xbox system layer the same way** (threads, events, CPU core numbers, interrupt delivery, memory).
    - Done when: every system call the game makes has been checked once.

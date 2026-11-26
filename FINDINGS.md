@@ -12,7 +12,24 @@ What we have learned about the game and our runtime, what was ruled out, and whi
 
 Hooks are listed in `runtime/hooks.txt`; `build_exe.ps1` removes the game's own copy of each listed function so the runtime's replacement is used.
 
+## Step 2 audit: virtual GPU vs Xenia (2026-11-26)
+
+Every command handler in `runtime/gpu.cpp` compared with Xenia's `pm4_command_processor_implement.h` and `command_processor.cc`. Fixed to match:
+
+1. Words `0x00000000` and `0x0BADF00D` are one-word fillers. We read `0` as a two-word register write, so the reader lost its place and decoded data as commands (likely source of the register corruption below).
+2. Register writes past `0x5003` are ignored (we wrapped them onto real registers).
+3. `SET_CONSTANT` / `LOAD_ALU_CONSTANT` with an unknown type are skipped (we wrote them to general registers).
+4. `COND_WRITE` checks its condition (we always wrote).
+5. `WAIT_REG_MEM` / `COND_WRITE` compare: 0 = never, 7 = always (we had 0 = always).
+6. `COHER_STATUS_HOST` (0xA31): a write sets bit 31; a wait on it marks memory coherent (clears it).
+7. Added `REG_RMW` (0x21), `REG_TO_MEM` (0x3E), `EVENT_WRITE_CFL` (0x59), `EVENT_WRITE_EXT` (0x5A, fixed extents) and `EVENT_WRITE_ZPD` (0x5B, Xenia's fake occlusion counts).
+8. A packet that runs past the end of its command list stops that list.
+
+Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
+
 ## Open problem (plan step 2)
+
+- Repeatable crash (3 of 3 runs, about 18 s): `sub_825DF708` reads past the end of guest memory while walking command-buffer records; one record's callback is null. Expected to be a consequence of the corruption below; re-test after the audit fixes.
 
 - GPU control registers (scratch address `0x1DD`, scratch mask `0x1DC`, scratch regs `0x578+`, `0xA31`) end up holding floating-point shader data. The CPU-interrupt handshake (`sub_825D3A80`: scratch writes, `WAIT_REG_MEM`, `INTERRUPT`, `WAIT_REG_MEM`, reset to `0x0BADF00D`) then times out. Suspect: a packet handler in `gpu.cpp` writing constants to the wrong register index, or a misparsed packet length.
 

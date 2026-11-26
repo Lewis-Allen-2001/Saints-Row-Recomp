@@ -24,6 +24,7 @@
 
 static constexpr uint32_t MMIO = 0x7FC80000;                 // GPU registers as seen by the CPU
 static constexpr uint32_t REG_CP_RB_RPTR = 0x01C4, REG_CP_RB_WPTR = 0x01C5;
+static constexpr uint32_t kRegisterCount = 0x5003, REG_COHER_STATUS_HOST = 0x0A31, REG_RB_SAMPLE_COUNT_ADDR = 0x2325;
 static constexpr uint32_t REG_SCRATCH_UMSK = 0x01DC, REG_SCRATCH_ADDR = 0x01DD, REG_SCRATCH_REG0 = 0x0578;
 
 static inline uint32_t Phys(uint32_t p) { return 0xA0000000u + (p & 0x1FFFFFFFu); }   // physical -> our guest view
@@ -122,7 +123,9 @@ static inline void GpuWrite32(uint32_t physAddrWithEndian, uint32_t value)
 }
 static void WriteRegister(uint32_t index, uint32_t value)
 {
-    index &= 0x7FFF; g_regs[index] = value; g_regBlock[index >> 8]++;
+    if (index >= kRegisterCount) { static int s_bad = 0; if (s_bad++ < 5) Log("!! GPU: write to register 0x%X past the end - ignored\n", index); return; }
+    if (index == REG_COHER_STATUS_HOST) value |= 0x80000000u;   // a coherency request is pending (Xenia)
+    g_regs[index] = value; g_regBlock[index >> 8]++;
     if (index >= 0x4800 && index < 0x4800 + 32 * 6 && (index - 0x4800) % 6 == 0 && (value & 3) == 2)
     {
         static std::atomic<int> shown{0};
@@ -184,9 +187,28 @@ static void CollectTextures()
 static void ExecuteBuffer(uint32_t physStart, uint32_t dwords, int depth);
 
 // Executes one packet at dword index i of a buffer; returns the number of dwords it used.
+// Length in dwords of the packet starting with header h (as Xenia reads it).
+static inline uint32_t PacketLength(uint32_t h)
+{
+    if (h == 0 || h == 0x0BADF00D) return 1;          // filler: Xenia skips these one dword at a time
+    switch (h >> 30)
+    {
+    case 0: case 3: return ((h >> 16) & 0x3FFF) + 2;
+    case 1: return 3;
+    default: return 1;
+    }
+}
+// Compare used by WAIT_REG_MEM / COND_WRITE: function 0 = never, 1 <, 2 <=, 3 ==, 4 !=, 5 >=, 6 >, 7 always
+// (Xenia MatchValueAndRef).
+static inline bool MatchValueAndRef(uint32_t value, uint32_t ref, uint32_t waitInfo)
+{
+    return ((((value < ref) << 1) | ((value <= ref) << 2) | ((value == ref) << 3) | ((value != ref) << 4) |
+             ((value >= ref) << 5) | ((value > ref) << 6) | (1 << 7)) >> (waitInfo & 7)) & 1;
+}
 static uint32_t ExecutePacket(auto&& read, uint32_t i, int depth)
 {
     uint32_t h = read(i);
+    if (h == 0 || h == 0x0BADF00D) return 1;
     uint64_t pn = ++g_packets;
     g_type[h >> 30]++;
     if (h >> 30 == 3) g_opCount[(h >> 8) & 0x7F]++;
@@ -225,14 +247,55 @@ static uint32_t ExecutePacket(auto&& read, uint32_t i, int depth)
             if (depth < 4) ExecuteBuffer(d(0), d(1) & 0xFFFFF, depth + 1); break;
         case 0x3D:                                                   // MEM_WRITE
             for (uint32_t k = 1; k < count; k++) GpuWrite32(d(0) + (k - 1) * 4, d(k)); break;
-        case 0x58:                                                   // EVENT_WRITE_SHD
+        case 0x58: case 0x59:                                        // EVENT_WRITE_SHD / _CFL (same layout)
         {
             uint32_t init = d(0), addr = d(1), val = d(2);
             g_ewsCount++; g_ewsLastAddr = addr; g_ewsLastVal = val;
             GpuWrite32(addr, (init >> 31) & 1 ? g_swapCount.load() : val); break;
         }
-        case 0x45:                                                   // COND_WRITE (treated as always true)
-            if (count >= 6) { if ((d(0) & 0x100) == 0) GpuWrite32(d(4), d(5)); else WriteRegister(d(4), d(5)); } break;
+        case 0x45:                                                   // COND_WRITE (Xenia)
+        {
+            if (count < 6) break;
+            uint32_t info = d(0), poll = d(1), ref = d(2), mask = d(3), dst = d(4), val = d(5);
+            uint32_t v = (info & 0x10) ? GpuSwap(*(volatile uint32_t*)GPtr(Phys(poll & ~3u)), poll & 3)
+                                       : (poll < kRegisterCount ? g_regs[poll] : 0);
+            if (MatchValueAndRef(v & mask, ref, info)) { if (info & 0x100) GpuWrite32(dst, val); else WriteRegister(dst, val); }
+            break;
+        }
+        case 0x21:                                                   // REG_RMW (Xenia)
+        {
+            uint32_t info = d(0), andm = d(1), orm = d(2), r = info & 0x1FFF;
+            uint32_t v = g_regs[r];
+            v &= (info >> 31) & 1 ? g_regs[andm & 0x1FFF] : andm;
+            v |= (info >> 30) & 1 ? g_regs[orm & 0x1FFF] : orm;
+            WriteRegister(r, v);
+            break;
+        }
+        case 0x3E:                                                   // REG_TO_MEM (Xenia)
+            if (d(0) < kRegisterCount) GpuWrite32(d(1), g_regs[d(0)]);
+            break;
+        case 0x5A:                                                   // EVENT_WRITE_EXT: screen extents (Xenia's fixed values)
+        {
+            uint32_t a = Phys(d(1) & ~3u);
+            const uint16_t ext[6] = { 0, 8192 >> 3, 0, 8192 >> 3, 0, 1 };   // min x, max x, min y, max y, min z, max z
+            for (int k = 0; k < 6; k++) { uint8_t* p = GPtr(a) + k * 2; p[0] = (uint8_t)(ext[k] >> 8); p[1] = (uint8_t)ext[k]; }
+            break;
+        }
+        case 0x5B:                                                   // EVENT_WRITE_ZPD: occlusion query report (Xenia's fake)
+        {
+            uint32_t report = g_regs[REG_RB_SAMPLE_COUNT_ADDR];
+            if (!report) break;
+            static uint32_t s_fake = 0; static uint64_t s_pass = 0;
+            s_fake = s_fake <= 80 ? 100 : s_fake - 1;                // Xenia's default thresholds
+            s_pass += s_fake;
+            uint32_t a = Phys(report & ~3u);
+            auto lanes = [&](uint32_t off, uint64_t n) {             // little-endian A/B lanes, summed by D3D
+                uint32_t lo = (uint32_t)n - ((uint32_t)n >> 1), hi = (uint32_t)n >> 1;
+                memcpy(GPtr(a + off), &lo, 4); memcpy(GPtr(a + off + 4), &hi, 4);
+            };
+            lanes(0, s_pass); lanes(8, 0); lanes(16, s_pass); lanes(24, 0);   // total, z-fail, z-pass, stencil-fail
+            break;
+        }
         case 0x3C:                                                   // WAIT_REG_MEM: stall until a value matches
         {
             // d(0): bits 0-2 compare function, bit 4 = poll memory (else a register); d(1) address,
@@ -241,15 +304,15 @@ static uint32_t ExecutePacket(auto&& read, uint32_t i, int depth)
             uint32_t fn = d(0) & 7, addr = d(1), ref = d(2), mask = d(3);
             bool mem = (d(0) & 0x10) != 0;
             auto cur = [&]() -> uint32_t {
-                if (!mem) return g_regs[addr & 0x7FFF];
+                if (!mem)
+                {
+                    if (addr == REG_COHER_STATUS_HOST) g_regs[addr] = 0;   // MakeCoherent: nothing to flush here
+                    return addr < kRegisterCount ? g_regs[addr] : 0;
+                }
                 uint32_t raw = *(volatile uint32_t*)GPtr(Phys(addr & ~3u));
                 return GpuSwap(raw, addr & 3);
             };
-            auto ok = [&](uint32_t v) {
-                v &= mask;
-                switch (fn) { case 0: return true; case 1: return v < ref; case 2: return v <= ref; case 3: return v == ref;
-                              case 4: return v != ref; case 5: return v >= ref; case 6: return v > ref; default: return true; }
-            };
+            auto ok = [&](uint32_t v) { return MatchValueAndRef(v & mask, ref, fn); };
             auto t0 = std::chrono::steady_clock::now();
             GpuTrace("GPU: wait start: %s %08X = %08X, want fn %u ref %08X", mem ? "memory" : "register", addr, cur(), fn, ref);
             while (!ok(cur()))
@@ -288,6 +351,7 @@ static uint32_t ExecutePacket(auto&& read, uint32_t i, int depth)
         case 0x2D:                                                   // SET_CONSTANT
         {
             uint32_t ot = d(0), index = ot & 0x7FF, type = (ot >> 16) & 0xFF;
+            if (type > 4) break;                                     // unknown type: skipped (Xenia)
             uint32_t base = type == 0 ? 0x4000 : type == 1 ? 0x4800 : type == 2 ? 0x4900 : type == 3 ? 0x4908 : 0x2000;
             for (uint32_t k = 1; k < count; k++) WriteRegister(base + index + k - 1, d(k));
             break;
@@ -299,8 +363,9 @@ static uint32_t ExecutePacket(auto&& read, uint32_t i, int depth)
         {
             uint32_t addr = Phys(d(0) & 0x3FFFFFFF), ot = d(1), size = d(2) & 0xFFF;
             uint32_t index = ot & 0x7FF, type = (ot >> 16) & 0xFF;
+            if (type > 4) break;                                     // unknown type: skipped (Xenia)
             uint32_t base = type == 0 ? 0x4000 : type == 1 ? 0x4800 : type == 2 ? 0x4900 : type == 3 ? 0x4908 : 0x2000;
-            for (uint32_t k = 0; k < size && base + index + k < 0x8000; k++) WriteRegister(base + index + k, LD32(addr + k * 4));
+            for (uint32_t k = 0; k < size; k++) WriteRegister(base + index + k, LD32(addr + k * 4));
             break;
         }
         default: break;                                              // state/constant packets: ignored for now
@@ -342,7 +407,18 @@ static void ExecuteBuffer(uint32_t physStart, uint32_t dwords, int depth)
             physStart, dwords, draws, nested.empty() ? " none" : nested.c_str(), ews.empty() ? " none" : ews.c_str(), tail.c_str());
     }
     auto read = [&](uint32_t k) { return LD32(base + k * 4); };
-    for (uint32_t i = 0; i < dwords;) i += ExecutePacket(read, i, depth);
+    for (uint32_t i = 0; i < dwords;)
+    {
+        uint32_t len = PacketLength(read(i));
+        if (i + len > dwords)
+        {
+            static int s_over = 0;
+            if (s_over++ < 10) Log("!! GPU: packet %08X at %u in list %08X needs %u dwords, only %u left - list stopped\n",
+                                   read(i), i, physStart, len, dwords - i);
+            break;
+        }
+        i += ExecutePacket(read, i, depth);
+    }
 }
 
 static void CommandProcessorThread()
