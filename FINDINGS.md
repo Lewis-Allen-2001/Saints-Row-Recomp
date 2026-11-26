@@ -135,3 +135,14 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   clears the callback after the press. No code writes the slot 0x82839A44 directly (reached via TLS+7720).
   **Logging (rule 2):** CPU hardware watchpoint (DR0, write, 4 bytes) on the slot in every guest thread;
   each write logs ">> frame-callback slot written ..." with value, thread and game call stack.
+- **Test 10 (19:54, watchpoint):** the callback slot is written twice, both before any press:
+  1. set to 8223C6D0 by 8223CDA8 <- 82184260 <- 82185498 (intro), thread 0;
+  2. 3.2 s later set to 0 by memcpy (82702900) in 82186F08: context 0 (0x82839930) copied over context 1
+     (0x828399E0) — they are two adjacent 176-byte D3D frame contexts, not a "saved copy". Deliberate, so a
+     real Xbox does it too; menus run fine without the callback.
+  Hand-out sub_82196600: atomic ++counter; if > 4 return 0 (designed). sub_8263D818 = "frame context for
+  this thread" (render thread -> context 1, others -> context 0).
+  The callback is only reinstalled via sub_82240558 -> sub_8223CDA8, reached from sub_82232598 / sub_82234628
+  (virtual methods only). No reinstall was seen after the press.
+  **Logging:** hooks on 82240558 / 82232598 / 82234628 (time, thread, frame context, slot value).
+  Question: does the game call them after starting a game (and too late / on the wrong context), or never?

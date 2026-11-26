@@ -863,3 +863,22 @@ PPC_FUNC(sub_821887D0)
     __imp__sub_821887D0(ctx, base);
     Timeline("main frame end");
 }
+
+// Diagnostics: the only path (besides start-up) that installs the D3D frame callback is
+// sub_82240558 -> sub_8223CDA8, reached from sub_82232598 / sub_82234628 (virtual methods).
+// Log whether and when the game calls them after starting a game.
+#define LOG_ENTRY_HOOK(addr)                                                                          \
+    extern "C" PPC_FUNC(__imp__sub_##addr);                                                         \
+    PPC_FUNC(sub_##addr)                                                                            \
+    {                                                                                               \
+        static std::atomic<int> s_logs{0};                                                          \
+        uint32_t tlsCtx = LD32(LD32(ctx.r13.u32) + 7720);                                           \
+        if (s_logs++ < 20)                                                                          \
+            Log(">> sub_" #addr " called at %llu ms (host thread %lu, r3 %08X r4 %08X, frame context %08X, callback slot %08X)\n", \
+                (unsigned long long)GetTickCount64(), GetCurrentThreadId(), ctx.r3.u32, ctx.r4.u32, tlsCtx, LD32(0x828399E0 + 100)); \
+        Timeline("sub_" #addr " called (frame context %08X)", tlsCtx);                             \
+        __imp__sub_##addr(ctx, base);                                                               \
+    }
+LOG_ENTRY_HOOK(82240558)
+LOG_ENTRY_HOOK(82232598)
+LOG_ENTRY_HOOK(82234628)
