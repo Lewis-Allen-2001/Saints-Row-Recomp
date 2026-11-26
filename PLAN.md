@@ -48,3 +48,7 @@ Starting a game now loads past the city stream. Step 5 (get in-game) in progress
       runtime/xenos_hlsl.cpp; `.\test.ps1 -ShaderCheck` compiles every captured shader on the PC)**
 - 6c. Minimal D3D12 renderer **(in progress: runtime/renderer.cpp, first version)**: render targets, vertex fetch, textures, draws; show the game's own final frame.
 - 6d. Fix what looks wrong, frame by frame.
+
+**Status 2026-11-26 21:20:** first real frames (title, main menu, Player Creation with text). Next: render
+targets + resolves (EDRAM emulation, render-to-texture) so 3D scenes such as the Player Creation character and
+the world appear.

@@ -256,3 +256,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   Resolves carried **no** depth clear (0 counted) -> the game's real clear is elsewhere / not decoded yet.
   **Change:** start-of-frame depth clear = 0 when GREATER/GEQUAL draws dominate (until we find the game's own
   clear); log the first 16 distinct resolve settings (">> renderer resolve: ...") to locate the real clear.
+- 6c test 5 (21:18): log shows the game **clears depth with a draw** (one ALWAYS/z-write full-screen draw per
+  frame), not via resolves (no resolve ever has the depth-clear bit). So depth is not why the character is
+  missing. Resolve settings show **render-to-texture**: e.g. RB_SURFACE_INFO 0A020280 (4x MSAA, smaller target)
+  resolved with command 1 (copy) to RB_COPY_DEST_BASE 0FB2C000 etc. The menu then draws that texture. We skip
+  resolves, so the character texture is never filled, and its 3D draws land under the menu in our single target.
+  **Next (6c part 2): render targets + resolves.** Host target per EDRAM surface (RB_COLOR_INFO / RB_DEPTH_INFO
+  base + format, RB_SURFACE_INFO pitch/MSAA); resolve = copy the rect into a host texture keyed by the guest
+  destination address (RB_COPY_DEST_BASE / _PITCH / _INFO); texture fetches of that address use it; present the
+  texture the game swaps to (VdSwap front buffer) instead of the single scene target.
