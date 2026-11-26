@@ -190,3 +190,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   initial_population_files (world streaming pattern). Main thread busy in game code (sub_821FFAF0 <-
   sub_822018A0 <- sub_82209A38), not waiting. Probably past loading and running the world/character
   creation, but this cannot be confirmed without real rendering -> step 6 (real graphics) is next.
+## Step 6 — real graphics (started 2026-11-26 20:20)
+- Our command processor ignored IM_LOAD (0x27) / IM_LOAD_IMMEDIATE (0x2B), so shaders were never seen.
+  Added both (as Xenia: type in the low 2 bits of the address / dword 0, size in dwords in the low 16 bits
+  of dword 1) and a capture of every unique shader to runtime\build\shaders (local only).

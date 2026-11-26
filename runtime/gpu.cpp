@@ -82,6 +82,38 @@ static std::atomic<uint32_t> g_intCallback{0}, g_intUser{0};
 static std::atomic<uint32_t> g_swapCount{0};
 static std::atomic<bool> g_gpuStarted{false};
 
+// ---------------- shaders (step 6): IM_LOAD / IM_LOAD_IMMEDIATE ----------------
+// The game uploads Xenos shader microcode with IM_LOAD (from memory) or IM_LOAD_IMMEDIATE (inline).
+// We keep the active vertex/pixel shader for each draw and save every unique shader once to
+// shaders\vs_<hash>.bin / ps_<hash>.bin (raw big-endian dwords, as in guest memory) so the shader
+// translator can be built and tested against the game's real shaders.
+static uint64_t g_activeShader[2];                       // [0] vertex, [1] pixel (hash)
+static std::map<uint64_t, uint32_t> g_shaderSizes[2];    // hash -> size in dwords
+static std::map<std::pair<uint64_t, uint64_t>, uint64_t> g_shaderPairs;   // (vs, ps) -> draws
+static uint64_t HashDwords(const uint32_t* w, uint32_t n)
+{
+    uint64_t h = 1469598103934665603ull;                 // FNV-1a over the dword values
+    for (uint32_t i = 0; i < n; i++) { h ^= w[i]; h *= 1099511628211ull; }
+    return h ^ n;
+}
+static void LoadShader(uint32_t type, const std::vector<uint32_t>& words)
+{
+    if (type > 1) return;
+    uint64_t h = HashDwords(words.data(), (uint32_t)words.size());
+    g_activeShader[type] = h;
+    if (g_shaderSizes[type].count(h)) return;
+    g_shaderSizes[type][h] = (uint32_t)words.size();
+    CreateDirectoryA("shaders", nullptr);
+    char name[64]; sprintf(name, "shaders\\%s_%016llX.bin", type ? "ps" : "vs", (unsigned long long)h);
+    if (FILE* f = fopen(name, "wb"))
+    {
+        for (uint32_t w : words) { uint32_t be = _byteswap_ulong(w); fwrite(&be, 4, 1, f); }
+        fclose(f);
+    }
+    if (g_shaderSizes[0].size() + g_shaderSizes[1].size() <= 30)
+        Log(">> new %s shader %016llX (%zu dwords) saved\n", type ? "pixel" : "vertex", (unsigned long long)h, words.size());
+}
+
 // ---------------- interrupts (run on their own guest thread) ----------------
 // Each queued entry is (source | cpu << 8). Source 0 = vblank, 1 = CPU interrupt from the command stream.
 static std::mutex g_intMutex; static std::condition_variable g_intCv; static std::deque<uint32_t> g_intQueue;
@@ -412,7 +444,25 @@ static uint32_t ExecutePacket(auto&& read, uint32_t i, int depth)
             for (uint32_t cpu = 0; cpu < 6; cpu++) if (mask & (1u << cpu)) QueueInterrupt(1, cpu);
             break;
         }
+        case 0x27:                                                   // IM_LOAD: shader microcode from memory
+        {
+            uint32_t type = d(0) & 3, addr = d(0) & ~3u, size = d(1) & 0xFFFF;
+            std::vector<uint32_t> w(size);
+            for (uint32_t k = 0; k < size; k++) w[k] = LD32(Phys(addr) + k * 4);
+            LoadShader(type, w);
+            break;
+        }
+        case 0x2B:                                                   // IM_LOAD_IMMEDIATE: shader microcode inline
+        {
+            uint32_t type = d(0), size = d(1) & 0xFFFF;
+            if (size + 2 > count) size = count >= 2 ? count - 2 : 0;
+            std::vector<uint32_t> w(size);
+            for (uint32_t k = 0; k < size; k++) w[k] = d(2 + k);
+            LoadShader(type, w);
+            break;
+        }
         case 0x22: case 0x36:                                        // DRAW_INDX(_2): not rendered yet
+            g_shaderPairs[{ g_activeShader[0], g_activeShader[1] }]++;
             g_draws++; CollectTextures();
             if ((g_drawDumps < 3 && g_draws > 200) || (g_drawDumps >= 3 && g_drawDumps < 6 && g_draws > 2000)) { DumpDraw(op, d, count); g_drawDumps++; }
             break;
@@ -563,6 +613,8 @@ static void CommandProcessorThread()
             lastReport = p;
             Log(">> GPU: %llu packets processed, %llu draw calls (not rendered yet), %u swaps\n",
                 (unsigned long long)p, (unsigned long long)g_draws.load(), g_swapCount.load());
+            Log(">> shaders: %zu vertex, %zu pixel, %zu vertex+pixel pairs used by draws\n",
+                g_shaderSizes[0].size(), g_shaderSizes[1].size(), g_shaderPairs.size());
             static int s_detail = 0;
             if (s_detail++ < 400)
             {

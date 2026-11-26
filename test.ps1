@@ -60,8 +60,10 @@ $out.Add("Result:   $result  (ran $secs s, exit code $code)")
 
 $frames = ($log | Select-String '>> VdSwap: game presented frame (\d+)' | Select-Object -Last 1)
 $gpu = ($log | Select-String '>> GPU: .*' | Select-Object -Last 1)
+$shaders = ($log | Select-String '>> shaders: .*' | Select-Object -Last 1)
 $out.Add("Frames:   $(if ($frames) { $frames.Matches[0].Groups[1].Value } else { 'none' })")
 $out.Add("GPU:      $(if ($gpu) { $gpu.Line.Trim() } else { 'no activity' })")
+$out.Add("Shaders:  $(if ($shaders) { $shaders.Line.Trim() } else { 'none captured' })  (saved in runtime\build\shaders)")
 $files = $log | Select-String 'open "([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Last 3
 $out.Add("Last files opened: $($files -join ', ')")
 $extraObjs = ($log | Select-String 'handing out extra object').Count

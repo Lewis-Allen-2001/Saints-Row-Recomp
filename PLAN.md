@@ -40,3 +40,10 @@ stall (command-buffer objects run out) remains. Option 2 in progress: run the ga
 
 **Status 2026-11-26 20:11:** the "objects ran out" stall is fixed (threads had no thread id in their KTHREAD).
 Starting a game now loads past the city stream. Step 5 (get in-game) in progress.
+
+## Step 6 milestones (real graphics)
+- 6a. Capture: handle IM_LOAD / IM_LOAD_IMMEDIATE, save every unique shader (local only, never committed),
+      count shaders and vertex+pixel pairs. **(in progress)**
+- 6b. Shader translator: Xenos microcode -> HLSL, tested against the captured shaders.
+- 6c. Minimal D3D12 renderer: render targets, vertex fetch, textures, draws; show the game's own final frame.
+- 6d. Fix what looks wrong, frame by frame.
