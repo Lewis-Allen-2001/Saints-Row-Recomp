@@ -48,6 +48,9 @@ if ($ShaderCheck) {
   $res = $log | Select-String '>> shader check: .*' | Select-Object -Last 1
   $out.Add("Result:   $(if ($res) { $res.Line.Trim() } else { 'no result (the check did not finish)' })")
   $out.Add("")
+  $retry = $log | Select-String '>> shader check retries.*' | Select-Object -Last 1
+  if ($retry) { $out.Add("Retries:  $($retry.Line.Trim())") }
+  $out.Add("")
   $log | Select-String '^!! shader ' | ForEach-Object { $out.Add("  " + $_.Line.Trim()) }
   $out.Add("")
   $out.Add("(failed shaders: runtime\build\shaders_hlsl - HLSL and compiler error for each)")

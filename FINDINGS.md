@@ -208,3 +208,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Shader check run 1 (20:36): crashed at once (0xC0000005 inside a system DLL, likely the shader compiler).
   Now: crash log names the module; the check logs each shader before compiling; D3DCompile runs under
   SEH so a compiler crash counts as a failure for that shader and the check continues.
+- Shader check run 2 (20:39): **147 / 189 compile**, 0 translation failures. All 42 failures are vertex
+  shaders where the Windows compiler *crashes*. Every failing shader uses a0-relative constant reads
+  (`c[(N + a0) & 255]`, skinning); none of the passing ones does (checked on the 13 local vertex shaders).
+  Next run retries each failure as B (uint index), C (relative constants from a Buffer<float4>, t40),
+  D (optimiser off) and reports which forms compile.

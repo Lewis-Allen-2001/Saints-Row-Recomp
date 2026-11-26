@@ -30,11 +30,12 @@ struct Cf { uint32_t op, addr, count, seq, boolAddr, cond; };   // decoded contr
 class Translator
 {
 public:
-    Translator(const uint32_t* w, uint32_t n, bool ps) : w_(w), n_(n), ps_(ps) {}
+    Translator(const uint32_t* w, uint32_t n, bool ps, const XenosOptions& o) : w_(w), n_(n), ps_(ps), opt_(o) {}
     XenosTranslation Run();
 
 private:
-    const uint32_t* w_; uint32_t n_; bool ps_;
+    const uint32_t* w_; uint32_t n_; bool ps_; XenosOptions opt_;
+    bool usesRelConstBuffer_ = false;
     XenosTranslation out_;
     std::string body_;
     int indent_ = 2;
@@ -49,6 +50,7 @@ private:
     void EmitTextureFetch(const uint32_t* i);
     std::string AluSrc(const uint32_t* i, int n);                 // src n (1..3) as float4 expression
     std::string ConstIndex(uint32_t reg, bool addressed, bool a0rel);
+    std::string ConstRead(uint32_t reg, bool addressed, bool a0rel);
     std::string Dest(uint32_t reg, bool relative) { return relative ? Fmt("r[(%u + aL) & 127]", reg) : Fmt("r[%u]", reg); }
     void WriteExport(uint32_t reg, uint32_t mask, const std::string& value);
 };
@@ -119,7 +121,18 @@ void Translator::EmitExec(const Cf& cf)
 std::string Translator::ConstIndex(uint32_t reg, bool addressed, bool a0rel)
 {
     if (!addressed) return Fmt("%u", reg);
-    return a0rel ? Fmt("(%u + a0) & 255", reg) : Fmt("(%u + aL) & 255", reg);
+    const char* r = a0rel ? "a0" : "aL";
+    if (opt_.relativeConstMode == 1) return Fmt("uint(%u + %s) & 255u", reg, r);
+    return Fmt("(%u + %s) & 255", reg, r);
+}
+std::string Translator::ConstRead(uint32_t reg, bool addressed, bool a0rel)
+{
+    if (addressed && opt_.relativeConstMode == 2)
+    {
+        usesRelConstBuffer_ = true;
+        return Fmt("xe_cfloat.Load(uint(%u + %s) & 255u)", reg, a0rel ? "a0" : "aL");
+    }
+    return "c[" + ConstIndex(reg, addressed, a0rel) + "]";
 }
 
 std::string Translator::AluSrc(const uint32_t* i, int n)
@@ -141,7 +154,7 @@ std::string Translator::AluSrc(const uint32_t* i, int n)
         bool src1Temp = (w2 >> 31) & 1, src2Temp = (w2 >> 30) & 1;
         bool rel0 = (w1 >> 31) & 1, rel1 = (w1 >> 30) & 1, a0rel = (w1 >> 29) & 1;
         bool addressed = n == 1 ? rel0 : n == 2 ? (src1Temp ? rel0 : rel1) : ((src1Temp && src2Temp) ? rel0 : rel1);
-        base = "c[" + ConstIndex(reg, addressed, a0rel) + "]";
+        base = ConstRead(reg, addressed, a0rel);
         absv = (i[0] >> 7) & 1;                                          // abs_constants
     }
     std::string sw = ".";
@@ -202,7 +215,7 @@ void Translator::EmitAlu(const uint32_t* i)
         bool rel0 = (w1 >> 31) & 1, rel1 = (w1 >> 30) & 1, a0rel = (w1 >> 29) & 1;
         bool addressed = (src1Temp && src2Temp) ? rel0 : rel1;
         uint32_t tempReg = (sOp & 1) | (((w2 >> 29) & 1) << 1) | (swz & 0x3C);
-        std::string a = Fmt("c[%s].%c", ConstIndex(reg3, addressed, a0rel).c_str(), kComp[((swz >> 6) + 3) & 3]);
+        std::string a = Fmt("%s.%c", ConstRead(reg3, addressed, a0rel).c_str(), kComp[((swz >> 6) + 3) & 3]);
         std::string b = Fmt("r[%u].%c", tempReg, kComp[(swz + 0) & 3]);
         if (absv) { a = "abs(" + a + ")"; b = "abs(" + b + ")"; }
         if (neg) { a = "-(" + a + ")"; b = "-(" + b + ")"; }
@@ -548,6 +561,7 @@ XenosTranslation Translator::Run()
     for (const Cf& cf : cfs) EmitExec(cf);
 
     std::string h = kPrologue;
+    if (usesRelConstBuffer_) h += "Buffer<float4> xe_cfloat : register(t40);   // same values as c[], for relative reads\n";
     if (out_.usesVertexFetch) h += kVertexFetchHelpers;
     for (uint32_t slot = 0; slot < 32; slot++)
     {
@@ -587,8 +601,9 @@ XenosTranslation Translator::Run()
 
 } // namespace
 
-XenosTranslation TranslateXenosShader(const uint32_t* words, uint32_t count, bool pixelShader)
+XenosTranslation TranslateXenosShader(const uint32_t* words, uint32_t count, bool pixelShader,
+                                      const XenosOptions& options)
 {
-    Translator t(words, count, pixelShader);
+    Translator t(words, count, pixelShader, options);
     return t.Run();
 }

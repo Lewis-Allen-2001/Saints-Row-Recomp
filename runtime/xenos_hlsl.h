@@ -19,5 +19,11 @@ struct XenosTranslation
     uint32_t instructionCount = 0;
 };
 
+// How constants read at a relative index (c[N + a0], c[N + aL]) are written. The Windows shader compiler
+// crashed on mode 0 for skinned-mesh vertex shaders; the shader check tries the others.
+//   0: c[(N + a0) & 255]   1: c[uint(N + a0) & 255u]   2: xe_cfloat.Load(...) from a Buffer<float4> (t40)
+struct XenosOptions { int relativeConstMode = 0; };
+
 // words: microcode as 32-bit values (host order, i.e. already byte-swapped from guest memory).
-XenosTranslation TranslateXenosShader(const uint32_t* words, uint32_t count, bool pixelShader);
+XenosTranslation TranslateXenosShader(const uint32_t* words, uint32_t count, bool pixelShader,
+                                      const XenosOptions& options = XenosOptions());
