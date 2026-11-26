@@ -71,3 +71,6 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Expectation: if the loader's slot resets come from a lock race, the loader stops running out of
   command-buffer objects ("!! command-buffer objects ran out" disappears / loading goes further).
   If nothing changes, keep this anyway (it matches Xenia) and audit waits/timeouts next.
+- Test 1 result (19:08): stuck on "starting". Main thread waits forever in RtlEnterCriticalSection on 0xC1010000,
+  whose header is not a lock (type 0, never set). With the old hidden locks the contents did not matter.
+  Next: logging (rule 2) — reports entering an invalid lock, who initialised it (if anyone) and the memory there.

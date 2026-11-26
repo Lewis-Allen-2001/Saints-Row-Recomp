@@ -372,8 +372,27 @@ static int32_t CsAddLockCount(uint32_t cs, int32_t delta)
         if (GuestCas32(cs + 0x10, old, (uint32_t)nv)) return nv;
     }
 }
-static void InitCS(uint32_t cs, uint32_t spinCount)
+// Diagnostics: who initialised each critical section, and report entering one that was never initialised.
+static std::mutex g_csDiagMutex;
+static std::unordered_map<uint32_t, uint32_t> g_csInitBy;   // cs -> caller of RtlInitializeCriticalSection
+static void CsCheckInitialised(uint32_t cs, uint32_t lr, const char* what)
 {
+    if (GPtr(cs)[0] == 1) return;
+    std::lock_guard<std::mutex> lk(g_csDiagMutex);
+    static std::unordered_map<uint32_t, int> reported;
+    if (reported[cs]++) return;
+    auto it = g_csInitBy.find(cs);
+    char init[64]; if (it == g_csInitBy.end()) strcpy(init, "never initialised");
+                   else sprintf(init, "initialised from %08X, since overwritten", it->second);
+    Log("!! %s on %08X which is not a valid lock (%s), called from %08X (thread %u)\n",
+            what, cs, init, lr, t_threadId);
+    for (uint32_t o = 0; o < 0x40; o += 0x10)
+        Log("!!   %08X: %08X %08X %08X %08X\n", cs - 0x10 + o, LD32(cs - 0x10 + o), LD32(cs - 0x10 + o + 4),
+                LD32(cs - 0x10 + o + 8), LD32(cs - 0x10 + o + 12));
+}
+static void InitCS(uint32_t cs, uint32_t spinCount, uint32_t lr)
+{
+    { std::lock_guard<std::mutex> lk(g_csDiagMutex); g_csInitBy[cs] = lr; }
     memset(GPtr(cs), 0, 0x1C);
     uint32_t div256 = (spinCount + 255) >> 8; if (div256 > 255) div256 = 255;
     GPtr(cs)[0] = 1;                        // EventSynchronizationObject
@@ -428,9 +447,9 @@ static void SpinAcquire(uint32_t lock, uint32_t pcr)
 }
 static void SpinRelease(uint32_t lock) { _InterlockedExchange((volatile long*)GPtr(lock), 0); }
 
-IMPL(RtlInitializeCriticalSection)             { ENTER(RtlInitializeCriticalSection); InitCS(ctx.r3.u32, 0); RET(0); }
-IMPL(RtlInitializeCriticalSectionAndSpinCount) { ENTER(RtlInitializeCriticalSectionAndSpinCount); InitCS(ctx.r3.u32, ctx.r4.u32); RET(0); }
-IMPL(RtlEnterCriticalSection)    { ENTER(RtlEnterCriticalSection); if (ctx.r3.u32) CsEnter(ctx.r3.u32); RET(0); }
+IMPL(RtlInitializeCriticalSection)             { ENTER(RtlInitializeCriticalSection); InitCS(ctx.r3.u32, 0, (uint32_t)ctx.lr); RET(0); }
+IMPL(RtlInitializeCriticalSectionAndSpinCount) { ENTER(RtlInitializeCriticalSectionAndSpinCount); InitCS(ctx.r3.u32, ctx.r4.u32, (uint32_t)ctx.lr); RET(0); }
+IMPL(RtlEnterCriticalSection)    { ENTER(RtlEnterCriticalSection); if (ctx.r3.u32) { CsCheckInitialised(ctx.r3.u32, (uint32_t)ctx.lr, "RtlEnterCriticalSection"); CsEnter(ctx.r3.u32); } RET(0); }
 IMPL(RtlLeaveCriticalSection)    { ENTER(RtlLeaveCriticalSection); if (ctx.r3.u32) CsLeave(ctx.r3.u32); RET(0); }
 IMPL(RtlTryEnterCriticalSection) { ENTER(RtlTryEnterCriticalSection); RET(!ctx.r3.u32 || CsTryEnter(ctx.r3.u32) ? 1 : 0); }
 IMPL(KfAcquireSpinLock)                 { ENTER(KfAcquireSpinLock); uint8_t old = SetIrql(ctx, 2); SpinAcquire(ctx.r3.u32, ctx.r13.u32); RET(old); }
