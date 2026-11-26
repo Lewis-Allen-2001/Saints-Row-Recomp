@@ -216,3 +216,5 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Shader check run 3 (20:44): of the 42 crashes, **form C (relative constants from a Buffer<float4>) compiles
   all 42**; B and D compile none. Made C the default (relativeConstMode = 2). The renderer must bind the
   float constants twice: as cbuffer b0 and as Buffer<float4> t40 (only used by relative reads).
+- Shader check run 4 (20:46): **189 / 189 shaders compile.** Step 6b done. (The "shaders_hlsl" footer line was
+  just the summary text; the folder is now cleared each run and the footer only shows when something failed.)

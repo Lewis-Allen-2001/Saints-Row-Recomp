@@ -53,7 +53,8 @@ if ($ShaderCheck) {
   $out.Add("")
   $log | Select-String '^!! shader ' | ForEach-Object { $out.Add("  " + $_.Line.Trim()) }
   $out.Add("")
-  $out.Add("(failed shaders: runtime\build\shaders_hlsl - HLSL and compiler error for each)")
+  if ($log | Select-String '^!! shader ') { $out.Add("(failed shaders: runtime\build\shaders_hlsl - HLSL and compiler error for each)") }
+  else { $out.Add("All shaders compiled - nothing to fix.") }
   $out | Set-Content test_summary.txt
   $out | ForEach-Object { Write-Host $_ }
   Write-Host "`nSummary saved to test_summary.txt - tell Claude 'done'." -ForegroundColor Green

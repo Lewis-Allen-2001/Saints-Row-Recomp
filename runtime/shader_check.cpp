@@ -33,6 +33,8 @@ int RunShaderCheck()
     namespace fs = std::filesystem;
     int total = 0, ok = 0, failTranslate = 0, failCompile = 0, logged = 0;
     int variantOk[3] = {};   // failed shaders that compile as B / C / D
+    std::error_code ec;
+    fs::remove_all("shaders_hlsl", ec);              // only this run's failures should be in the folder
     fs::create_directories("shaders_hlsl");
     if (!fs::exists("shaders")) { Log("!! shader check: no shaders folder - run the game once first\n"); return 1; }
     for (auto& e : fs::directory_iterator("shaders"))

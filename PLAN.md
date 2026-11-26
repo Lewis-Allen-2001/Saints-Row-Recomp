@@ -44,7 +44,7 @@ Starting a game now loads past the city stream. Step 5 (get in-game) in progress
 ## Step 6 milestones (real graphics)
 - 6a. Capture: handle IM_LOAD / IM_LOAD_IMMEDIATE, save every unique shader (local only, never committed),
       count shaders and vertex+pixel pairs. **(done)**
-- 6b. Shader translator: Xenos microcode -> HLSL, tested against the captured shaders. **(in progress:
+- 6b. Shader translator: Xenos microcode -> HLSL, tested against the captured shaders. **(done: 189/189 compile;
       runtime/xenos_hlsl.cpp; `.\test.ps1 -ShaderCheck` compiles every captured shader on the PC)**
-- 6c. Minimal D3D12 renderer: render targets, vertex fetch, textures, draws; show the game's own final frame.
+- 6c. Minimal D3D12 renderer **(next)**: render targets, vertex fetch, textures, draws; show the game's own final frame.
 - 6d. Fix what looks wrong, frame by frame.
