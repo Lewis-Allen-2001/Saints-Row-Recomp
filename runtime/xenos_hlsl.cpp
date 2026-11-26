@@ -393,6 +393,8 @@ void Translator::EmitVertexFetch(const uint32_t* i)
     if (!mini)
     {
         lastVfConst_ = constIdx * 3 + constSel;
+        bool seen = false; for (uint32_t v : out_.vertexFetchSlots) seen |= v == lastVfConst_;
+        if (!seen) out_.vertexFetchSlots.push_back(lastVfConst_);
         lastVfStride_ = stride;
         lastVfIndex_ = Fmt("%s.%c", Dest(src, srcRel).c_str(), kComp[srcSwz]);
         Line(Fmt("int vi = (int)%s(%s);", rounded ? "round" : "floor", lastVfIndex_.c_str()));
@@ -466,7 +468,8 @@ const char* kPrologue = R"(// Generated from Xbox 360 shader microcode by the Sa
 cbuffer XeFloatConsts : register(b0) { float4 c[256]; };
 cbuffer XeBoolLoopConsts : register(b1) { uint4 xe_bool[2]; uint4 xe_loop[8]; };
 cbuffer XeFetchConsts : register(b2) { uint4 xe_fetch[48]; };
-cbuffer XeSystem : register(b3) { float4 xe_ndc_scale; float4 xe_ndc_offset; uint4 xe_flags; };
+cbuffer XeSystem : register(b3) { float4 xe_ndc_scale; float4 xe_ndc_offset; uint4 xe_flags; float4 xe_alpha_ref; };
+// xe_flags.x: alpha test (bits 0-2 function, bit 3 enable)
 
 bool XeBool(uint i) { return ((xe_bool[i >> 7][(i >> 5) & 3] >> (i & 31)) & 1) != 0; }
 uint XeFetchDword(uint i) { return xe_fetch[i >> 2][i & 3]; }
@@ -561,7 +564,8 @@ XenosTranslation Translator::Run()
     for (const Cf& cf : cfs) EmitExec(cf);
 
     std::string h = kPrologue;
-    if (usesRelConstBuffer_) h += "Buffer<float4> xe_cfloat : register(t40);   // same values as c[], for relative reads\n";
+    if (usesRelConstBuffer_) h += ps_ ? "Buffer<float4> xe_cfloat : register(t41);   // same values as c[], for relative reads\n"
+                                      : "Buffer<float4> xe_cfloat : register(t40);   // same values as c[], for relative reads\n";
     if (out_.usesVertexFetch) h += kVertexFetchHelpers;
     for (uint32_t slot = 0; slot < 32; slot++)
     {
@@ -593,6 +597,10 @@ XenosTranslation Translator::Run()
     h += body_;
     h += "    } while (false);\n";
     if (!ps_) h += "    xe_pos.xyz = xe_pos.xyz * xe_ndc_scale.xyz + xe_ndc_offset.xyz * xe_pos.w;\n";
+    else h += "    if (xe_flags.x & 8u) { uint af = xe_flags.x & 7u; float al = xe_color[0].a, rf = xe_alpha_ref.x;\n"
+              "        bool pass = af == 1u ? al < rf : af == 2u ? al == rf : af == 3u ? al <= rf : af == 4u ? al > rf :\n"
+              "                    af == 5u ? al != rf : af == 6u ? al >= rf : af == 7u;\n"
+              "        if (!pass) discard; }\n";
     h += "}\n";
     out_.hlsl = h;
     out_.ok = true;

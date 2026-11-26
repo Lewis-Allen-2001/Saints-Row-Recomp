@@ -12,6 +12,7 @@
 #include <vector>
 #include "runtime.h"
 #include "video.h"
+#include "renderer.h"
 
 static constexpr int OUT_W = 1280, OUT_H = 720;
 static std::mutex g_frameMutex;
@@ -105,6 +106,10 @@ static bool Decode(const TexInfo& t, std::vector<uint32_t>& out)
     }
 }
 
+// for the Direct3D 12 renderer
+void* GetGameWindowHandle() { return g_hwnd; }
+bool DecodeTexture(const TexInfo& t, std::vector<uint32_t>& out) { return Decode(t, out); }
+
 static const char* FormatName(uint32_t f)
 {
     switch (f) { case 2: return "8"; case 4: return "565"; case 6: return "8888"; case 18: return "DXT1";
@@ -162,9 +167,18 @@ void PresentFrame(const std::vector<TexInfo>& texs, uint32_t frame, uint64_t dra
     if (g_hwnd)
     {
         char title[256];
-        snprintf(title, sizeof title, "Saints Row (recompiled) - frame %u - %llu draws - showing: %s", frame, (unsigned long long)draws, g_status.c_str());
-        SetWindowTextA(g_hwnd, title);
-        InvalidateRect(g_hwnd, nullptr, FALSE);
+        if (RendererEnabled())
+        {
+            char rs[128]; RendererStatus(rs, sizeof rs);
+            snprintf(title, sizeof title, "Saints Row (recompiled) - frame %u - %s", frame, rs);
+            SetWindowTextA(g_hwnd, title);
+        }
+        else
+        {
+            snprintf(title, sizeof title, "Saints Row (recompiled) - frame %u - %llu draws - showing: %s", frame, (unsigned long long)draws, g_status.c_str());
+            SetWindowTextA(g_hwnd, title);
+            InvalidateRect(g_hwnd, nullptr, FALSE);
+        }
     }
 }
 
@@ -174,6 +188,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
     case WM_PAINT:
     {
+        if (RendererEnabled()) { ValidateRect(hwnd, nullptr); return 0; }   // Direct3D 12 draws the window
         PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);
         RECT rc; GetClientRect(hwnd, &rc);
         BITMAPINFO bi{}; bi.bmiHeader.biSize = sizeof(bi.bmiHeader); bi.bmiHeader.biWidth = OUT_W; bi.bmiHeader.biHeight = -OUT_H;

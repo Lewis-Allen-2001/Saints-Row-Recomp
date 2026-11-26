@@ -218,3 +218,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   float constants twice: as cbuffer b0 and as Buffer<float4> t40 (only used by relative reads).
 - Shader check run 4 (20:46): **189 / 189 shaders compile.** Step 6b done. (The "shaders_hlsl" footer line was
   just the summary text; the folder is now cleared each run and the footer only shows when something failed.)
+- **6c first version (21:xx): runtime/renderer.cpp.** Direct3D 12, one 1280x720 BGRA8 target + D32 depth, shown
+  at each swap (old sprite painting off; `--no-renderer` brings it back). Per draw: translated shaders,
+  PSO cache (shaders, topology, blend RB_BLENDCONTROL0, depth RB_DEPTHCONTROL, colour mask), constants from
+  registers (VS 0x4000, PS 0x4400, bool/loop 0x4900, fetch 0x4800 with vertex-buffer addresses rebased to
+  copies in the upload buffer), viewport from PA_CL_VPORT_* / PA_CL_VTE_CNTL folded into xe_ndc_scale/offset,
+  alpha test (RB_COLORCONTROL + RB_ALPHA_REF) in the pixel shader, indices byte-swapped, fans/quads -> lists,
+  rectangle lists via a geometry shader, 2D textures decoded (video.cpp) and cached.
+  Skipped: resolves (RB_MODECONTROL 6), immediate indices, 3D/cube textures, other render targets, culling.
+  The log reports ">> renderer: frame N, draws, drawn, skipped (by reason) ..." every 300 frames.
+  Checked here with a Windows syntax check (clang --target=x86_64-w64-mingw32 + MinGW-w64 headers + libc++ 18).

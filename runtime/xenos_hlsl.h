@@ -14,6 +14,7 @@ struct XenosTranslation
     uint32_t textureMask = 0;   // texture fetch constants used (bit n = slot n)
     uint8_t textureDim[32] = {};// 0 = 1D, 1 = 2D, 2 = 3D/stacked, 3 = cube
     bool usesVertexFetch = false;
+    std::vector<uint32_t> vertexFetchSlots;   // vertex fetch constants read (slot = index * 3 + sel; 2 dwords each)
     bool writesDepth = false;
     uint32_t colorMask = 0;     // pixel shader: colour exports written (bit n = target n)
     uint32_t instructionCount = 0;
@@ -21,7 +22,8 @@ struct XenosTranslation
 
 // How constants read at a relative index (c[N + a0], c[N + aL]) are written. The Windows shader compiler
 // crashed on mode 0 for skinned-mesh vertex shaders; the shader check tries the others.
-//   0: c[(N + a0) & 255]   1: c[uint(N + a0) & 255u]   2: xe_cfloat.Load(...) from a Buffer<float4> (t40)
+//   0: c[(N + a0) & 255]   1: c[uint(N + a0) & 255u]   2: xe_cfloat.Load(...) from a Buffer<float4>
+//   (t40 in vertex shaders, t41 in pixel shaders)
 struct XenosOptions { int relativeConstMode = 2; };   // 2: the only form that compiles all skinned shaders (shader check 2026-11-26)
 
 // words: microcode as 32-bit values (host order, i.e. already byte-swapped from guest memory).

@@ -17,8 +17,8 @@ target_compile_options(ppc_game PRIVATE -w /arch:AVX "/FI${CMAKE_CURRENT_SOURCE_
 target_precompile_headers(ppc_game PRIVATE ${KIT}/ppc/ppc_recomp_shared.h)
 
 # The PC runtime
-add_executable(SaintsRowPC main.cpp kernel.cpp kernel_stubs.cpp kernel_crt.cpp kernel_fs.cpp kernel_threads.cpp gpu.cpp video.cpp audio.cpp memory.cpp input.cpp net.cpp xenos_hlsl.cpp shader_check.cpp)
-target_link_libraries(SaintsRowPC PRIVATE ppc_game XenonUtils winmm d3dcompiler)
+add_executable(SaintsRowPC main.cpp kernel.cpp kernel_stubs.cpp kernel_crt.cpp kernel_fs.cpp kernel_threads.cpp gpu.cpp video.cpp audio.cpp memory.cpp input.cpp net.cpp xenos_hlsl.cpp shader_check.cpp renderer.cpp)
+target_link_libraries(SaintsRowPC PRIVATE ppc_game XenonUtils winmm d3dcompiler d3d12 dxgi)
 target_compile_options(SaintsRowPC PRIVATE /arch:AVX -Wno-unused-parameter)
 target_compile_definitions(SaintsRowPC PRIVATE SR_GAME_DIR="${GAME_DIR}" NOMINMAX)
 target_link_options(SaintsRowPC PRIVATE /STACK:0x4000000)

@@ -379,6 +379,7 @@ int main(int argc, char** argv)
         if (a == "--skip-videos") { g_skipVideos = true; Log("skip-videos mode: .bik files are hidden from the game\n"); }
         else if (a == "--no-workarounds") { g_noWorkarounds = true; Log("workarounds OFF: running the game exactly as recompiled\n"); }
         else if (a == "--autotest" && i + 1 < argc) autotestSeconds = atoi(argv[++i]);
+        else if (a == "--no-renderer") { void RendererSetDisabled(); RendererSetDisabled(); Log("renderer off: showing textures only\n"); }
         else if (a == "--shader-check") { int r = RunShaderCheck(); fflush(nullptr); return r; }
         else if (a == "--press" && i + 1 < argc)
         {

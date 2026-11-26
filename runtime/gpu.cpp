@@ -12,6 +12,7 @@
 #include <thread>
 #include "runtime.h"
 #include "video.h"
+#include "renderer.h"
 #include "memory.h"
 #include <vector>
 #include <map>
@@ -90,6 +91,7 @@ static std::atomic<bool> g_gpuStarted{false};
 static uint64_t g_activeShader[2];                       // [0] vertex, [1] pixel (hash)
 static std::map<uint64_t, uint32_t> g_shaderSizes[2];    // hash -> size in dwords
 static std::map<std::pair<uint64_t, uint64_t>, uint64_t> g_shaderPairs;   // (vs, ps) -> draws
+static std::map<uint64_t, std::vector<uint32_t>> g_shaderWords[2];          // hash -> microcode (for the renderer)
 static uint64_t HashDwords(const uint32_t* w, uint32_t n)
 {
     uint64_t h = 1469598103934665603ull;                 // FNV-1a over the dword values
@@ -103,6 +105,7 @@ static void LoadShader(uint32_t type, const std::vector<uint32_t>& words)
     g_activeShader[type] = h;
     if (g_shaderSizes[type].count(h)) return;
     g_shaderSizes[type][h] = (uint32_t)words.size();
+    g_shaderWords[type][h] = words;
     CreateDirectoryA("shaders", nullptr);
     char name[64]; sprintf(name, "shaders\\%s_%016llX.bin", type ? "ps" : "vs", (unsigned long long)h);
     if (FILE* f = fopen(name, "wb"))
@@ -461,13 +464,36 @@ static uint32_t ExecutePacket(auto&& read, uint32_t i, int depth)
             LoadShader(type, w);
             break;
         }
-        case 0x22: case 0x36:                                        // DRAW_INDX(_2): not rendered yet
+        case 0x22: case 0x36:                                        // DRAW_INDX(_2)
+        {
             g_shaderPairs[{ g_activeShader[0], g_activeShader[1] }]++;
+            // DRAW_INDX: d0 = visibility query, d1 = VGT_DRAW_INITIATOR, [d2 = index base, d3 = index size]
+            // DRAW_INDX_2: d0 = VGT_DRAW_INITIATOR, then immediate indices
+            uint32_t k = op == 0x22 ? 1 : 0;
+            if (count > k)
+            {
+                uint32_t init = d(k);
+                WriteRegister(0x21FC, init);
+                XeDraw dr;
+                dr.primType = init & 0x3F; dr.sourceSelect = (init >> 6) & 3; dr.index32 = (init >> 11) & 1; dr.indexCount = init >> 16;
+                if (dr.sourceSelect == 0 && count >= k + 3)
+                {
+                    dr.indexAddress = d(k + 1); uint32_t sz = d(k + 2);
+                    dr.indexEndian = sz >> 30; dr.indexBufferBytes = (sz & 0xFFFFFF) * (dr.index32 ? 4 : 2);
+                    uint32_t maxCount = dr.indexBufferBytes / (dr.index32 ? 4 : 2);
+                    if (maxCount && dr.indexCount > maxCount) dr.indexCount = maxCount;
+                }
+                auto vsIt = g_shaderWords[0].find(g_activeShader[0]);
+                auto psIt = g_shaderWords[1].find(g_activeShader[1]);
+                if (vsIt != g_shaderWords[0].end() && psIt != g_shaderWords[1].end())
+                    RendererDraw(g_regs, dr, { g_activeShader[0], &vsIt->second }, { g_activeShader[1], &psIt->second });
+            }
+        }
             g_draws++; CollectTextures();
             if ((g_drawDumps < 3 && g_draws > 200) || (g_drawDumps >= 3 && g_drawDumps < 6 && g_draws > 2000)) { DumpDraw(op, d, count); g_drawDumps++; }
             break;
         case 0x10:                                                   // NOP - VdSwap's end-of-frame marker
-            if (count >= 2 && d(0) == SWAP_MAGIC) { PresentFrame(g_frameTextures, ++g_presented, g_draws); g_frameTextures.clear(); }
+            if (count >= 2 && d(0) == SWAP_MAGIC) { RendererSwap(); PresentFrame(g_frameTextures, ++g_presented, g_draws); g_frameTextures.clear(); }
             break;
         case 0x2D:                                                   // SET_CONSTANT
         {
