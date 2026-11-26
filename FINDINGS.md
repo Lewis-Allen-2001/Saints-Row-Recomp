@@ -83,3 +83,6 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   build_exe.ps1 now copies patches/xex.cpp into deps when it changes.
   Expectation: no hang on "starting"; also any other code that read a kernel variable now gets real data,
   which may change loading behaviour.
+- Test 3 (19:18): 223 "unknown data import" lines. Most type-0 records belong to *functions* (each function
+  import has a data record and a thunk). Xenia fills function data slots with 0xDEADC0DE and unimplemented
+  variables with 0xD000BEEF|ordinal<<16. Now done the same way; only the 37 real variables get memory.

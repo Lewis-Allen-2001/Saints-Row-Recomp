@@ -633,6 +633,16 @@ void ResolveVariableImports()
     for (const auto& vi : g_xexVariableImports)
     {
         uint32_t key = vi.ordinal | (vi.kernel ? 0 : 0x10000);
+        // Only these ordinals are variables (Xenia's export tables); the rest are functions, whose data
+        // slot Xenia fills with a marker. Variables Xenia does not implement get 0xD000BEEF | ordinal<<16.
+        static const uint16_t kKernelVars[] = { 0x00C, 0x00E, 0x012, 0x017, 0x01B, 0x01C, 0x036, 0x03A, 0x03E,
+            0x059, 0x0AD, 0x0B5, 0x0CB, 0x106, 0x112, 0x156, 0x157, 0x158, 0x193, 0x1AE, 0x1AF, 0x1BE, 0x1BF,
+            0x1C0, 0x1C1, 0x25C, 0x266, 0x26B, 0x26D, 0x26E, 0x2AB, 0x2DB, 0x2DC, 0x2F1, 0x345 };
+        static const uint16_t kXamVars[] = { 0x3DB, 0xA29 };
+        bool isVar = false;
+        if (vi.kernel) { for (uint16_t o : kKernelVars) isVar |= o == vi.ordinal; }
+        else           { for (uint16_t o : kXamVars) isVar |= o == vi.ordinal; }
+        if (!isVar) { ST32(vi.address, 0xDEADC0DE); continue; }
         uint32_t v = made[key];
         const char* name = "unknown";
         if (!v)
@@ -669,7 +679,12 @@ void ResolveVariableImports()
             made[key] = v;
             Log("data import %s ordinal 0x%X (%s) at slot %08X -> %08X\n", vi.kernel ? "xboxkrnl" : "xam",
                 vi.ordinal, name, vi.address, v);
-            if (!strcmp(name, "unknown")) Log("!! data import ordinal 0x%X is not known: given an empty block\n", vi.ordinal);
+            if (!strcmp(name, "unknown"))
+            {   // a variable Xenia does not implement either: same marker as Xenia
+                v = 0xD000BEEF | ((vi.ordinal & 0xFFF) << 16); made[key] = v;
+                Log("data import %s ordinal 0x%X is a variable we do not implement (like Xenia): marker %08X\n",
+                    vi.kernel ? "xboxkrnl" : "xam", vi.ordinal, v);
+            }
         }
         ST32(vi.address, v);
     }
