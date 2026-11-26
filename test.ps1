@@ -1,16 +1,24 @@
 # One-step test: build, run the game hands-free, and write a short summary.
 #   .\test.ps1                  build + 60 s run, pressing A at 10, 14, 18, 22 and 26 s
 #   .\test.ps1 -NoBuild         run again without building
+#   .\test.ps1 -NoPull          don't fetch Claude's latest changes from GitHub first
 #   .\test.ps1 -Seconds 90 -Press "10,14,20"
 # The summary goes to test_summary.txt (and the full log stays in runtime\build\saintsrow_log.txt).
 param(
   [int]$Seconds = 60,
   [string]$Press = "10,14,18,22,26",
-  [switch]$NoBuild
+  [switch]$NoBuild,
+  [switch]$NoPull
 )
 try {
 Set-Location $PSScriptRoot
 $ErrorActionPreference = "Continue"
+
+if (-not $NoPull -and (Test-Path .git)) {
+  Write-Host "== Getting the latest changes from GitHub" -ForegroundColor Cyan
+  git pull --ff-only
+  if ($LASTEXITCODE) { Write-Host "git pull failed (see above). Tell Claude 'done', or run again with -NoPull." -ForegroundColor Red; exit 1 }
+}
 
 if (-not $NoBuild) {
   Write-Host "== Building" -ForegroundColor Cyan

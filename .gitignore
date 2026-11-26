@@ -23,3 +23,6 @@ peek_output.txt
 *.lib
 *.obj
 *.pdb
+
+# Test output
+test_summary.txt
