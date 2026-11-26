@@ -289,3 +289,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   rectangle from the vertices (clamped to the scissor, 8-pixel aligned), and an advanced destination base
   inside an existing resolved texture is turned back into x / y (pitch / 32 macro tiles, bytes per pixel
   from RB_COPY_DEST_INFO format).
+- **6c part 2 test 3 (21:33): full Player Creation frame correct** (tiles line up: sky, ground, character,
+  menu, prompts). Remaining: skin glows white / washed out while the T-shirt looks right.
+  Suspect: CTX1 (format 60) normal maps were not decoded (read as zeros) -> broken lighting on skin.
+  **Change:** CTX1 decoding (per 4x4 block, 32-bit endian swap; dword 0 = endpoints x0 = bits 8-15,
+  y0 = 0-7, x1 = 24-31, y1 = 16-23; dword 1 = DXT-style 2-bit indices, 4-step blend) -> R = x, G = y.
+  If the skin is still wrong next: texture sign (fetch dword 0 sign_x..w bits 2-9: signed formats)
+  and gamma are the next suspects.

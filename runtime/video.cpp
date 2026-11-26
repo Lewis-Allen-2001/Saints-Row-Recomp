@@ -116,6 +116,27 @@ static bool Decode(const TexInfo& t, std::vector<uint32_t>& out)
         }
         return true;
     }
+    case 60: // CTX1: 2-channel normal-map compression (8:8 endpoints + DXT-style 2-bit indices) -> R = x, G = y
+    {
+        uint32_t bw = (t.width + 3) / 4, bh = (t.height + 3) / 4, pitchBlocks = pitchTexels / 4;
+        for (uint32_t by = 0; by < bh; by++) for (uint32_t bx = 0; bx < bw; bx++)
+        {
+            uint8_t blk[8]; memcpy(blk, src + ElementOffset(t, bx, by, 3, pitchBlocks), 8);
+            EndianSwapBytes(blk, 8, t.endian);
+            uint32_t d0 = blk[0] | blk[1] << 8 | blk[2] << 16 | (uint32_t)blk[3] << 24;
+            uint32_t d1 = blk[4] | blk[5] << 8 | blk[6] << 16 | (uint32_t)blk[7] << 24;
+            int ex[4] = { (int)((d0 >> 8) & 0xFF), (int)(d0 >> 24), 0, 0 }, ey[4] = { (int)(d0 & 0xFF), (int)((d0 >> 16) & 0xFF), 0, 0 };
+            ex[2] = (2 * ex[0] + ex[1]) / 3; ey[2] = (2 * ey[0] + ey[1]) / 3;
+            ex[3] = (ex[0] + 2 * ex[1]) / 3; ey[3] = (ey[0] + 2 * ey[1]) / 3;
+            for (int py = 0; py < 4; py++) for (int px = 0; px < 4; px++)
+            {
+                uint32_t x = bx * 4 + px, y = by * 4 + py; if (x >= t.width || y >= t.height) continue;
+                int i = (d1 >> (2 * (py * 4 + px))) & 3;
+                out[y * t.width + x] = 0xFF000000 | (uint32_t)ex[i] << 16 | (uint32_t)ey[i] << 8;
+            }
+        }
+        return true;
+    }
     default: return false;
     }
 }
@@ -127,7 +148,7 @@ bool DecodeTexture(const TexInfo& t, std::vector<uint32_t>& out) { return Decode
 static const char* FormatName(uint32_t f)
 {
     switch (f) { case 2: return "8"; case 4: return "565"; case 6: return "8888"; case 18: return "DXT1";
-                 case 19: return "DXT3"; case 20: return "DXT5"; default: return "other"; }
+                 case 19: return "DXT3"; case 20: return "DXT5"; case 60: return "CTX1"; default: return "other"; }
 }
 
 // Called by the GPU command processor at the end of each frame with the textures its draws used.
