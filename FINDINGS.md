@@ -303,3 +303,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   - gamma render target (RB_COLOR_INFO format 1 = 8_8_8_8_GAMMA): pixel shader converts linear -> gamma;
   - culling: PA_SU_SC_MODE_CNTL bits 0/1 cull front/back, bit 2 face (0 = CCW front); off for rectangle lists.
   Translator changed -> shader check first.
+- 6c part 2 test 5 (21:47): black screen (all draws run, front buffer presented). Most likely culling with the
+  wrong winding: Xenia's rule (face 0 = CCW front) assumes Xenia's NDC orientation; ours keeps the Xbox's, which
+  mirrors winding -> every menu triangle culled. **Change:** face 0 = clockwise front. Added `--no-cull`
+  (use with test.ps1 -Extra "--no-cull") to confirm/rule out culling in one run.
