@@ -38,7 +38,7 @@ static uint32_t g_regs[0x8000];
 // Timeline of loading events (object hand-outs, slot resets, frames, presents): the last 250 are kept
 // and written to the log when the game first runs out of command-buffer objects.
 static std::mutex g_tlMutex; static std::deque<std::string> g_tl;
-static void Timeline(const char* fmt, ...)
+void Timeline(const char* fmt, ...)
 {
     static auto t0 = std::chrono::steady_clock::now();
     long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();

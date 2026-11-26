@@ -128,3 +128,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Test 8 (19:46, `-Press "10"`): healthy, 0 errors, 3300 frames; GPU work rose to 12.2 M packets / 1.3 M draws
   (vs 3.2 M / 318 k with no presses), so the press did advance the game (likely into the main menu).
   Next: `-Press "10,14"` (the stall began ~17 s, after the 2nd press, in the old 5-press runs).
+- **Test 9 (19:49, `-Press "10,14"`): the 2nd press triggers it.** Right after it the game opens
+  sr_city_stream.vpp_xbox2 (starts loading the city = new game) and the objects run out. Same step where
+  Xenia crashed, so Xenia is no reference past this point.
+  The start-up memset (sub_8263D8D8 via sub_82184260) runs only once, from sub_82186F08, so it is NOT what
+  clears the callback after the press. No code writes the slot 0x82839A44 directly (reached via TLS+7720).
+  **Logging (rule 2):** CPU hardware watchpoint (DR0, write, 4 bytes) on the slot in every guest thread;
+  each write logs ">> frame-callback slot written ..." with value, thread and game call stack.

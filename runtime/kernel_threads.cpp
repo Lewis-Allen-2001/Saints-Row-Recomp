@@ -477,7 +477,7 @@ struct ThreadStart { KObject* obj; uint32_t xapi, start, param, stackSize, kthre
 static std::atomic<uint32_t> g_threadIds{1};
 
 // watchdog: what is every guest thread doing?
-struct ThreadInfo { uint32_t id, start; const char* const* lastImport; HANDLE host = nullptr; std::atomic<bool> alive{true};
+struct ThreadInfo { uint32_t id, start; const char* const* lastImport; HANDLE host = nullptr; std::atomic<bool> alive{true}; bool watchArmed = false;
                     const char* waitDesc = nullptr; const std::atomic<bool>* inWait = nullptr; const char* finalImport = nullptr; };
 static std::mutex g_tiMutex;
 static std::vector<ThreadInfo*> g_threads;
@@ -486,17 +486,60 @@ void RegisterThread(uint32_t id, uint32_t start)
     auto* ti = new ThreadInfo{ id, start, &g_lastImport };
     ti->waitDesc = t_waitDesc; ti->inWait = &t_inWait;
     DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &ti->host,
-                    THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
+                    THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, 0);
     std::lock_guard<std::mutex> lk(g_tiMutex); g_threads.push_back(ti);
+}
+// ---- Diagnostics: hardware watchpoint on the D3D frame-callback slot (context 0x828399E0 + 100) ----
+// The callback resets the command-buffer object counter every frame. Something stops that after a game
+// is started; the game reaches the slot through a TLS pointer, so the writer cannot be found statically.
+// Every guest thread gets debug register DR0 = write watch on the slot; each write is logged with the
+// writing game thread and its game call stack.
+static const uint32_t kWatchGuestAddr = 0x828399E0 + 100;
+int GuestStackFromContext(const CONTEXT* ctx, uint32_t* out, int max);   // main.cpp
+void Timeline(const char* fmt, ...);                                     // gpu.cpp
+static void ArmWatch(HANDLE h)
+{
+    if (SuspendThread(h) == (DWORD)-1) return;
+    CONTEXT c{}; c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    if (GetThreadContext(h, &c))
+    {
+        c.Dr0 = (DWORD64)(g_base + kWatchGuestAddr);
+        c.Dr7 = (c.Dr7 & ~0x000F0003ull) | 0x1ull | (0x1ull << 16) | (0x3ull << 18);   // L0, write, 4 bytes
+        SetThreadContext(h, &c);
+    }
+    ResumeThread(h);
+}
+static LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* ep)
+{
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(ep->ContextRecord->Dr6 & 1))
+        return EXCEPTION_CONTINUE_SEARCH;
+    ep->ContextRecord->Dr6 = 0;
+    static std::atomic<int> s_logs{0};
+    uint32_t v = LD32(kWatchGuestAddr);
+    Timeline("frame-callback slot written: now %08X (thread %u)", v, t_threadId);
+    if (s_logs++ < 60)
+    {
+        uint32_t st[12]; int n = GuestStackFromContext(ep->ContextRecord, st, 12);
+        char buf[200] = ""; for (int i = 0; i < n; i++) sprintf(buf + strlen(buf), "%s%08X", i ? " <- " : "", st[i]);
+        Log(">> frame-callback slot written at %llu ms: now %08X, game thread %u, in %s\n",
+            (unsigned long long)GetTickCount64(), v, t_threadId, buf);
+    }
+    return EXCEPTION_CONTINUE_EXECUTION;
 }
 void GpuHookStatus();   // gpu.cpp: reports a constant upload that has been running for a long time
 void StartWatchdog()
 {
     RegisterThread(0, 0);   // main thread
     std::thread([] {
+        AddVectoredExceptionHandler(1, WatchHandler);
         for (int tick = 1;; tick++)
         {
-            Sleep(5000);
+            for (int w = 0; w < 25; w++)   // arm new threads' watchpoints every 200 ms
+            {
+                Sleep(200);
+                std::lock_guard<std::mutex> lk(g_tiMutex);
+                for (auto* ti : g_threads) if (!ti->watchArmed && ti->alive && ti->host) { ArmWatch(ti->host); ti->watchArmed = true; }
+            }
             std::lock_guard<std::mutex> lk(g_tiMutex);
             Log("-- watchdog %ds: %zu guest threads\n", tick * 5, g_threads.size());
             for (auto* t : g_threads)

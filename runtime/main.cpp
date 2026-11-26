@@ -117,6 +117,18 @@ static int UnwindHostStack(CONTEXT c, uintptr_t* rips, int maxRips)
     __except (EXCEPTION_EXECUTE_HANDLER) { }   // the thread was mid-call; keep what we have
     return n;
 }
+// Game functions on the stack described by a CPU context (innermost first), e.g. inside an exception handler.
+int GuestStackFromContext(const CONTEXT* ctx, uint32_t* out, int max)
+{
+    uintptr_t rips[48];
+    t_inStackCapture = true;
+    int n = UnwindHostStack(*ctx, rips, 48);
+    t_inStackCapture = false;
+    int k = 0; uint32_t last = 0;
+    for (int i = 0; i < n && k < max; i++)
+        if (uint32_t g = GuestFunctionAtChecked(rips[i])) if (g != last) { out[k++] = g; last = g; }
+    return k;
+}
 // Suspends the thread, unwinds its host stack and returns the game functions on it (innermost first).
 int CaptureGuestStack(HANDLE th, uint32_t* out, int max)
 {
