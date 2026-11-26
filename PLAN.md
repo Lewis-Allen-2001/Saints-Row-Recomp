@@ -16,7 +16,7 @@ It stopped on a GPU control register (read during the CPU-interrupt handshake) h
 
 ## Steps
 
-1. **Make testing automatic.** `test.ps1` builds, launches, presses Start/A on its own, closes after a fixed time, and writes a short summary.
+1. **Make testing automatic.** *(in progress: `test.ps1` added)* `test.ps1` builds, launches, presses Start/A on its own, closes after a fixed time, and writes a short summary.
    - Done when: a test is "run `test.ps1`, say done", and two runs in a row give the same result.
 2. **Check the virtual GPU against Xenia, command by command** (register writes, constant loads, command lists, waits, interrupts, tiling, events), plus a self-test with known command sequences.
    - Done when: the self-test passes and no GPU control register ever holds junk.

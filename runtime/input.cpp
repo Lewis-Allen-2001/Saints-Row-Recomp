@@ -5,6 +5,8 @@
 //   Left Shift / C = left / right stick click.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <vector>
+#include <chrono>
 #include <atomic>
 #include "runtime.h"
 #include "video.h"
@@ -57,6 +59,22 @@ static bool KeyboardPad(XINPUT_GAMEPAD_& g)
     return true;
 }
 
+// Automatic testing (--press): press A for 200 ms at each listed second after start-up.
+std::vector<double> g_autoPressSeconds;
+static const auto g_inputStart = std::chrono::steady_clock::now();
+static bool AutoPressA()
+{
+    double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_inputStart).count();
+    for (double p : g_autoPressSeconds)
+        if (t >= p && t < p + 0.2)
+        {
+            static double s_logged = -1;
+            if (s_logged != p) { s_logged = p; Log("   autotest: pressing A at %.0f s\n", p); }
+            return true;
+        }
+    return false;
+}
+
 static std::atomic<uint32_t> g_packet{1};
 IMPL(XamInputGetState)   // (userIndex, flags, XINPUT_STATE*) -> 0 or ERROR_DEVICE_NOT_CONNECTED
 {
@@ -76,6 +94,7 @@ IMPL(XamInputGetState)   // (userIndex, flags, XINPUT_STATE*) -> 0 or ERROR_DEVI
             if (k.sThumbRX) s.Gamepad.sThumbRX = k.sThumbRX; if (k.sThumbRY) s.Gamepad.sThumbRY = k.sThumbRY;
             if (k.bLeftTrigger) s.Gamepad.bLeftTrigger = k.bLeftTrigger; if (k.bRightTrigger) s.Gamepad.bRightTrigger = k.bRightTrigger;
         }
+        if (AutoPressA()) s.Gamepad.wButtons |= A;
         connected = true;                         // player 1 always has at least the keyboard
     }
     if (!connected) RET(0x48F);

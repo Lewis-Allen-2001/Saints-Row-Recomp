@@ -1,0 +1,73 @@
+# One-step test: build, run the game hands-free, and write a short summary.
+#   .\test.ps1                  build + 60 s run, pressing A at 10, 14, 18, 22 and 26 s
+#   .\test.ps1 -NoBuild         run again without building
+#   .\test.ps1 -Seconds 90 -Press "10,14,20"
+# The summary goes to test_summary.txt (and the full log stays in runtime\build\saintsrow_log.txt).
+param(
+  [int]$Seconds = 60,
+  [string]$Press = "10,14,18,22,26",
+  [switch]$NoBuild
+)
+try {
+Set-Location $PSScriptRoot
+$ErrorActionPreference = "Continue"
+
+if (-not $NoBuild) {
+  Write-Host "== Building" -ForegroundColor Cyan
+  & "$PSScriptRoot\build_exe.ps1" *>&1 | Tee-Object build_log.txt
+  if ($LASTEXITCODE) { Write-Host "Build failed: not running the game. Tell Claude 'done'." -ForegroundColor Red; exit 1 }
+}
+
+Write-Host "== Running the game for $Seconds s (A pressed at $Press s). Keep your hands off the keyboard." -ForegroundColor Cyan
+Set-Location "$PSScriptRoot\runtime\build"
+$t = Get-Date
+$p = Start-Process -FilePath "$PSScriptRoot\runtime\build\SaintsRowPC.exe" -WorkingDirectory "$PSScriptRoot\runtime\build" -ArgumentList "--skip-videos","--autotest",$Seconds,"--press",$Press -PassThru
+# safety net: the exe stops itself, but don't wait forever if it hangs on the way out
+if (-not $p.WaitForExit(($Seconds + 30) * 1000)) { Stop-Process -Id $p.Id -Force; $code = "killed (did not stop by itself)" }
+else { $code = $p.ExitCode }
+$secs = [int]((Get-Date) - $t).TotalSeconds
+Add-Content saintsrow_log.txt "-- exe ended after $secs s with exit code $code"
+Set-Location $PSScriptRoot
+
+# ---- summary ----
+$log = Get-Content "runtime\build\saintsrow_log.txt"
+$out = New-Object System.Collections.Generic.List[string]
+$out.Add("Saints Row test run - $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
+$out.Add("")
+if ($log -match '^-- autotest finished') { $result = "OK: still running after $Seconds s (no crash)" }
+elseif ($log -match '^!! CRASH') { $result = "CRASHED" }
+elseif ($log -match 'KeBugCheck') { $result = "GAME STOPPED ITSELF (KeBugCheck)" }
+elseif ($log -match '^game asked to exit') { $result = "GAME EXITED" }
+else { $result = "ENDED UNEXPECTEDLY" }
+$out.Add("Result:   $result  (ran $secs s, exit code $code)")
+
+$frames = ($log | Select-String '>> VdSwap: game presented frame (\d+)' | Select-Object -Last 1)
+$gpu = ($log | Select-String '>> GPU: .*' | Select-Object -Last 1)
+$out.Add("Frames:   $(if ($frames) { $frames.Matches[0].Groups[1].Value } else { 'none' })")
+$out.Add("GPU:      $(if ($gpu) { $gpu.Line.Trim() } else { 'no activity' })")
+$files = $log | Select-String 'open "([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Select-Object -Last 3
+$out.Add("Last files opened: $($files -join ', ')")
+$presses = ($log | Select-String 'autotest: pressing A').Count
+$out.Add("A presses delivered to the game: $presses")
+$out.Add("")
+
+$errs = $log | Where-Object { $_ -like '!!*' -and $_ -notlike '*0xE06D7363*' } | Select-Object -Unique
+$out.Add("Errors ($($errs.Count) different):")
+$errs | Select-Object -First 25 | ForEach-Object { $out.Add("  $_") }
+$out.Add("")
+
+# what every thread was doing at the last health check
+$w = ($log | Select-String '^-- watchdog' | Select-Object -Last 1)
+if ($w) {
+  $out.Add("Threads at the last health check:")
+  for ($i = $w.LineNumber - 1; $i -lt $log.Count; $i++) {
+    $l = $log[$i]
+    if ($i -gt $w.LineNumber - 1 -and $l -notlike '--*') { break }
+    if ($l -like '-- constant upload*' -or $l -like '-- GPU progress*') { continue }
+    $out.Add("  $l")
+  }
+}
+$out | Set-Content test_summary.txt
+$out | ForEach-Object { Write-Host $_ }
+Write-Host "`nSummary saved to test_summary.txt - tell Claude 'done'." -ForegroundColor Green
+} finally { Set-Location $PSScriptRoot }   # always end back in the SR-PC-Kit folder

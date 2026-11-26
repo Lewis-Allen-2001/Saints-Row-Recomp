@@ -40,5 +40,5 @@ cmake --build runtime\build --target SaintsRowPC -- -k 0
 $ok = ($LASTEXITCODE -eq 0) -and (Test-Path runtime\build\SaintsRowPC.exe)
 $mins = [int]((Get-Date) - $start).TotalMinutes
 if ($ok) { Write-Host "`nBUILD OK in $mins min: runtime\build\SaintsRowPC.exe" -ForegroundColor Green }
-else { Write-Host "`nBUILD FAILED after $mins min - tell Claude 'done' so it can read build_log.txt" -ForegroundColor Red }
+else { Write-Host "`nBUILD FAILED after $mins min - tell Claude 'done' so it can read build_log.txt" -ForegroundColor Red; exit 1 }
 } finally { Set-Location $PSScriptRoot }   # always end back in the SR-PC-Kit folder

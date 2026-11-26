@@ -4,6 +4,7 @@ A static recompilation of Saints Row (Xbox 360) to a native Windows program, bui
 
 **This repository holds no game data.** You need your own copy of the game. The C++ that XenonRecomp generates from the game's executable (`ppc/`) is derived from the game, so it is not committed either: each person generates it locally with the scripts.
 
+- `test.ps1`: one-step test. Builds, runs the game hands-free (presses A on its own), stops after 60 s and writes `test_summary.txt`.
 - `PLAN.md`: the step-by-step plan and the rules we follow.
 - `FINDINGS.md`: what we have learned, what was ruled out, and which workarounds are active.
 - `runtime/`: the PC side: memory, Xbox kernel/XAM functions, virtual GPU, audio, input, window.

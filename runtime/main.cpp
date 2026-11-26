@@ -2,6 +2,7 @@
 // Loads the game's code into a 4 GB "Xbox memory" space and starts it.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <string>
 #include <cstdarg>
 #include <cstring>
 #include <mutex>
@@ -344,10 +345,24 @@ int main(int argc, char** argv)
     Log("Saints Row PC runtime - boot test\n");
 
     extern bool g_skipVideos;
+    extern std::vector<double> g_autoPressSeconds;
+    int autotestSeconds = 0;
     std::string xexPath = std::string(SR_GAME_DIR) + "/default.xex";
     for (int i = 1; i < argc; i++)
     {
-        if (std::string(argv[i]) == "--skip-videos") { g_skipVideos = true; Log("skip-videos mode: .bik files are hidden from the game\n"); }
+        std::string a = argv[i];
+        if (a == "--skip-videos") { g_skipVideos = true; Log("skip-videos mode: .bik files are hidden from the game\n"); }
+        else if (a == "--autotest" && i + 1 < argc) autotestSeconds = atoi(argv[++i]);
+        else if (a == "--press" && i + 1 < argc)
+        {
+            // comma-separated seconds, e.g. 10,14,18
+            std::string list = argv[++i];
+            for (size_t p = 0; p < list.size();)
+            {
+                size_t q = list.find(',', p); if (q == std::string::npos) q = list.size();
+                g_autoPressSeconds.push_back(atof(list.substr(p, q - p).c_str())); p = q + 1;
+            }
+        }
         else xexPath = argv[i];
     }
     auto file = LoadFile(xexPath);
@@ -371,6 +386,17 @@ int main(int argc, char** argv)
     SetupGuestThread(ctx, 0x100000);
     g_mainKThread = t_kthread;
     StartWatchdog();
+    if (autotestSeconds > 0)
+    {
+        std::string presses;
+        for (double p : g_autoPressSeconds) presses += std::to_string((int)p) + "s ";
+        Log("autotest: will stop after %d s; pressing A at: %s\n", autotestSeconds, presses.empty() ? "(none)" : presses.c_str());
+        std::thread([autotestSeconds] {
+            Sleep(autotestSeconds * 1000);
+            Log("-- autotest finished: game still running after %d s\n", autotestSeconds);
+            ExitProcess(0);
+        }).detach();
+    }
     Log("starting game at 0x%zX ...\n\n", img.entry_point);
 
     PPCFunc* entry = PPC_LOOKUP_FUNC(g_base, img.entry_point);
