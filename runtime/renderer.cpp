@@ -85,7 +85,8 @@ struct State
         UINT descUsed = 0;
         UINT64 fenceValue = 0;
         std::unordered_map<uint64_t, UINT64> vertexCopies;  // (address, size) -> offset in upload
-        std::vector<ID3D12Resource*> tempUploads;          // texture uploads, released when this frame is reused
+        std::vector<ID3D12Resource*> tempUploads;          // texture uploads and replaced resources, released when
+                                                           // this frame is reused (the GPU may still be using them)
     } frames[kFrames];
     ID3D12GraphicsCommandList* list = nullptr;
     ID3D12Fence* fence = nullptr;
@@ -107,7 +108,9 @@ struct State
 
 void Fail(const char* what, HRESULT hr)
 {
-    Log("!! renderer: %s failed (0x%08lX) - falling back to the texture viewer\n", what, (unsigned long)hr);
+    HRESULT removed = g.dev ? g.dev->GetDeviceRemovedReason() : S_OK;
+    Log("!! renderer: %s failed (0x%08lX, device removed reason 0x%08lX) - falling back to the texture viewer\n",
+        what, (unsigned long)hr, (unsigned long)removed);
     g.failed = true;
 }
 
@@ -474,7 +477,7 @@ State::ColorTarget* GetColorTarget(uint32_t base, uint32_t pitch, UINT w, UINT h
     uint64_t key = (uint64_t)base | (uint64_t)pitch << 16;
     auto& t = g.colorTargets[key];
     if (t.res && t.w >= w && t.h >= h) return &t;
-    if (t.res) { w = w > t.w ? w : t.w; h = h > t.h ? h : t.h; t.res->Release(); t.res = nullptr; }   // grow (contents lost)
+    if (t.res) { w = w > t.w ? w : t.w; h = h > t.h ? h : t.h; g.frames[g.frame].tempUploads.push_back(t.res); t.res = nullptr; }   // grow (contents lost)
     else { t.rtv = g.rtvHeap->GetCPUDescriptorHandleForHeapStart(); t.rtv.ptr += (SIZE_T)g.rtvUsed++ * g.rtvInc; }
     D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC rd{};
@@ -566,7 +569,7 @@ void Resolve(const uint32_t* regs)
         auto& r = g.resolved[dest];
         if (!r.res || r.w != dw || r.h != dh)
         {
-            if (r.res) r.res->Release();
+            if (r.res) g.frames[g.frame].tempUploads.push_back(r.res);    // freed once the GPU is done with this frame
             D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
             D3D12_RESOURCE_DESC rd{};
             rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = dw; rd.Height = dh; rd.DepthOrArraySize = 1; rd.MipLevels = 1;

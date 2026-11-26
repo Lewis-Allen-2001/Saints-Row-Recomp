@@ -274,3 +274,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   - VdSwap passes the front buffer (fetch constant at r4) in the swap packet; the swap blits that resolved image
     to the window (fallback: last drawn target). Log: ">> renderer targets: ..." every 300 frames.
   - Not yet: EDRAM aliasing, write-back to guest memory, depth resolves, MSAA, texture sign/gamma.
+- 6c part 2 test 1 (21:25): title screen shown through the new path (900/900 frames from the game's front
+  buffer). Crash when city loading creates new targets (960x960, 160x128, 640x384, 800x736): access to 0x28
+  inside a D3D12 DLL. Cause: growing a target / re-creating a resolved image released the old resource while
+  the open command list still referenced it. **Fix:** replaced resources go to the frame's deferred-release
+  list (freed after the GPU finishes that frame). Fail() now also logs the device-removed reason.
