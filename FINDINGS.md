@@ -194,3 +194,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Our command processor ignored IM_LOAD (0x27) / IM_LOAD_IMMEDIATE (0x2B), so shaders were never seen.
   Added both (as Xenia: type in the low 2 bits of the address / dword 0, size in dwords in the low 16 bits
   of dword 1) and a capture of every unique shader to runtime\build\shaders (local only).
+- 6a result (20:22, 90 s): **108 vertex + 69 pixel shaders, 148 pairs** captured (local only).
+  Decoder check on 28 of them (tools/xenos/cfcheck.py): all valid. Control flow used: alloc, exec, exece,
+  cexecp / cexecpc (predicated) — no loops, calls or jumps, so shaders are straight-line code + predication.
+  Plan for 6b: our own microcode -> HLSL translator (format reference: Xenia ucode.h, BSD), compiled on the
+  PC at run time with Windows' d3dcompiler_47.dll (no extra install).
