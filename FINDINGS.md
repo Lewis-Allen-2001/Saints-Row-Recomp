@@ -125,3 +125,6 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   (label corrected: the in-game loop sub_82186C10 also runs the menus/attract mode).
   **Conclusion:** the "loading stall" only happens after the A presses — i.e. when starting a game, the same
   step where Xenia Canary crashed. Start-up and front-end loading work. Next: find which press triggers it.
+- Test 8 (19:46, `-Press "10"`): healthy, 0 errors, 3300 frames; GPU work rose to 12.2 M packets / 1.3 M draws
+  (vs 3.2 M / 318 k with no presses), so the press did advance the game (likely into the main menu).
+  Next: `-Press "10,14"` (the stall began ~17 s, after the 2nd press, in the old 5-press runs).
