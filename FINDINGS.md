@@ -100,3 +100,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   Unimplemented calls in the log are network/XAM only (sockets, XUID, system version) — not threading/GPU.
   **Step 3 result:** 3 real kernel bugs fixed (guest locks, data imports, timing), loading stall unchanged.
   Moving to option 2: run the game in Xenia Canary and compare (does it load? what does its log show?).
+## Option 2 — Xenia Canary (2026-11-26 19:34)
+- In Xenia Canary the game shows the splash screens and **loads to the menus** (crashes later, entering
+  character creation — a Xenia problem, not ours). So the game can get past our stall with Xenia's behaviour.
+- Xenia's default log has no detail on D3D command buffers; it does confirm a similar thread layout.
+- Since the kernel side now matches, back to the GPU (step 2 was unfinished). Compared interrupt delivery:
+  Xenia runs the D3D interrupt callback inside a faked DPC (IRQL 2 at PCR+0x18, prcb.dpc_active at PCR+0x150).
+  We did not. **Change 5:** do the same. Expectation: if D3D's interrupt handler behaves differently outside a
+  DPC (e.g. skips recycling command buffers), the "ran out" error goes away.
+  (Xenia's vblank counter is not read anywhere; process type during the callback already matched.)

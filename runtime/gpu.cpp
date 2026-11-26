@@ -115,7 +115,13 @@ static void InterruptThread()
         ctx->r3.u64 = src & 0xFF; ctx->r4.u64 = g_intUser;
         uint32_t sb = g_regs[REG_SCRATCH_ADDR];
         if ((src & 0xFF) == 1) GpuTrace("CPU: interrupt handler start (cpu %u), word %08X, callback %08X", src >> 8, LD32(Phys(sb)), LD32(Phys(sb + 16)));
+        // As Xenia (EmulateCPInterruptDPC): the real callback runs inside a DPC, so raise IRQL to
+        // DISPATCH_LEVEL (PCR+0x18) and set prcb.dpc_active (PCR+0x150) while it runs.
+        uint8_t* pcr = GPtr(ctx->r13.u32);
+        uint8_t oldIrql = pcr[0x18];
+        pcr[0x18] = 2; ST32(ctx->r13.u32 + 0x150, 1);
         fn(*ctx, g_base);
+        ST32(ctx->r13.u32 + 0x150, 0); pcr[0x18] = oldIrql;
         if ((src & 0xFF) == 1) GpuTrace("CPU: interrupt handler done, word %08X", LD32(Phys(sb)));
     }
 }
