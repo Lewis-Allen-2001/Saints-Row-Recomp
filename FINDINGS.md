@@ -213,3 +213,6 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   (`c[(N + a0) & 255]`, skinning); none of the passing ones does (checked on the 13 local vertex shaders).
   Next run retries each failure as B (uint index), C (relative constants from a Buffer<float4>, t40),
   D (optimiser off) and reports which forms compile.
+- Shader check run 3 (20:44): of the 42 crashes, **form C (relative constants from a Buffer<float4>) compiles
+  all 42**; B and D compile none. Made C the default (relativeConstMode = 2). The renderer must bind the
+  float constants twice: as cbuffer b0 and as Buffer<float4> t40 (only used by relative reads).
