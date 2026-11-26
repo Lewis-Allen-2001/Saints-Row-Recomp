@@ -87,17 +87,31 @@ static bool Decode(const TexInfo& t, std::vector<uint32_t>& out)
             uint8_t blk[16]; memcpy(blk, src + ElementOffset(t, bx, by, log2, pitchBlocks), blockBytes);
             EndianSwapBytes(blk, blockBytes, t.endian);
             const uint8_t* c = blk + (blockBytes - 8);
+            // alpha: DXT3 = 4 bits per texel, DXT5 = two endpoints + 3-bit indices, DXT1 = from the colour mode
+            uint8_t alpha[16];
+            for (int k = 0; k < 16; k++) alpha[k] = 255;
+            if (t.format == 19)
+                for (int k = 0; k < 16; k++) { uint8_t v = (blk[k / 2] >> ((k & 1) * 4)) & 0xF; alpha[k] = v * 17; }
+            else if (t.format == 20)
+            {
+                uint8_t a0 = blk[0], a1 = blk[1], pal[8] = { a0, a1 };
+                if (a0 > a1) for (int k = 1; k < 7; k++) pal[k + 1] = (uint8_t)(((7 - k) * a0 + k * a1) / 7);
+                else { for (int k = 1; k < 5; k++) pal[k + 1] = (uint8_t)(((5 - k) * a0 + k * a1) / 5); pal[6] = 0; pal[7] = 255; }
+                uint64_t bitsA = 0; for (int k = 0; k < 6; k++) bitsA |= (uint64_t)blk[2 + k] << (8 * k);
+                for (int k = 0; k < 16; k++) alpha[k] = pal[(bitsA >> (3 * k)) & 7];
+            }
             uint16_t c0 = c[0] | c[1] << 8, c1 = c[2] | c[3] << 8; uint32_t bits = c[4] | c[5] << 8 | c[6] << 16 | (uint32_t)c[7] << 24;
             auto rgb = [](uint16_t v, int& r, int& g, int& b) { r = (v >> 11) * 255 / 31; g = ((v >> 5) & 63) * 255 / 63; b = (v & 31) * 255 / 31; };
             int r[4], g[4], b[4]; rgb(c0, r[0], g[0], b[0]); rgb(c1, r[1], g[1], b[1]);
             if (c0 > c1 || t.format != 18) { for (int k = 0; k < 3; k++) {} r[2] = (2 * r[0] + r[1]) / 3; g[2] = (2 * g[0] + g[1]) / 3; b[2] = (2 * b[0] + b[1]) / 3;
                                               r[3] = (r[0] + 2 * r[1]) / 3; g[3] = (g[0] + 2 * g[1]) / 3; b[3] = (b[0] + 2 * b[1]) / 3; }
-            else { r[2] = (r[0] + r[1]) / 2; g[2] = (g[0] + g[1]) / 2; b[2] = (b[0] + b[1]) / 2; r[3] = g[3] = b[3] = 0; }
+            else { r[2] = (r[0] + r[1]) / 2; g[2] = (g[0] + g[1]) / 2; b[2] = (b[0] + b[1]) / 2; r[3] = g[3] = b[3] = 0;
+                   if (t.format == 18) for (int k = 0; k < 16; k++) if (((bits >> (2 * k)) & 3) == 3) alpha[k] = 0; }   // DXT1 punch-through
             for (int py = 0; py < 4; py++) for (int px = 0; px < 4; px++)
             {
                 uint32_t x = bx * 4 + px, y = by * 4 + py; if (x >= t.width || y >= t.height) continue;
                 int i = (bits >> (2 * (py * 4 + px))) & 3;
-                out[y * t.width + x] = 0xFF000000 | r[i] << 16 | g[i] << 8 | b[i];
+                out[y * t.width + x] = (uint32_t)alpha[py * 4 + px] << 24 | r[i] << 16 | g[i] << 8 | b[i];
             }
         }
         return true;

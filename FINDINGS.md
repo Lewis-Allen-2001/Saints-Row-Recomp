@@ -233,3 +233,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   xe_pass. Rule from now on: after any translator change, run `.\test.ps1 -ShaderCheck` before a game run
   (the epilogue was added after the last shader check, so it was never compiled).
   Also seen: 1 draw per frame skipped as a resolve (RB_MODECONTROL copy) — expected for now.
+- **6c test 2 (21:04): FIRST REAL FRAMES.** Title screen (logo artwork) and the character-customisation menu
+  render; the user saw the city briefly. 99%+ of draws run (only resolves skipped).
+  Problems: all text = solid grey/white boxes; at city load 1388 draws skipped "buffer full".
+  Texture formats seen: DXT1 78, DXT5 24, CTX1 (60) 12, DXT3 6, k_8 2, 8888 1.
+  Cause of the boxes: the DXT decoder made every texel opaque (font glyph shapes live in alpha) and the
+  fetch-constant swizzle (dword 3 bits 1-12) was ignored. **Fix:** DXT3 explicit alpha, DXT5 interpolated
+  alpha, DXT1 punch-through; swizzle applied after decoding. Textures now upload through their own temporary
+  buffers (released when the frame is reused) so city loading cannot fill the per-frame buffer.
+  Not yet: CTX1 (normal maps), resolves, 3D/cube textures, culling.

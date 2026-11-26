@@ -72,6 +72,7 @@ struct State
         UINT descUsed = 0;
         UINT64 fenceValue = 0;
         std::unordered_map<uint64_t, UINT64> vertexCopies;  // (address, size) -> offset in upload
+        std::vector<ID3D12Resource*> tempUploads;          // texture uploads, released when this frame is reused
     } frames[kFrames];
     ID3D12GraphicsCommandList* list = nullptr;
     ID3D12Fence* fence = nullptr;
@@ -381,13 +382,32 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint
     Texture tex;
     if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&tex.res))))
         return fallback;
-    UINT64 rowPitch = AlignUp((UINT64)t.width * 4, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT), off;
-    if (!Alloc(rowPitch * t.height, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, off)) { tex.res->Release(); return fallback; }
-    uint8_t* dst = g.frames[g.frame].cpu + off;
+    // the texture's swizzle (fetch dword 3, bits 1-12): 3 bits per output channel, 0-3 = source channel, 4 = 0, 5 = 1
+    uint32_t swz = (f[3] >> 1) & 0xFFF;
+    if (swz != 0x688)
+        for (uint32_t& px : pixels)
+        {
+            uint8_t srcc[4] = { (uint8_t)(px >> 16), (uint8_t)(px >> 8), (uint8_t)px, (uint8_t)(px >> 24) };   // R G B A
+            uint8_t o[4];
+            for (int c = 0; c < 4; c++) { uint32_t sel = (swz >> (3 * c)) & 7; o[c] = sel < 4 ? srcc[sel] : sel == 5 ? 255 : 0; }
+            px = (uint32_t)o[3] << 24 | (uint32_t)o[0] << 16 | (uint32_t)o[1] << 8 | o[2];
+        }
+    // upload through a temporary buffer of its own (released when this frame's buffers are reused)
+    UINT64 rowPitch = AlignUp((UINT64)t.width * 4, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+    D3D12_HEAP_PROPERTIES up{}; up.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = rowPitch * t.height; bd.Height = 1;
+    bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12Resource* tmp = nullptr;
+    if (FAILED(g.dev->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&tmp))))
+    { tex.res->Release(); return fallback; }
+    uint8_t* dst = nullptr; D3D12_RANGE none{ 0, 0 };
+    tmp->Map(0, &none, (void**)&dst);
     for (uint32_t y = 0; y < t.height; y++) memcpy(dst + y * rowPitch, &pixels[(size_t)y * t.width], (size_t)t.width * 4);
+    tmp->Unmap(0, nullptr);
+    g.frames[g.frame].tempUploads.push_back(tmp);
     D3D12_TEXTURE_COPY_LOCATION src{}, dstLoc{};
-    src.pResource = g.frames[g.frame].upload; src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    src.PlacedFootprint.Offset = off;
+    src.pResource = tmp; src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    src.PlacedFootprint.Offset = 0;
     src.PlacedFootprint.Footprint = { DXGI_FORMAT_B8G8R8A8_UNORM, t.width, t.height, 1, (UINT)rowPitch };
     dstLoc.pResource = tex.res; dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstLoc.SubresourceIndex = 0;
     g.list->CopyTextureRegion(&dstLoc, 0, 0, 0, &src, nullptr);
@@ -596,6 +616,8 @@ void RendererSwap()
         WaitForSingleObject(g.fenceEvent, 2000);
     }
     nf.used = 0; nf.descUsed = 0; nf.vertexCopies.clear();
+    for (ID3D12Resource* r : nf.tempUploads) r->Release();
+    nf.tempUploads.clear();
     nf.alloc->Reset();
     g.list->Reset(nf.alloc, nullptr);
     float black[4] = { 0, 0, 0, 1 };
