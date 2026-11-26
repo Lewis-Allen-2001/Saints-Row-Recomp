@@ -156,9 +156,9 @@ IMPL(KeDelayExecutionThread)   // (mode, alertable, i64* interval in 100ns, nega
 {
     ENTER(KeDelayExecutionThread);
     if (ctx.r4.u32 && DeliverApcs(ctx)) RET(0xC0);   // alertable: run pending completion routines
-    int64_t t = (int64_t)LD64(ctx.r5.u32);
-    DWORD ms = t < 0 ? (DWORD)(-t / 10000) : 0;
-    Sleep(ms > 1000 ? 1000 : ms); RET(STATUS_SUCCESS);
+    int64_t GuestTimeoutTo100ns(int64_t t);   // kernel_threads.cpp (relative or absolute, as Xenia)
+    int64_t t100 = GuestTimeoutTo100ns((int64_t)LD64(ctx.r5.u32));
+    Sleep((DWORD)((t100 + 9999) / 10000)); RET(STATUS_SUCCESS);   // 0 = give up the time slice
 }
 
 // ---------- strings ----------

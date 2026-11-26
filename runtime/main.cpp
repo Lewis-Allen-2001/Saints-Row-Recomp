@@ -2,6 +2,8 @@
 // Loads the game's code into a 4 GB "Xbox memory" space and starts it.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
 #include <string>
 #include <cstdarg>
 #include <cstring>
@@ -370,6 +372,9 @@ int main(int argc, char** argv)
     auto file = LoadFile(xexPath);
     if (file.empty()) { Log("ERROR: could not open %s\n", xexPath.c_str()); return 1; }
 
+    // Windows sleeps/timeouts default to ~15.6 ms steps; the Xbox's are ~1 ms. Ask for 1 ms so a 1 ms
+    // game sleep or a 2 ms wait poll does not take 15 ms.
+    { UINT r = timeBeginPeriod(1); Log("timer resolution 1 ms: %s\n", r == 0 ? "ok" : "FAILED"); }
     g_base = ReserveGuestMemory();
     if (!g_base) { Log("ERROR: could not reserve 4 GB of address space\n"); return 1; }
     AddVectoredExceptionHandler(1, GuestFaultHandler);

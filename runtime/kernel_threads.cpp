@@ -174,6 +174,16 @@ static void TraceWait(const char* fn, const std::vector<KObject*>& v, const std:
 }
 
 // timeoutPtr: guest i64* in 100ns units (negative = relative), 0 = wait forever
+// Xbox timeout (100 ns units): negative = relative, positive = absolute system time (FILETIME), 0 = now.
+// Returns the remaining time in 100 ns units (never negative).
+int64_t GuestTimeoutTo100ns(int64_t t)
+{
+    if (t < 0) return -t;
+    if (t == 0) return 0;
+    FILETIME ft; GetSystemTimeAsFileTime(&ft);
+    int64_t now = ((int64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    return t > now ? t - now : 0;
+}
 static uint32_t WaitObjects(std::vector<KObject*>& objs, bool waitAll, uint32_t timeoutPtr)
 {
     struct InWait { InWait() { t_inWait = true; } ~InWait() { t_inWait = false; } } inWait;
@@ -181,8 +191,8 @@ static uint32_t WaitObjects(std::vector<KObject*>& objs, bool waitAll, uint32_t 
     auto deadline = Clock::now();
     if (!infinite)
     {
-        int64_t t = (int64_t)LD64(timeoutPtr);
-        if (t < 0) deadline += std::chrono::microseconds(-t / 10);
+        int64_t t = (int64_t)LD64(timeoutPtr);   // 100 ns units: negative = relative, positive = absolute
+        deadline += std::chrono::microseconds(GuestTimeoutTo100ns(t) / 10);
     }
     DWORD tid = GetCurrentThreadId();
     std::unique_lock<std::mutex> lk(g_km);

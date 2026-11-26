@@ -86,3 +86,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Test 3 (19:18): 223 "unknown data import" lines. Most type-0 records belong to *functions* (each function
   import has a data record and a thunk). Xenia fills function data slots with 0xDEADC0DE and unimplemented
   variables with 0xD000BEEF|ordinal<<16. Now done the same way; only the 37 real variables get memory.
+- Test 4 (19:21): back to the earlier state (600 frames, no crash, objects still run out). The data-import fix
+  was a real bug but not the loading cause.
+  **Change 3 (waits/sleeps vs Xenia):**
+  - Under test: Windows timer resolution set to 1 ms (timeBeginPeriod). The loader resets its slots about
+    every 15 ms, which is exactly Windows' default 15.6 ms timer step: a 1 ms game sleep or our 2 ms wait poll
+    really took ~15 ms. Expectation: the loader's loop gets much faster / the reset pattern changes.
+  - Correctness (as Xenia): absolute (positive) timeouts were treated as "already expired"; sleeps were capped
+    at 1 s. Both now handled properly.
