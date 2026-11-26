@@ -3,6 +3,7 @@
 // are mapped to host objects by address; Nt* handles map to the same host objects.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <intrin.h>
 #include <atomic>
 #include <cstring>
 #include <chrono>
@@ -350,51 +351,94 @@ IMPL(NtWaitForMultipleObjectsEx) // (count, handles*, type 0=all 1=any, mode, al
     uint32_t r = WaitObjects(v, ctx.r5.u32 == 0, ctx.r8.u32); TRACE("  -> 0x%X", r); RET(r);
 }
 
-// ---------------- critical sections & spinlocks (host locks keyed by guest address) ----------------
-struct HostLock { std::mutex m; std::condition_variable cv; DWORD owner = 0; int count = 0; };
-static std::mutex g_lockMapMutex;
-static std::unordered_map<uint32_t, std::unique_ptr<HostLock>> g_locks;
-static HostLock* LockFor(uint32_t addr)
+// ---------------- critical sections, spin locks, IRQL (as Xenia implements them) ----------------
+// X_RTL_CRITICAL_SECTION: +0 dispatcher header (type 1 = synchronization event, +1 = spin count / 256,
+// +4 signal state), +0x10 lock count (-1 = free), +0x14 recursion count, +0x18 owning KTHREAD.
+// The state lives in guest memory, so game code that looks at a lock sees the truth; a thread that has
+// to wait sleeps on the section's own header as an auto-reset event.
+extern thread_local uint32_t t_kthread;   // main.cpp: this thread's KTHREAD
+static inline bool GuestCas32(uint32_t addr, uint32_t expect, uint32_t value)
 {
-    std::lock_guard<std::mutex> lk(g_lockMapMutex);
-    auto& p = g_locks[addr]; if (!p) p = std::make_unique<HostLock>(); return p.get();
+    volatile long* p = (volatile long*)GPtr(addr);
+    long e = (long)_byteswap_ulong(expect), v = (long)_byteswap_ulong(value);
+    return _InterlockedCompareExchange(p, v, e) == e;
 }
-static void LockEnter(uint32_t addr)
+static int32_t CsAddLockCount(uint32_t cs, int32_t delta)
 {
-    HostLock* l = LockFor(addr); DWORD tid = GetCurrentThreadId();
-    std::unique_lock<std::mutex> lk(l->m);
-    if (l->owner == tid) { l->count++; return; }
-    l->cv.wait(lk, [&] { return l->count == 0; });
-    l->owner = tid; l->count = 1;
+    for (;;)
+    {
+        uint32_t old = LD32(cs + 0x10);
+        int32_t nv = (int32_t)old + delta;
+        if (GuestCas32(cs + 0x10, old, (uint32_t)nv)) return nv;
+    }
 }
-static bool LockTry(uint32_t addr)
+static void InitCS(uint32_t cs, uint32_t spinCount)
 {
-    HostLock* l = LockFor(addr); DWORD tid = GetCurrentThreadId();
-    std::lock_guard<std::mutex> lk(l->m);
-    if (l->owner == tid) { l->count++; return true; }
-    if (l->count) return false;
-    l->owner = tid; l->count = 1; return true;
+    memset(GPtr(cs), 0, 0x1C);
+    uint32_t div256 = (spinCount + 255) >> 8; if (div256 > 255) div256 = 255;
+    GPtr(cs)[0] = 1;                        // EventSynchronizationObject
+    GPtr(cs)[1] = (uint8_t)div256;
+    ST32(cs + 0x10, 0xFFFFFFFF);            // lock count -1 = free
+    std::lock_guard<std::mutex> lk(g_km);
+    g_byGuest.erase(cs);                    // a reused address must not keep an old object
 }
-static void LockLeave(uint32_t addr)
+static void CsEnter(uint32_t cs)
 {
-    HostLock* l = LockFor(addr); DWORD tid = GetCurrentThreadId();
-    std::lock_guard<std::mutex> lk(l->m);
-    if (l->owner != tid || l->count == 0) return;
-    if (--l->count == 0) { l->owner = 0; l->cv.notify_one(); }
+    uint32_t me = t_kthread;
+    if (LD32(cs + 0x18) == me) { CsAddLockCount(cs, 1); ST32(cs + 0x14, LD32(cs + 0x14) + 1); return; }
+    for (uint32_t spin = GPtr(cs)[1] * 256u; spin; spin--)
+        if (GuestCas32(cs + 0x10, 0xFFFFFFFF, 0)) { ST32(cs + 0x18, me); ST32(cs + 0x14, 1); return; }
+    if (CsAddLockCount(cs, 1) != 0)
+    {
+        std::vector<KObject*> v; { std::lock_guard<std::mutex> lk(g_km); v.push_back(FromGuest(cs)); }
+        TraceWait("RtlEnterCriticalSection", v, { cs }, false, 0);
+        WaitObjects(v, false, 0);
+    }
+    ST32(cs + 0x18, me); ST32(cs + 0x14, 1);
 }
-static void InitCS(uint32_t cs) { memset(GPtr(cs), 0, 0x1C); GPtr(cs)[0] = 1; ST32(cs + 0x10, 0xFFFFFFFF); LockFor(cs); }
+static bool CsTryEnter(uint32_t cs)
+{
+    uint32_t me = t_kthread;
+    if (GuestCas32(cs + 0x10, 0xFFFFFFFF, 0)) { ST32(cs + 0x18, me); ST32(cs + 0x14, 1); return true; }
+    if (LD32(cs + 0x18) == me) { CsAddLockCount(cs, 1); ST32(cs + 0x14, LD32(cs + 0x14) + 1); return true; }
+    return false;
+}
+static void CsLeave(uint32_t cs)
+{
+    int32_t rc = (int32_t)LD32(cs + 0x14) - 1;
+    ST32(cs + 0x14, (uint32_t)rc);
+    if (rc != 0) { CsAddLockCount(cs, -1); return; }
+    ST32(cs + 0x18, 0);
+    if (CsAddLockCount(cs, -1) != -1)       // someone is waiting: wake one
+    {
+        std::lock_guard<std::mutex> lk(g_km);
+        if (KObject* o = FromGuest(cs)) SetEventObj(o);
+    }
+}
+// Spin lock = a guest word holding the owner's PCR address (0 = free). IRQL = byte at PCR+0x18.
+static uint8_t SetIrql(PPCContext& ctx, uint8_t irql) { uint8_t* p = GPtr(ctx.r13.u32) + 0x18; uint8_t old = *p; *p = irql; return old; }
+static void SpinAcquire(uint32_t lock, uint32_t pcr)
+{
+    for (uint32_t n = 0; !GuestCas32(lock, 0, pcr); n++)
+    {
+        if (n < 64) _mm_pause();
+        else if (n < 256) SwitchToThread();
+        else Sleep(0);
+    }
+}
+static void SpinRelease(uint32_t lock) { _InterlockedExchange((volatile long*)GPtr(lock), 0); }
 
-IMPL(RtlInitializeCriticalSection)             { ENTER(RtlInitializeCriticalSection); InitCS(ctx.r3.u32); RET(0); }
-IMPL(RtlInitializeCriticalSectionAndSpinCount) { ENTER(RtlInitializeCriticalSectionAndSpinCount); InitCS(ctx.r3.u32); RET(0); }
-IMPL(RtlEnterCriticalSection)    { ENTER(RtlEnterCriticalSection); LockEnter(ctx.r3.u32); RET(0); }
-IMPL(RtlLeaveCriticalSection)    { ENTER(RtlLeaveCriticalSection); LockLeave(ctx.r3.u32); RET(0); }
-IMPL(RtlTryEnterCriticalSection) { ENTER(RtlTryEnterCriticalSection); RET(LockTry(ctx.r3.u32) ? 1 : 0); }
-IMPL(KfAcquireSpinLock)                 { ENTER(KfAcquireSpinLock); LockEnter(ctx.r3.u32); RET(0); }
-IMPL(KfReleaseSpinLock)                 { ENTER(KfReleaseSpinLock); LockLeave(ctx.r3.u32); RET(0); }
-IMPL(KeAcquireSpinLockAtRaisedIrql)     { ENTER(KeAcquireSpinLockAtRaisedIrql); LockEnter(ctx.r3.u32); RET(0); }
-IMPL(KeReleaseSpinLockFromRaisedIrql)   { ENTER(KeReleaseSpinLockFromRaisedIrql); LockLeave(ctx.r3.u32); RET(0); }
-IMPL(KeRaiseIrqlToDpcLevel) { ENTER(KeRaiseIrqlToDpcLevel); RET(0); }
-IMPL(KfLowerIrql)           { ENTER(KfLowerIrql); RET(0); }
+IMPL(RtlInitializeCriticalSection)             { ENTER(RtlInitializeCriticalSection); InitCS(ctx.r3.u32, 0); RET(0); }
+IMPL(RtlInitializeCriticalSectionAndSpinCount) { ENTER(RtlInitializeCriticalSectionAndSpinCount); InitCS(ctx.r3.u32, ctx.r4.u32); RET(0); }
+IMPL(RtlEnterCriticalSection)    { ENTER(RtlEnterCriticalSection); if (ctx.r3.u32) CsEnter(ctx.r3.u32); RET(0); }
+IMPL(RtlLeaveCriticalSection)    { ENTER(RtlLeaveCriticalSection); if (ctx.r3.u32) CsLeave(ctx.r3.u32); RET(0); }
+IMPL(RtlTryEnterCriticalSection) { ENTER(RtlTryEnterCriticalSection); RET(!ctx.r3.u32 || CsTryEnter(ctx.r3.u32) ? 1 : 0); }
+IMPL(KfAcquireSpinLock)                 { ENTER(KfAcquireSpinLock); uint8_t old = SetIrql(ctx, 2); SpinAcquire(ctx.r3.u32, ctx.r13.u32); RET(old); }
+IMPL(KfReleaseSpinLock)                 { ENTER(KfReleaseSpinLock); SpinRelease(ctx.r3.u32); if (ctx.r4.u32 < 2) SetIrql(ctx, (uint8_t)ctx.r4.u32); RET(0); }
+IMPL(KeAcquireSpinLockAtRaisedIrql)     { ENTER(KeAcquireSpinLockAtRaisedIrql); SpinAcquire(ctx.r3.u32, ctx.r13.u32); RET(0); }
+IMPL(KeReleaseSpinLockFromRaisedIrql)   { ENTER(KeReleaseSpinLockFromRaisedIrql); SpinRelease(ctx.r3.u32); RET(0); }
+IMPL(KeRaiseIrqlToDpcLevel) { ENTER(KeRaiseIrqlToDpcLevel); RET(SetIrql(ctx, 2)); }
+IMPL(KfLowerIrql)           { ENTER(KfLowerIrql); SetIrql(ctx, (uint8_t)ctx.r3.u32); RET(0); }
 IMPL(KeEnterCriticalRegion) { ENTER(KeEnterCriticalRegion); RET(0); }
 IMPL(KeLeaveCriticalRegion) { ENTER(KeLeaveCriticalRegion); RET(0); }
 

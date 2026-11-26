@@ -59,3 +59,15 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Image base 0x82000000, size 0x2160000, entry 0x827178B0; 16,247 functions in .pdata.
 - Main loop `sub_82186F08`; loading wait `sub_821888C0` spins on byte 0x829D4F4C (set by the loader `sub_82188FB8`).
 - Per-thread D3D device pointer at TLS +7688; present path `sub_8263DE08` calls the frame callback at context +100.
+
+## Step 3 — kernel audit vs Xenia (2026-11-26)
+**Change 1: critical sections, spin locks and IRQL now work like Xenia.**
+- Before: hidden PC-side locks keyed by address. The game's own lock structs in guest memory never changed
+  (lock count stayed -1, owner stayed 0), so any game code that checks a lock inline saw "free" while another
+  thread held it, and inline lock fast paths could not cooperate with ours.
+- Now: lock count / recursion / owner live in the guest struct (+0x10/+0x14/+0x18), with atomic updates; a
+  waiting thread sleeps on the section's own header as an auto-reset event. Spin locks hold the owner's PCR
+  address; IRQL is stored at PCR+0x18 and returned to the game.
+- Expectation: if the loader's slot resets come from a lock race, the loader stops running out of
+  command-buffer objects ("!! command-buffer objects ran out" disappears / loading goes further).
+  If nothing changes, keep this anyway (it matches Xenia) and audit waits/timeouts next.
