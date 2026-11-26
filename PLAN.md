@@ -1,0 +1,36 @@
+# Plan
+
+Last updated 2026-11-26. Also kept as a Claude Doc.
+
+## Where we are
+
+The furthest run so far reached about 2,870 frames and 950,000 draw calls, well into loading the city; the worker threads no longer get stuck.
+
+It stopped on a GPU control register (read during the CPU-interrupt handshake) holding a floating-point value instead of a control value. So the virtual GPU is putting shader data into the wrong registers: a bug in how we read the game's GPU commands, and a likely cause of several hangs we have been chasing.
+
+## Why we kept looping
+
+- The GPU and Xbox system layer was written from scratch by trial and error, and each piece only got fixed after it broke. Xenia (the open-source Xbox 360 emulator) already describes how these parts behave; we should check against it.
+- Every test needed a person: build, launch, press Space twice, wait, close.
+- Workarounds piled up (the buffer-counter workaround may not be needed once the GPU bug is fixed).
+
+## Steps
+
+1. **Make testing automatic.** `test.ps1` builds, launches, presses Start/A on its own, closes after a fixed time, and writes a short summary.
+   - Done when: a test is "run `test.ps1`, say done", and two runs in a row give the same result.
+2. **Check the virtual GPU against Xenia, command by command** (register writes, constant loads, command lists, waits, interrupts, tiling, events), plus a self-test with known command sequences.
+   - Done when: the self-test passes and no GPU control register ever holds junk.
+3. **Check the Xbox system layer the same way** (threads, events, CPU core numbers, interrupt delivery, memory).
+   - Done when: every system call the game makes has been checked once.
+4. **Remove the workarounds and retest.**
+   - Done when: the game loads into the city with no game-specific workarounds.
+5. **Get in-game.** City loaded, frames keep presenting, input moves the player (confirmed from the log).
+6. **Real graphics.** Shaders through XenosRecomp, drawn with DirectX 12.
+   - Done when: the city renders in the window.
+7. **Sound and polish.** XMA audio, full controller support, resolution and frame-rate settings.
+
+## Rules
+
+1. Each change targets one confirmed cause and states what the next run should show. If it doesn't, undo it rather than stack on it.
+2. After two failed attempts at the same problem, go back to the reference (Xenia) or add better logging, never a third guess.
+3. Keep `FINDINGS.md` up to date: what we learned, what was ruled out, which workarounds are active.

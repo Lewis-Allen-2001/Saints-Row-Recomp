@@ -1,0 +1,39 @@
+# Findings
+
+What we have learned about the game and our runtime, what was ruled out, and which workarounds are active. Newest first within each section.
+
+## Active workarounds (remove in plan step 4)
+
+| Where | What it does | Why it exists |
+| --- | --- | --- |
+| `runtime/gpu.cpp`, hook on `sub_82196600` | When the game's 8 command-buffer objects are all handed out for the frame, hands out extra objects of our own (ring of 24), built like `sub_82196500` builds them | During loading the loader thread records several stages before a frame is presented, so the per-frame counter (0x8370D788, reset by the present callback `sub_8223C6D0`) runs out and recording hangs on a null object |
+| `runtime/gpu.cpp`, hook on `sub_825DA380` | Checks the shader-constant lists before upload and logs empty/looping blocks | Diagnostic from the mirror bug; probably removable |
+| `runtime/main.cpp`, `GuestIndirectCall` | Skips calls through invalid function pointers (0, 0xFFFFFFFF, 0x0BADF00D) instead of crashing | Keeps runs alive while the causes are found |
+
+Hooks are listed in `runtime/hooks.txt`; `build_exe.ps1` removes the game's own copy of each listed function so the runtime's replacement is used.
+
+## Open problem (plan step 2)
+
+- GPU control registers (scratch address `0x1DD`, scratch mask `0x1DC`, scratch regs `0x578+`, `0xA31`) end up holding floating-point shader data. The CPU-interrupt handshake (`sub_825D3A80`: scratch writes, `WAIT_REG_MEM`, `INTERRUPT`, `WAIT_REG_MEM`, reset to `0x0BADF00D`) then times out. Suspect: a packet handler in `gpu.cpp` writing constants to the wrong register index, or a misparsed packet length.
+
+## Confirmed fixes (keep)
+
+- **Predicated tiling:** type-3 packets with header bit 0 run only when `bin_select & bin_mask` is non-zero (`SET_BIN_MASK/SELECT` 0x50/0x51/0x60-0x63). Without it, progress writes replayed per tile went backwards.
+- **`WAIT_REG_MEM` (0x3C)** must actually wait; the interrupt handshake depends on it.
+- **CPU interrupts** go to each CPU in the packet's mask, with PCR+0x10C set to that CPU.
+- **Physical memory mirror:** 0xA0000000-0xBFFFFFFF and 0xC0000000-0xDFFFFFFF are the same 512 MB (one shared section mapped twice). The 0xE0000000 mirror (+0x1000 offset) is not mapped yet.
+- **Thread-local storage:** default.xex TLS header = 64 slots, 0x1E44 bytes of data, initial values at 0x840C0600. Each thread's block must be that size and start with those values.
+- **Audio:** one persistent callback thread; unregister waits for an in-flight callback to finish.
+- **Ring buffer:** stops at the write pointer even if a packet overshoots.
+
+## Ruled out
+
+- Physical allocations failing (none fail; `MmAllocatePhysicalMemoryEx` logs failures).
+- Reusing the other set of 4 command-buffer objects early (overwrites command lists not yet played; caused register corruption).
+- Waiting for the next presented frame during loading (no frame is presented between loader stages).
+
+## Game facts
+
+- Image base 0x82000000, size 0x2160000, entry 0x827178B0; 16,247 functions in .pdata.
+- Main loop `sub_82186F08`; loading wait `sub_821888C0` spins on byte 0x829D4F4C (set by the loader `sub_82188FB8`).
+- Per-thread D3D device pointer at TLS +7688; present path `sub_8263DE08` calls the frame callback at context +100.

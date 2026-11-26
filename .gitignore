@@ -1,0 +1,25 @@
+# Game files and anything generated from them (copyrighted; never commit)
+*.iso
+*.xex
+*.bin
+*.vpp_xbox2
+assets/
+game/
+ppc/
+recomp/recomp_output.txt
+
+# Third-party tools (setup.ps1 clones them)
+deps/
+
+# Build output, logs, saves
+build/
+runtime/build/
+tools/xexdump/build/
+xbox_storage/
+*_log.txt
+*_log_*.txt
+peek_output.txt
+*.exe
+*.lib
+*.obj
+*.pdb
