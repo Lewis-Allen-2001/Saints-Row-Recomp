@@ -242,3 +242,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   alpha, DXT1 punch-through; swizzle applied after decoding. Textures now upload through their own temporary
   buffers (released when the frame is reused) so city loading cannot fill the per-frame buffer.
   Not yet: CTX1 (normal maps), resolves, 3D/cube textures, culling.
+- **6c test 3 (21:09): text renders.** Main menu (New Game / Load Game / ... / Extras) and Player Creation
+  (tabs, preset list, prompts) correct. All draws run except resolves; no more "buffer full".
+  Missing: the 3D character on Player Creation. Suspects: (1) depth — resolves carry the game's depth clear
+  (RB_COPY_CONTROL bit 9, RB_DEPTH_CLEAR 0x231D) which we skipped; with "reversed" depth (clear 0, GREATER)
+  our fixed clear to 1.0 makes every 3D draw fail; (2) the character is rendered elsewhere and copied in.
+  **Change:** resolves now apply their depth clear (D24 or 20e4 float per RB_DEPTH_INFO bit 16), and the
+  frame-start clear uses the last game value. Colour clears still not applied (the last resolve of a frame
+  usually clears colour right before the swap). New log line ">> renderer depth:" counts z-tested draws per
+  compare function and depth clears.

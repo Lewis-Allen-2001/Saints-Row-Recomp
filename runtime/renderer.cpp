@@ -13,6 +13,7 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <d3dcompiler.h>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -87,6 +88,9 @@ struct State
     // statistics for the window title
     uint64_t draws = 0, drawn = 0, skipped = 0;
     uint32_t skipReasons[8] = {};
+    // depth diagnostics: z-tested draws per comparison function, and resolve depth clears
+    uint64_t depthFuncDraws[8] = {};
+    uint64_t depthClears = 0; float lastDepthClear = 1.0f;
 } g;
 
 void Fail(const char* what, HRESULT hr)
@@ -422,6 +426,31 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint
 
 void Skip(int reason) { g.skipped++; if (reason >= 0 && reason < 8) g.skipReasons[reason]++; }
 
+// Xenos 24-bit float depth (20e4: 4-bit exponent, bias 15, 20-bit mantissa, no sign) -> float
+float Float20e4ToFloat(uint32_t v)
+{
+    uint32_t e = (v >> 20) & 0xF, m = v & 0xFFFFF;
+    if (!e) return (float)m / (float)(1u << 20) * ldexpf(1.0f, -14);
+    return (1.0f + (float)m / (float)(1u << 20)) * ldexpf(1.0f, (int)e - 15);
+}
+
+// A resolve (RB_MODECONTROL copy mode). The copy itself is not done yet; its depth clear is applied
+// (games commonly clear depth to 0 for "reversed" depth, which our fixed clear to 1.0 would break).
+// Colour clears are not applied: the frame's last resolve often clears colour right before the swap.
+void Resolve(const uint32_t* regs)
+{
+    uint32_t copyCtl = regs[0x2318];
+    if (copyCtl & (1u << 9))
+    {
+        uint32_t raw = regs[0x231D] >> 8;                                  // depth in the upper 24 bits
+        bool floatDepth = (regs[0x2002] >> 16) & 1;                      // RB_DEPTH_INFO depth_format
+        float d = floatDepth ? Float20e4ToFloat(raw) : (float)raw / (float)0xFFFFFF;
+        if (d < 0.0f) d = 0.0f; if (d > 1.0f) d = 1.0f;
+        g.list->ClearDepthStencilView(g.dsvHeap->GetCPUDescriptorHandleForHeapStart(), D3D12_CLEAR_FLAG_DEPTH, d, 0, 0, nullptr);
+        g.depthClears++; g.lastDepthClear = d;
+    }
+}
+
 } // namespace
 
 bool RendererEnabled() { return !g.disabled && !g.failed; }
@@ -436,7 +465,8 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
 
     // EDRAM mode (RB_MODECONTROL): 4 = colour + depth, 5 = depth only, 6 = copy (resolve). Resolves are not done yet.
     uint32_t mode = regs[0x2208] & 7;
-    if (mode == 6 || mode == 0) { Skip(0); return; }
+    if (mode == 6) { Resolve(regs); Skip(0); return; }
+    if (mode == 0) { Skip(0); return; }
     Shader* vs = GetShader(vsCode, false);
     Shader* ps = GetShader(psCode, true);
     if (!vs || !ps) { Skip(1); return; }
@@ -556,6 +586,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
 
     // ---- pipeline + draw ----
     uint32_t colorMask = mode == 5 ? 0 : (regs[0x2104] & 0xF);
+    if ((regs[0x2200] >> 1) & 1) g.depthFuncDraws[(regs[0x2200] >> 4) & 7]++;
     ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask);
     if (!pso) { Skip(6); return; }
     ID3D12DescriptorHeap* heaps[] = { g.srvHeap };
@@ -622,7 +653,7 @@ void RendererSwap()
     g.list->Reset(nf.alloc, nullptr);
     float black[4] = { 0, 0, 0, 1 };
     g.list->ClearRenderTargetView(g.rtvHeap->GetCPUDescriptorHandleForHeapStart(), black, 0, nullptr);
-    g.list->ClearDepthStencilView(g.dsvHeap->GetCPUDescriptorHandleForHeapStart(), D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+    g.list->ClearDepthStencilView(g.dsvHeap->GetCPUDescriptorHandleForHeapStart(), D3D12_CLEAR_FLAG_DEPTH, g.lastDepthClear, 0, 0, nullptr);
 
     // log a short report now and then
     if (g.frameNumber == 1 || g.frameNumber % 300 == 0)
@@ -630,6 +661,11 @@ void RendererSwap()
             g.frameNumber, (unsigned long long)g.draws, (unsigned long long)g.drawn, (unsigned long long)g.skipped,
             g.skipReasons[0], g.skipReasons[1], g.skipReasons[2], g.skipReasons[3], g.skipReasons[4], g.skipReasons[5], g.skipReasons[6],
             g.shaders.size(), g.psos.size(), g.textures.size());
+    if (g.frameNumber % 300 == 0)
+        Log(">> renderer depth: z-tested draws by function never %llu less %llu equal %llu lequal %llu greater %llu notequal %llu gequal %llu always %llu; resolve depth clears %llu (last value %.3f)\n",
+            (unsigned long long)g.depthFuncDraws[0], (unsigned long long)g.depthFuncDraws[1], (unsigned long long)g.depthFuncDraws[2],
+            (unsigned long long)g.depthFuncDraws[3], (unsigned long long)g.depthFuncDraws[4], (unsigned long long)g.depthFuncDraws[5],
+            (unsigned long long)g.depthFuncDraws[6], (unsigned long long)g.depthFuncDraws[7], (unsigned long long)g.depthClears, g.lastDepthClear);
 }
 
 void RendererStatus(char* buf, size_t n)
