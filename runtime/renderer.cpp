@@ -62,7 +62,7 @@ struct State
     UINT rtvInc = 0, dsvInc = 0, rtvUsed = 2, dsvUsed = 0;
     struct ColorTarget { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv{}; UINT w = 0, h = 0; };
     struct DepthTarget { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE dsv{}; UINT w = 0, h = 0; };
-    struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0; };
+    struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0, bpp = 4; };
     std::unordered_map<uint64_t, ColorTarget> colorTargets;   // (EDRAM base, pitch)
     std::unordered_map<uint64_t, DepthTarget> depthTargets;   // (EDRAM base, width, height)
     std::unordered_map<uint32_t, Resolved> resolved;          // guest physical address -> copied image
@@ -511,11 +511,29 @@ State::DepthTarget* GetDepthTarget(uint32_t base, UINT w, UINT h, float clear)
     t.w = w; t.h = h;
     return &t;
 }
-// Size of the surface the game is drawing to: pitch, or the window scissor if larger; height from the scissor.
+// PA_SC_WINDOW_OFFSET (signed 15-bit x / y). Tiled rendering shifts each tile to the EDRAM origin with it.
+void WindowOffset(const uint32_t* regs, int& wx, int& wy)
+{
+    uint32_t v = regs[0x2080];
+    wx = (int)(v << 17) >> 17; wy = (int)((v >> 16) << 17) >> 17;
+}
+// Scissor in EDRAM coordinates: PA_SC_WINDOW_SCISSOR_TL/BR, plus the window offset unless TL bit 31 disables it.
+void Scissor(const uint32_t* regs, int& x0, int& y0, int& x1, int& y1)
+{
+    uint32_t tl = regs[0x2081], br = regs[0x2082];
+    x0 = tl & 0x7FFF; y0 = (tl >> 16) & 0x7FFF; x1 = br & 0x7FFF; y1 = (br >> 16) & 0x7FFF;
+    if (!(tl >> 31)) { int wx, wy; WindowOffset(regs, wx, wy); x0 += wx; x1 += wx; y0 += wy; y1 += wy; }
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 < 0) x1 = 0;
+    if (y1 < 0) y1 = 0;
+}
+// Size of the surface the game is drawing to: its pitch (or the scissor if wider), height from the scissor.
 void TargetSize(const uint32_t* regs, UINT& w, UINT& h)
 {
-    uint32_t pitch = regs[0x2000] & 0x3FFF, br = regs[0x2082];
-    UINT bx = br & 0x7FFF, by = (br >> 16) & 0x7FFF;
+    uint32_t pitch = regs[0x2000] & 0x3FFF;
+    int sx0, sy0, sx1, sy1; Scissor(regs, sx0, sy0, sx1, sy1);
+    UINT bx = (UINT)sx1, by = (UINT)sy1;
     w = pitch > bx ? pitch : bx; h = by;
     if (!w) w = kWidth;
     if (!h) h = kHeight;
@@ -562,12 +580,65 @@ void Resolve(const uint32_t* regs)
         ct = GetColorTarget(regs[kInfo[src]] & 0x1FFF, pitch, tw, th);
     }
     // copy (commands 0 raw / 1 convert); 2 = constant, 3 = null (clear only)
-    uint32_t dest = regs[0x2319] & 0x1FFFF000u, dw = regs[0x231A] & 0x3FFF, dh = (regs[0x231A] >> 16) & 0x3FFF;
-    if (ct && command < 2 && dest && dw && dh)
+    uint32_t destRaw = regs[0x2319] & 0x1FFFFFFFu, dw = regs[0x231A] & 0x3FFF, dh = (regs[0x231A] >> 16) & 0x3FFF;
+    // the rectangle: the resolve draw's three vertices (vertex fetch constant 0, 3 x float2) + window offset,
+    // clamped to the scissor, aligned to 8 pixels (as Xenia)
+    int rx0 = 0, ry0 = 0, rx1 = (int)tw, ry1 = (int)th;
     {
-        UINT cw = dw < ct->w ? dw : ct->w, ch = dh < ct->h ? dh : ct->h;
+        uint32_t f0 = regs[0x4800], f1 = regs[0x4801];
+        if ((f0 & 3) == 3 && ((f1 >> 2) & 0xFFFFFF) == 6)
+        {
+            const uint8_t* p = GPtr(PhysAddr(f0 & 0x1FFFFFFCu));
+            float v[6];
+            for (int i = 0; i < 6; i++)
+            {
+                uint32_t u; memcpy(&u, p + 4 * i, 4);
+                uint32_t e = f1 & 3;
+                if (e == 1) u = ((u & 0x00FF00FFu) << 8) | ((u >> 8) & 0x00FF00FFu);
+                else if (e == 2) u = _byteswap_ulong(u);
+                else if (e == 3) u = (u << 16) | (u >> 16);
+                memcpy(&v[i], &u, 4);
+            }
+            float minx = fminf(fminf(v[0], v[2]), v[4]), maxx = fmaxf(fmaxf(v[0], v[2]), v[4]);
+            float miny = fminf(fminf(v[1], v[3]), v[5]), maxy = fmaxf(fmaxf(v[1], v[3]), v[5]);
+            rx0 = (int)floorf(minx + 0.5f); rx1 = (int)floorf(maxx + 0.5f);
+            ry0 = (int)floorf(miny + 0.5f); ry1 = (int)floorf(maxy + 0.5f);
+            if ((regs[0x2205] >> 16) & 1) { int wx, wy; WindowOffset(regs, wx, wy); rx0 += wx; rx1 += wx; ry0 += wy; ry1 += wy; }
+        }
+        int sx0, sy0, sx1, sy1; Scissor(regs, sx0, sy0, sx1, sy1);
+        rx0 = rx0 < sx0 ? sx0 : rx0; ry0 = ry0 < sy0 ? sy0 : ry0; rx1 = rx1 > sx1 ? sx1 : rx1; ry1 = ry1 > sy1 ? sy1 : ry1;
+        rx0 &= ~7; ry0 &= ~7; rx1 = (rx1 + 7) & ~7; ry1 = (ry1 + 7) & ~7;
+    }
+    if (ct)
+    {
+        if (rx1 > (int)ct->w) rx1 = (int)ct->w;
+        if (ry1 > (int)ct->h) ry1 = (int)ct->h;
+    }
+    // Direct3D advances RB_COPY_DEST_BASE to the 32x32 macro tile of the destination point, so a tile's copy can
+    // point inside a texture another copy created: find that texture and turn the offset back into x / y.
+    static const uint8_t kBpp[64] = { 4,1,2,2,2,2,4,4,1,1,2,4,4,4,2,2, 4,4,4,4,4,4,4,4,2,4,8,2,4,8,4,4, 8,4,8,4,4,8,16,4,4,4,4,4,4,4,4,4,
+                                      4,4,4,4,4,4,4,4,4,16,4,4,4,4,4,4 };
+    uint32_t bpp = kBpp[(regs[0x231B] >> 7) & 0x3F];
+    uint32_t dest = destRaw & ~0xFFFu;
+    int dx = 0, dy = 0;
+    if (g.resolved.find(dest) == g.resolved.end())
+        for (auto& kv : g.resolved)
+        {
+            uint32_t pitchA = (kv.second.w + 31) & ~31u, heightA = (kv.second.h + 31) & ~31u;
+            uint32_t size = pitchA * heightA * kv.second.bpp;
+            if (destRaw > kv.first && destRaw < kv.first + size)
+            {
+                uint32_t tileBytes = 32 * 32 * kv.second.bpp, idx = (destRaw - kv.first) / tileBytes, perRow = pitchA / 32;
+                dx = (int)(idx % perRow) * 32; dy = (int)(idx / perRow) * 32;
+                dest = kv.first;
+                break;
+            }
+        }
+    if (ct && command < 2 && dest && dw && dh && rx1 > rx0 && ry1 > ry0)
+    {
         auto& r = g.resolved[dest];
-        if (!r.res || r.w != dw || r.h != dh)
+        r.bpp = bpp;
+        if (!r.res || r.w < dw || r.h < dh)
         {
             if (r.res) g.frames[g.frame].tempUploads.push_back(r.res);    // freed once the GPU is done with this frame
             D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -589,8 +660,16 @@ void Resolve(const uint32_t* regs)
         D3D12_TEXTURE_COPY_LOCATION from{}, to{};
         from.pResource = ct->res; from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         to.pResource = r.res; to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        D3D12_BOX box{ 0, 0, 0, cw, ch, 1 };
-        g.list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+        // source rectangle in the EDRAM surface -> destination point (macro-tile position + rectangle origin)
+        int tx = dx + rx0, ty = dy + ry0;
+        UINT cw = (UINT)(rx1 - rx0), ch = (UINT)(ry1 - ry0);
+        if (tx + (int)cw > (int)r.w) cw = tx < (int)r.w ? r.w - tx : 0;
+        if (ty + (int)ch > (int)r.h) ch = ty < (int)r.h ? r.h - ty : 0;
+        if (cw && ch)
+        {
+            D3D12_BOX box{ (UINT)rx0, (UINT)ry0, 0, (UINT)rx0 + cw, (UINT)ry0 + ch, 1 };
+            g.list->CopyTextureRegion(&to, (UINT)tx, (UINT)ty, 0, &from, &box);
+        }
         D3D12_RESOURCE_BARRIER b2[2] = {
             Transition(ct->res, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
             Transition(r.res, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) };
@@ -728,6 +807,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         float ys = (vte & 4) ? RegF(regs, 0x2111) : 1.0f, yo = (vte & 8) ? RegF(regs, 0x2112) : 0.0f;
         float zs = (vte & 16) ? RegF(regs, 0x2113) : 1.0f, zo = (vte & 32) ? RegF(regs, 0x2114) : 0.0f;
         float hw = ct->w * 0.5f, hh = ct->h * 0.5f;
+        if ((regs[0x2205] >> 16) & 1) { int wx, wy; WindowOffset(regs, wx, wy); xo += (float)wx; yo += (float)wy; }   // vtx_window_offset_enable
         float sys[16] = { xs / hw, -ys / hh, zs, 1.0f,
                           xo / hw - 1.0f, 1.0f - yo / hh, zo, 0.0f };
         uint32_t colorCtl = regs[0x2202];
@@ -779,8 +859,8 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     g.list->SetPipelineState(pso);
     g.list->OMSetRenderTargets(1, &ct->rtv, FALSE, &dt->dsv);
     D3D12_VIEWPORT vp{ 0, 0, (float)ct->w, (float)ct->h, 0.0f, 1.0f };
-    uint32_t tl = regs[0x2081], br = regs[0x2082];
-    D3D12_RECT sc{ (LONG)(tl & 0x7FFF), (LONG)((tl >> 16) & 0x7FFF), (LONG)(br & 0x7FFF), (LONG)((br >> 16) & 0x7FFF) };
+    int sx0, sy0, sx1, sy1; Scissor(regs, sx0, sy0, sx1, sy1);
+    D3D12_RECT sc{ (LONG)sx0, (LONG)sy0, (LONG)sx1, (LONG)sy1 };
     if (sc.right <= sc.left || sc.bottom <= sc.top) sc = { 0, 0, (LONG)ct->w, (LONG)ct->h };
     if (sc.right > (LONG)ct->w) sc.right = (LONG)ct->w;
     if (sc.bottom > (LONG)ct->h) sc.bottom = (LONG)ct->h;

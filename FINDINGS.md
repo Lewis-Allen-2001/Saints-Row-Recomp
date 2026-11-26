@@ -279,3 +279,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   inside a D3D12 DLL. Cause: growing a target / re-creating a resolved image released the old resource while
   the open command list still referenced it. **Fix:** replaced resources go to the frame's deferred-release
   list (freed after the GPU finishes that frame). Fail() now also logs the device-removed reason.
+- **6c part 2 test 2 (21:29): PLAYER CREATION 3D SCENE RENDERS** (sky, ground, character) behind the menu.
+  Problems: right third black + a repeated strip (tiled rendering), character washed out / over-bright.
+  Tiling: the game draws the 4xMSAA 1280x720 frame in EDRAM tiles, shifting each with PA_SC_WINDOW_OFFSET
+  (applied when PA_SU_SC_MODE_CNTL bit 16 is set); each tile's resolve takes its rectangle from the resolve
+  draw's 3 vertices (vertex fetch 0) + window offset, and Direct3D advances RB_COPY_DEST_BASE to the 32x32
+  macro tile of the destination point. We ignored the window offset and copied every tile to (0,0) of a
+  separate image. **Fix:** window offset in the NDC mapping and the scissor (unless TL bit 31), resolve
+  rectangle from the vertices (clamped to the scissor, 8-pixel aligned), and an advanced destination base
+  inside an existing resolved texture is turned back into x / y (pitch / 32 macro tiles, bytes per pixel
+  from RB_COPY_DEST_INFO format).
