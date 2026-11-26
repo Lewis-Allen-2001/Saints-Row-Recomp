@@ -251,3 +251,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   frame-start clear uses the last game value. Colour clears still not applied (the last resolve of a frame
   usually clears colour right before the swap). New log line ">> renderer depth:" counts z-tested draws per
   compare function and depth clears.
+- 6c test 4 (21:14): still no character. Depth log: z-tested draws are almost all **GEQUAL (49,618)**
+  (LEQUAL 78, ALWAYS 1,068) -> the game uses reversed depth; clearing to 1.0 fails every such draw.
+  Resolves carried **no** depth clear (0 counted) -> the game's real clear is elsewhere / not decoded yet.
+  **Change:** start-of-frame depth clear = 0 when GREATER/GEQUAL draws dominate (until we find the game's own
+  clear); log the first 16 distinct resolve settings (">> renderer resolve: ...") to locate the real clear.

@@ -440,6 +440,19 @@ float Float20e4ToFloat(uint32_t v)
 void Resolve(const uint32_t* regs)
 {
     uint32_t copyCtl = regs[0x2318];
+    {   // diagnostics: the first distinct resolve settings
+        static uint64_t seen[16]; static int nSeen = 0;
+        uint64_t sig = (uint64_t)copyCtl << 32 ^ regs[0x231D] ^ ((uint64_t)regs[0x2002] << 7) ^ ((uint64_t)regs[0x231B] << 17);
+        bool known = false; for (int i = 0; i < nSeen; i++) known |= seen[i] == sig;
+        if (!known && nSeen < 16)
+        {
+            seen[nSeen++] = sig;
+            Log(">> renderer resolve: RB_COPY_CONTROL %08X (clear colour %u depth %u, command %u, source %u) RB_DEPTH_CLEAR %08X RB_COLOR_CLEAR %08X "
+                "RB_DEPTH_INFO %08X RB_COLOR_INFO %08X RB_COPY_DEST_INFO %08X RB_COPY_DEST_BASE %08X RB_SURFACE_INFO %08X\n",
+                copyCtl, (copyCtl >> 8) & 1, (copyCtl >> 9) & 1, (copyCtl >> 20) & 3, copyCtl & 7, regs[0x231D], regs[0x231E],
+                regs[0x2002], regs[0x2001], regs[0x231B], regs[0x2319], regs[0x2000]);
+        }
+    }
     if (copyCtl & (1u << 9))
     {
         uint32_t raw = regs[0x231D] >> 8;                                  // depth in the upper 24 bits
@@ -653,7 +666,15 @@ void RendererSwap()
     g.list->Reset(nf.alloc, nullptr);
     float black[4] = { 0, 0, 0, 1 };
     g.list->ClearRenderTargetView(g.rtvHeap->GetCPUDescriptorHandleForHeapStart(), black, 0, nullptr);
-    g.list->ClearDepthStencilView(g.dsvHeap->GetCPUDescriptorHandleForHeapStart(), D3D12_CLEAR_FLAG_DEPTH, g.lastDepthClear, 0, 0, nullptr);
+    // Start-of-frame depth clear: the game's last resolve clear if it gave one, otherwise whatever suits the
+    // comparisons it uses ("reversed" depth: mostly GREATER/GEQUAL -> clear to 0).
+    float startDepth = g.lastDepthClear;
+    if (!g.depthClears)
+    {
+        uint64_t reversed = g.depthFuncDraws[4] + g.depthFuncDraws[6], normal = g.depthFuncDraws[1] + g.depthFuncDraws[3];
+        startDepth = reversed > normal ? 0.0f : 1.0f;
+    }
+    g.list->ClearDepthStencilView(g.dsvHeap->GetCPUDescriptorHandleForHeapStart(), D3D12_CLEAR_FLAG_DEPTH, startDepth, 0, 0, nullptr);
 
     // log a short report now and then
     if (g.frameNumber == 1 || g.frameNumber % 300 == 0)
