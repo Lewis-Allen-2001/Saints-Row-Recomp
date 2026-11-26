@@ -25,6 +25,11 @@
 static constexpr uint32_t MMIO = 0x7FC80000;                 // GPU registers as seen by the CPU
 static constexpr uint32_t REG_CP_RB_RPTR = 0x01C4, REG_CP_RB_WPTR = 0x01C5;
 static constexpr uint32_t kRegisterCount = 0x5003, REG_COHER_STATUS_HOST = 0x0A31, REG_RB_SAMPLE_COUNT_ADDR = 0x2325;
+// Recent packets the command processor read (CP thread only), dumped once at the first sign of misreading.
+struct PacketRec { uint32_t list, index, header; int depth; };
+static PacketRec g_hist[32]; static uint32_t g_histPos = 0;
+static uint32_t g_curList = 0, g_curListLen = 0; static int g_curDepth = 0;
+static void DumpPacketHistory(const char* why, uint32_t list, uint32_t index);
 static constexpr uint32_t REG_SCRATCH_UMSK = 0x01DC, REG_SCRATCH_ADDR = 0x01DD, REG_SCRATCH_REG0 = 0x0578;
 
 static inline uint32_t Phys(uint32_t p) { return 0xA0000000u + (p & 0x1FFFFFFFu); }   // physical -> our guest view
@@ -123,7 +128,13 @@ static inline void GpuWrite32(uint32_t physAddrWithEndian, uint32_t value)
 }
 static void WriteRegister(uint32_t index, uint32_t value)
 {
-    if (index >= kRegisterCount) { static int s_bad = 0; if (s_bad++ < 5) Log("!! GPU: write to register 0x%X past the end - ignored\n", index); return; }
+    if (index >= kRegisterCount)
+    {
+        static int s_bad = 0;
+        if (s_bad++ < 5) Log("!! GPU: write to register 0x%X past the end - ignored\n", index);
+        if (s_bad == 1) { const PacketRec& r = g_hist[(g_histPos + 31) % 32]; DumpPacketHistory("write past the last register", r.list, r.index); }
+        return;
+    }
     if (index == REG_COHER_STATUS_HOST) value |= 0x80000000u;   // a coherency request is pending (Xenia)
     g_regs[index] = value; g_regBlock[index >> 8]++;
     if (index >= 0x4800 && index < 0x4800 + 32 * 6 && (index - 0x4800) % 6 == 0 && (value & 3) == 2)
@@ -187,6 +198,39 @@ static void CollectTextures()
 static void ExecuteBuffer(uint32_t physStart, uint32_t dwords, int depth);
 
 // Executes one packet at dword index i of a buffer; returns the number of dwords it used.
+// Recent packets: see the declarations near the top of the file.
+static void DumpPacketHistory(const char* why, uint32_t list, uint32_t index)
+{
+    static int s_dumps = 0; if (s_dumps++ >= 2) return;
+    Log("-- GPU misread? %s. Last %u packets read (oldest first):\n", why, 32u);
+    for (uint32_t k = 0; k < 32; k++)
+    {
+        const PacketRec& r = g_hist[(g_histPos + k) % 32];
+        if (!r.header && !r.list) continue;
+        uint32_t h = r.header, t = h >> 30;
+        char what[64];
+        if (t == 3) snprintf(what, sizeof what, "type3 op %02X, %u data", (h >> 8) & 0x7F, ((h >> 16) & 0x3FFF) + 1);
+        else if (t == 0) snprintf(what, sizeof what, "type0 reg %04X x%u%s", h & 0x7FFF, ((h >> 16) & 0x3FFF) + 1, (h & 0x8000) ? " (one reg)" : "");
+        else snprintf(what, sizeof what, "type%u", t);
+        Log("--   list %08X +%-7u depth %d  %08X  %s\n", r.list, r.index, r.depth, h, what);
+    }
+    // the raw words around the bad spot
+    if (list)
+    {
+        uint32_t base = (list == 0xFFFFFFFF) ? 0 : Phys(list);
+        if (base)
+        {
+            uint32_t from = index > 24 ? index - 24 : 0;
+            for (uint32_t k = from; k < index + 8; k += 8)
+            {
+                char line[160]; int n = snprintf(line, sizeof line, "--   +%-7u", k);
+                for (uint32_t j = 0; j < 8; j++) n += snprintf(line + n, sizeof line - n, " %08X", LD32(base + (k + j) * 4));
+                Log("%s\n", line);
+            }
+        }
+    }
+}
+
 // Length in dwords of the packet starting with header h (as Xenia reads it).
 static inline uint32_t PacketLength(uint32_t h)
 {
@@ -208,6 +252,7 @@ static inline bool MatchValueAndRef(uint32_t value, uint32_t ref, uint32_t waitI
 static uint32_t ExecutePacket(auto&& read, uint32_t i, int depth)
 {
     uint32_t h = read(i);
+    g_hist[g_histPos] = { g_curList, i, h, depth }; g_histPos = (g_histPos + 1) % 32;
     if (h == 0 || h == 0x0BADF00D) return 1;
     uint64_t pn = ++g_packets;
     g_type[h >> 30]++;
@@ -407,6 +452,9 @@ static void ExecuteBuffer(uint32_t physStart, uint32_t dwords, int depth)
             physStart, dwords, draws, nested.empty() ? " none" : nested.c_str(), ews.empty() ? " none" : ews.c_str(), tail.c_str());
     }
     auto read = [&](uint32_t k) { return LD32(base + k * 4); };
+    uint32_t savedList = g_curList, savedLen = g_curListLen; int savedDepth = g_curDepth;
+    g_curList = physStart; g_curListLen = dwords; g_curDepth = depth;
+    struct Restore { uint32_t& l; uint32_t& n; int& d; uint32_t a, b; int c; ~Restore() { l = a; n = b; d = c; } } restore{ g_curList, g_curListLen, g_curDepth, savedList, savedLen, savedDepth };
     for (uint32_t i = 0; i < dwords;)
     {
         uint32_t len = PacketLength(read(i));
@@ -415,6 +463,7 @@ static void ExecuteBuffer(uint32_t physStart, uint32_t dwords, int depth)
             static int s_over = 0;
             if (s_over++ < 10) Log("!! GPU: packet %08X at %u in list %08X needs %u dwords, only %u left - list stopped\n",
                                    read(i), i, physStart, len, dwords - i);
+            if (s_over == 1) DumpPacketHistory("packet runs past the end of its list", physStart, i);
             break;
         }
         i += ExecutePacket(read, i, depth);
@@ -466,6 +515,7 @@ static void CommandProcessorThread()
         {
             uint32_t remaining = (wptr + size - rptr) % size;
             uint32_t header = read(rptr);
+            g_curList = 0xFFFFFFFF; g_curDepth = 0;                // 'list' FFFFFFFF = the ring itself
             uint32_t used = ExecutePacket(read, rptr, 0);
             if (used > remaining)
             {
