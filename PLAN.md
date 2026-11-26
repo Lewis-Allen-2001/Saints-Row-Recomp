@@ -52,3 +52,6 @@ Starting a game now loads past the city stream. Step 5 (get in-game) in progress
 **Status 2026-11-26 21:20:** first real frames (title, main menu, Player Creation with text). Next: render
 targets + resolves (EDRAM emulation, render-to-texture) so 3D scenes such as the Player Creation character and
 the world appear.
+
+**Status 2026-11-26 22:00:** Player Creation renders fully (3D scene, character, menu) in correct colours.
+Next: confirm/implement memexport (likely face morphs), then into the game world.

@@ -307,3 +307,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   wrong winding: Xenia's rule (face 0 = CCW front) assumes Xenia's NDC orientation; ours keeps the Xbox's, which
   mirrors winding -> every menu triangle culled. **Change:** face 0 = clockwise front. Added `--no-cull`
   (use with test.ps1 -Extra "--no-cull") to confirm/rule out culling in one run.
+- **6c part 2 test 6 (21:55, 120 s run): full Player Creation scene in correct colours** — alley background
+  (brick buildings, fire escapes, trees), character with hair, natural skin, menu. Texture sign/gamma + gamma
+  targets fixed the haze; flipped winding is right (earlier "black" was the loading screen: Player Creation
+  only appears ~frame 880-900, so use -Seconds 120 for screenshots).
+  Remaining: face flat / mask-like with a vertical seam. Suspect **memexport** (vertex shaders writing to
+  memory, exports 32/33, ignored by the translator) used for face morph targets (game loads morph_stream);
+  to confirm: check whether the face draws' vertex shaders contain memexport before implementing.
