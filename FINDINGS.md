@@ -199,3 +199,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   cexecp / cexecpc (predicated) — no loops, calls or jumps, so shaders are straight-line code + predication.
   Plan for 6b: our own microcode -> HLSL translator (format reference: Xenia ucode.h, BSD), compiled on the
   PC at run time with Windows' d3dcompiler_47.dll (no extra install).
+- 6b started: runtime/xenos_hlsl.cpp — our own Xenos microcode -> HLSL (SM5) translator. Covers exec/cexec/
+  predicated control flow (no loops/calls yet), all 30 vector + 50 scalar ALU ops, exports (position,
+  16 interpolators, 4 colours, depth), vertex fetch by "vertex pulling" from a guest-memory buffer
+  (endian swap + format decode), texture fetch (1D/2D/3D/cube) per slot. Offline harness
+  tools/xenos/translate_test.cpp: 28/28 captured shaders translate. On-PC check: `.\test.ps1 -ShaderCheck`
+  (exe --shader-check: translate + D3DCompile every captured shader; failures to runtime\build\shaders_hlsl).

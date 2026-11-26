@@ -4,13 +4,15 @@
 #   .\test.ps1 -NoPull          don't fetch Claude's latest changes from GitHub first
 #   .\test.ps1 -Seconds 90 -Press "10,14,20"     (-Press none = no button presses)
 #   .\test.ps1 -NoBuild -Extra "--no-workarounds"   pass extra options to the game
+#   .\test.ps1 -ShaderCheck      translate + compile every captured shader instead of running the game
 # The summary goes to test_summary.txt (and the full log stays in runtime\build\saintsrow_log.txt).
 param(
   [int]$Seconds = 60,
   [string]$Press = "10,14,18,22,26",
   [switch]$NoBuild,
   [switch]$NoPull,
-  [string]$Extra = ""
+  [string]$Extra = "",
+  [switch]$ShaderCheck
 )
 try {
 Set-Location $PSScriptRoot
@@ -33,6 +35,26 @@ if (-not $NoBuild) {
   Write-Host "== Building" -ForegroundColor Cyan
   & "$PSScriptRoot\build_exe.ps1" *>&1 | Tee-Object build_log.txt
   if ($LASTEXITCODE) { Write-Host "Build failed: not running the game. Tell Claude 'done'." -ForegroundColor Red; exit 1 }
+}
+
+if ($ShaderCheck) {
+  Write-Host "== Translating and compiling every captured shader" -ForegroundColor Cyan
+  $p = Start-Process -FilePath "$PSScriptRoot\runtime\build\SaintsRowPC.exe" -WorkingDirectory "$PSScriptRoot\runtime\build" -ArgumentList @("--shader-check") -PassThru
+  if (-not $p.WaitForExit(900 * 1000)) { Stop-Process -Id $p.Id -Force }
+  $log = Get-Content "runtime\build\saintsrow_log.txt"
+  $out = New-Object System.Collections.Generic.List[string]
+  $out.Add("Saints Row shader check - $(Get-Date -Format 'yyyy-MM-dd HH:mm')")
+  $out.Add("")
+  $res = $log | Select-String '>> shader check: .*' | Select-Object -Last 1
+  $out.Add("Result:   $(if ($res) { $res.Line.Trim() } else { 'no result (the check did not finish)' })")
+  $out.Add("")
+  $log | Select-String '^!! shader ' | ForEach-Object { $out.Add("  " + $_.Line.Trim()) }
+  $out.Add("")
+  $out.Add("(failed shaders: runtime\build\shaders_hlsl - HLSL and compiler error for each)")
+  $out | Set-Content test_summary.txt
+  $out | ForEach-Object { Write-Host $_ }
+  Write-Host "`nSummary saved to test_summary.txt - tell Claude 'done'." -ForegroundColor Green
+  exit 0
 }
 
 Write-Host "== Running the game for $Seconds s (A pressed at $Press s). Keep your hands off the keyboard." -ForegroundColor Cyan
