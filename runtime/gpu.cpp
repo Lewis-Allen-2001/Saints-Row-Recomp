@@ -843,6 +843,18 @@ PPC_FUNC(sub_8263DE08)
     Timeline("present end");
 }
 
+// Diagnostics: the front-end/menu loop (sub_82185498, called once from the game's top level sub_82186F08).
+// The object counter can only be reset while it runs; when it returns, the in-game loop (sub_82186C10) starts.
+extern "C" PPC_FUNC(__imp__sub_82185498);
+PPC_FUNC(sub_82185498)
+{
+    Log(">> menu loop (sub_82185498) started at %llu ms\n", (unsigned long long)GetTickCount64());
+    Timeline("menu loop start");
+    __imp__sub_82185498(ctx, base);
+    Log(">> menu loop (sub_82185498) returned at %llu ms: the game now runs the in-game loop\n", (unsigned long long)GetTickCount64());
+    Timeline("menu loop end");
+}
+
 // Main thread's frame during loading (sub_821887D0, called from the loading loop sub_821888C0).
 extern "C" PPC_FUNC(__imp__sub_821887D0);
 PPC_FUNC(sub_821887D0)

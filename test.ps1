@@ -2,7 +2,7 @@
 #   .\test.ps1                  build + 60 s run, pressing A at 10, 14, 18, 22 and 26 s
 #   .\test.ps1 -NoBuild         run again without building
 #   .\test.ps1 -NoPull          don't fetch Claude's latest changes from GitHub first
-#   .\test.ps1 -Seconds 90 -Press "10,14,20"
+#   .\test.ps1 -Seconds 90 -Press "10,14,20"     (-Press none = no button presses)
 #   .\test.ps1 -NoBuild -Extra "--no-workarounds"   pass extra options to the game
 # The summary goes to test_summary.txt (and the full log stays in runtime\build\saintsrow_log.txt).
 param(
@@ -38,7 +38,7 @@ if (-not $NoBuild) {
 Write-Host "== Running the game for $Seconds s (A pressed at $Press s). Keep your hands off the keyboard." -ForegroundColor Cyan
 Set-Location "$PSScriptRoot\runtime\build"
 $t = Get-Date
-$p = Start-Process -FilePath "$PSScriptRoot\runtime\build\SaintsRowPC.exe" -WorkingDirectory "$PSScriptRoot\runtime\build" -ArgumentList (@("--skip-videos","--autotest",$Seconds,"--press",$Press) + ($Extra -split ' ' | Where-Object { $_ })) -PassThru
+$p = Start-Process -FilePath "$PSScriptRoot\runtime\build\SaintsRowPC.exe" -WorkingDirectory "$PSScriptRoot\runtime\build" -ArgumentList (@("--skip-videos","--autotest",$Seconds) + $(if ($Press -ne "none") { @("--press",$Press) } else { @() }) + ($Extra -split ' ' | Where-Object { $_ })) -PassThru
 # safety net: the exe stops itself, but don't wait forever if it hangs on the way out
 if (-not $p.WaitForExit(($Seconds + 30) * 1000)) { Stop-Process -Id $p.Id -Force; $code = "killed (did not stop by itself)" }
 else { $code = $p.ExitCode }

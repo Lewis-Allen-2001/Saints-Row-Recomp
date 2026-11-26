@@ -109,3 +109,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   We did not. **Change 5:** do the same. Expectation: if D3D's interrupt handler behaves differently outside a
   DPC (e.g. skips recycling command buffers), the "ran out" error goes away.
   (Xenia's vblank counter is not read anywhere; process type during the callback already matched.)
+- Test 6 (19:38, DPC change): no change (900 frames, objects run out at counter 4->5). Kept (matches Xenia).
+- **Structure found (static analysis):** sub_82186F08 is the game's top level:
+  splash frames -> sub_82185498 (front-end/MENU loop; the only caller of sub_8223CF30) -> after it returns,
+  `loop: sub_82186C10()` forever = IN-GAME loop (sub_82186C10 -> sub_821888C0 -> sub_821887D0).
+  Only sub_82196600 (hand-out), sub_8223C6D0 (frame callback) and sub_8223CF30 touch the counter 0x8370D788.
+  Our main thread is in sub_82186C10, so the menu loop has already returned. The autotest presses A at
+  10 s / 14 s and the stall starts at ~17 s — likely the "new game / character creation" step, which is
+  exactly where Xenia Canary crashed. Earlier labels "loading loop"/"main game loop" were wrong.
+- Next test (logging only, rule 2): `.\test.ps1 -Press none` + log when the menu loop starts/returns.
+  Expectation: with no presses the menu loop never returns and objects never run out.
