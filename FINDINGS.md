@@ -185,3 +185,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   Loading now goes past sr_city_stream into initial_population_files.vpp_xbox2 (furthest yet).
   At 55 s the main thread waits on an event inside loading code (sub_82250C28 <- sub_821FFAF0), set 291
   times by worker thread 3 — still progressing. Next: longer run to see where loading ends up.
+- **Test 14 (20:15, 150 s, `-Press "10,14"`): healthy for the whole run.** 0 errors, 4800 frames (~32 fps),
+  197.6 M GPU packets, 10.9 M draws, 4919 swaps. The game keeps streaming sr_city_stream / cmesh_stream /
+  initial_population_files (world streaming pattern). Main thread busy in game code (sub_821FFAF0 <-
+  sub_822018A0 <- sub_82209A38), not waiting. Probably past loading and running the world/character
+  creation, but this cannot be confirmed without real rendering -> step 6 (real graphics) is next.
