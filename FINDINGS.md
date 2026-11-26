@@ -146,3 +146,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   (virtual methods only). No reinstall was seen after the press.
   **Logging:** hooks on 82240558 / 82232598 / 82234628 (time, thread, frame context, slot value).
   Question: does the game call them after starting a game (and too late / on the wrong context), or never?
+- **Test 11 (19:58, install-path logging):** after the 2nd press the 5 loading workers call sub_82234628 and
+  sub_82240558 many times, but the callback slot is never written. sub_8223CDA8 turns out to be a generic
+  helper (takes r30+40 / r30+28 and output pointers), not "install callback" — the watchpoint's first stack
+  label was a mis-attribution (known issue with host->guest function lookup next to hooks).
+  Only **sub_8223CF30** builds the callback address 0x8223C6D0, and it is only called from the intro
+  (sub_82185498). So the callback is installed once and cleared 3.2 s later on purpose.
+  Yet when city loading starts the counter is at 1, so *something else* resets it. **Logging:** second
+  hardware watchpoint (DR1) on the counter 0x8370D788; every write logged with value and game stack.

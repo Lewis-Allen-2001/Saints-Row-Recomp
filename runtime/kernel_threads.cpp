@@ -495,6 +495,7 @@ void RegisterThread(uint32_t id, uint32_t start)
 // Every guest thread gets debug register DR0 = write watch on the slot; each write is logged with the
 // writing game thread and its game call stack.
 static const uint32_t kWatchGuestAddr = 0x828399E0 + 100;
+static const uint32_t kWatchCounterAddr = 0x8370D788;   // command-buffer object hand-out counter
 int GuestStackFromContext(const CONTEXT* ctx, uint32_t* out, int max);   // main.cpp
 void Timeline(const char* fmt, ...);                                     // gpu.cpp
 static void ArmWatch(HANDLE h)
@@ -504,16 +505,34 @@ static void ArmWatch(HANDLE h)
     if (GetThreadContext(h, &c))
     {
         c.Dr0 = (DWORD64)(g_base + kWatchGuestAddr);
-        c.Dr7 = (c.Dr7 & ~0x000F0003ull) | 0x1ull | (0x1ull << 16) | (0x3ull << 18);   // L0, write, 4 bytes
+        c.Dr1 = (DWORD64)(g_base + kWatchCounterAddr);
+        c.Dr7 = (c.Dr7 & ~0x00FF000Full) | 0x1ull | 0x4ull                 // L0, L1
+              | (0x1ull << 16) | (0x3ull << 18)                             // DR0: write, 4 bytes
+              | (0x1ull << 20) | (0x3ull << 22);                            // DR1: write, 4 bytes
         SetThreadContext(h, &c);
     }
     ResumeThread(h);
 }
 static LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* ep)
 {
-    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(ep->ContextRecord->Dr6 & 1))
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(ep->ContextRecord->Dr6 & 3))
         return EXCEPTION_CONTINUE_SEARCH;
+    bool counterHit = (ep->ContextRecord->Dr6 & 2) != 0;
     ep->ContextRecord->Dr6 = 0;
+    if (counterHit)
+    {
+        static std::atomic<int> s_clogs{0};
+        uint32_t v = LD32(kWatchCounterAddr);
+        Timeline("counter written: now %u (thread %u)", v, t_threadId);
+        if (s_clogs++ < 150)
+        {
+            uint32_t st[12]; int n = GuestStackFromContext(ep->ContextRecord, st, 12);
+            char buf[200] = ""; for (int i = 0; i < n; i++) sprintf(buf + strlen(buf), "%s%08X", i ? " <- " : "", st[i]);
+            Log(">> object counter written at %llu ms: now %u, game thread %u, in %s\n",
+                (unsigned long long)GetTickCount64(), v, t_threadId, buf);
+        }
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     static std::atomic<int> s_logs{0};
     uint32_t v = LD32(kWatchGuestAddr);
     Timeline("frame-callback slot written: now %08X (thread %u)", v, t_threadId);
