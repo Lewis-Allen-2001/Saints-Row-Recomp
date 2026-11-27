@@ -318,3 +318,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Face investigation: none of the 28 locally translated shaders uses memexport. The shader check now reports
   shaders that write export registers 32-37 (memexport) and vertex shaders that sample textures (the other
   common GPU mesh-deformation method), so the full set on the PC (incl. Player Creation's) can be checked.
+- Shader check (13:01): **423 shaders** captured now; **0 use memexport, 0 vertex shaders sample textures**
+  -> memexport is NOT the face problem. 4 pixel shaders failed with the optimiser on (compile with it off):
+  real error X4000 "variable 'r' used without having been completely initialized" (the compiler cannot
+  prove the register-zeroing loop covers what dynamic indexing reads). **Fix:** [unroll] on the set-up loops
+  (r, interpolators, outputs, colours); renderer retries any failing shader with the optimiser off.
+  These 4 are likely new Player Creation shaders (captured yesterday evening) -> their draws were skipped,
+  which may be part of the face problem.

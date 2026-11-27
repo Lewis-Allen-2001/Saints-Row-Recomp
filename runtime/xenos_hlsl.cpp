@@ -599,17 +599,17 @@ XenosTranslation Translator::Run()
     if (!ps_)
     {
         h += "\nvoid main(uint xe_vid : SV_VertexID, out float4 xe_pos : SV_Position, out float4 xe_o[16] : TEXCOORD0)\n{\n";
-        h += "    float4 r[128]; for (int ri = 0; ri < 128; ri++) r[ri] = 0.0;\n";
-        h += "    xe_pos = float4(0.0, 0.0, 0.0, 1.0); for (int oi = 0; oi < 16; oi++) xe_o[oi] = 0.0;\n";
+        h += "    float4 r[128]; [unroll] for (int ri = 0; ri < 128; ri++) r[ri] = 0.0;\n";
+        h += "    xe_pos = float4(0.0, 0.0, 0.0, 1.0); [unroll] for (int oi = 0; oi < 16; oi++) xe_o[oi] = 0.0;\n";
         h += "    r[0].x = (float)xe_vid;   // the vertex index arrives in r0.x\n";
     }
     else
     {
         h += "\nvoid main(float4 xe_fragpos : SV_Position, float4 xe_i[16] : TEXCOORD0, out float4 xe_color[4] : SV_Target0";
         h += out_.writesDepth ? ", out float xe_depth : SV_Depth)\n{\n" : ")\n{\n";
-        h += "    float4 r[128]; for (int ri = 0; ri < 128; ri++) r[ri] = 0.0;\n";
-        h += "    for (int ii = 0; ii < 16; ii++) r[ii] = xe_i[ii];   // interpolators arrive in r0..r15\n";
-        h += "    for (int ci = 0; ci < 4; ci++) xe_color[ci] = 0.0;\n";
+        h += "    float4 r[128]; [unroll] for (int ri = 0; ri < 128; ri++) r[ri] = 0.0;\n";
+        h += "    [unroll] for (int ii = 0; ii < 16; ii++) r[ii] = xe_i[ii];   // interpolators arrive in r0..r15\n";
+        h += "    [unroll] for (int ci = 0; ci < 4; ci++) xe_color[ci] = 0.0;\n";
         if (out_.writesDepth) h += "    xe_depth = xe_fragpos.z;\n";
     }
     h += "    float ps = 0.0; bool p0 = false; int a0 = 0; int aL = 0;\n";

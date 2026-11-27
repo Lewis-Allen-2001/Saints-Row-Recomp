@@ -316,6 +316,13 @@ Shader* GetShader(XeShaderCode code, bool pixel)
     HRESULT hr = D3DCompile(s.info.hlsl.data(), s.info.hlsl.size(), "xenos", nullptr, nullptr, "main", pixel ? "ps_5_0" : "vs_5_0",
                             D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &s.blob, &err);
     if (FAILED(hr))
+    {   // some shaders only compile with the optimiser off (shader check 2026-11-27): try that before giving up
+        if (err) { err->Release(); err = nullptr; }
+        hr = D3DCompile(s.info.hlsl.data(), s.info.hlsl.size(), "xenos", nullptr, nullptr, "main", pixel ? "ps_5_0" : "vs_5_0",
+                        D3DCOMPILE_SKIP_OPTIMIZATION, 0, &s.blob, &err);
+        if (SUCCEEDED(hr)) Log("   renderer: shader %016llX compiled with the optimiser off\n", (unsigned long long)code.hash);
+    }
+    if (FAILED(hr))
     {
         Log("!! renderer: shader %016llX does not compile: %s\n", (unsigned long long)code.hash, err ? (const char*)err->GetBufferPointer() : "?");
         if (err) err->Release();
