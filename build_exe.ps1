@@ -17,20 +17,33 @@ if (!(Get-Command cl -ErrorAction SilentlyContinue)) {
 $start = Get-Date
 # Hooks: for every game function listed in runtime\hooks.txt, remove the game's own (weak) copy of
 # the name so the replacement written in the runtime is the one that gets used.
-if (Test-Path runtime\hooks.txt) {
-  foreach ($h in Get-Content runtime\hooks.txt) {
-    $h = $h.Trim().ToUpper(); if (!$h -or $h.StartsWith("#")) { continue }
-    $weak = "__attribute__((alias(`"__imp__sub_$h`"))) PPC_WEAK_FUNC(sub_$h);"
-    $hit = Select-String -Path ppc\ppc_recomp.*.cpp -SimpleMatch $weak -List | Select-Object -First 1
-    if ($hit) {
-      $txt = [IO.File]::ReadAllText($hit.Path)
-      $txt = $txt.Replace($weak, "PPC_EXTERN_FUNC(sub_$h); // replaced by the runtime (hooks.txt)")
-      [IO.File]::WriteAllText($hit.Path, $txt, (New-Object Text.UTF8Encoding($false)))
-      Write-Host "hooked sub_$h (in $(Split-Path $hit.Path -Leaf))"
-    } elseif (Select-String -Path ppc\ppc_recomp.*.cpp -SimpleMatch "PPC_EXTERN_FUNC(sub_$h); // replaced" -List -Quiet) {
-      Write-Host "sub_$h already hooked"
-    } else { Write-Host "WARNING: could not find sub_$h to hook" -ForegroundColor Yellow }
+$hookStamp = "ppc\.hooks_applied"
+$hooksHash = if (Test-Path runtime\hooks.txt) { (Get-FileHash runtime\hooks.txt).Hash } else { "" }
+$firstPpc = Get-ChildItem ppc\ppc_recomp.*.cpp | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$hooksUpToDate = (Test-Path $hookStamp) -and ((Get-Content $hookStamp -Raw).Trim() -eq $hooksHash) -and
+                 $firstPpc -and ((Get-Item $hookStamp).LastWriteTime -ge $firstPpc.LastWriteTime)
+if ($hooksUpToDate) { Write-Host "hooks: already in place (hooks.txt unchanged)" }
+elseif (Test-Path runtime\hooks.txt) {
+  # One pass over the generated files (reading each once) instead of searching all of them per hook.
+  $hooks = @(Get-Content runtime\hooks.txt | ForEach-Object { $_.Trim().ToUpper() } | Where-Object { $_ -and !$_.StartsWith("#") })
+  $pending = [System.Collections.Generic.HashSet[string]]::new([string[]]$hooks)
+  $already = 0; $new = 0
+  foreach ($f in Get-ChildItem ppc\ppc_recomp.*.cpp) {
+    if ($pending.Count -eq 0) { break }
+    $txt = [IO.File]::ReadAllText($f.FullName); $changed = $false
+    foreach ($h in @($pending)) {
+      $weak = "__attribute__((alias(`"__imp__sub_$h`"))) PPC_WEAK_FUNC(sub_$h);"
+      if ($txt.Contains($weak)) {
+        $txt = $txt.Replace($weak, "PPC_EXTERN_FUNC(sub_$h); // replaced by the runtime (hooks.txt)")
+        $changed = $true; $new++; [void]$pending.Remove($h)
+        Write-Host "hooked sub_$h (in $($f.Name))"
+      } elseif ($txt.Contains("PPC_EXTERN_FUNC(sub_$h); // replaced")) { $already++; [void]$pending.Remove($h) }
+    }
+    if ($changed) { [IO.File]::WriteAllText($f.FullName, $txt, (New-Object Text.UTF8Encoding($false))) }
   }
+  Write-Host "hooks: $new new, $already already in place"
+  foreach ($h in $pending) { Write-Host "WARNING: could not find sub_$h to hook" -ForegroundColor Yellow }
+  if ($pending.Count -eq 0) { Set-Content -Path $hookStamp -Value $hooksHash }   # skip this step next time
 }
 # Keep XenonRecomp's XEX loader in step with our patched copy (only copy when it changed, to avoid rebuilds).
 $xexDst = "deps\XenonRecomp\XenonUtils\xex.cpp"

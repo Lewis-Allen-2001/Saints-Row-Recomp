@@ -426,3 +426,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   (endpoints and weight order): it matches.
 - Next: pixel log + probe of the skin light shader C5F13631 at r1 (the diffuse term, before specular and fog) to see
   which term reaches 1.0.
+- Probe C5F13631:r1 (diffuse term of the skin light pass) shows the brows bright red/orange (saturated), the rest of
+  the face normal -> the diffuse term is already too strong at the brows. Pixel log did not fire: that run only got to
+  ~1000 frames in 120 s (frame rate varies), so use a frame around 960.
+- build_exe.ps1: hooks are applied in one pass (each generated file read once) and skipped entirely when hooks.txt is
+  unchanged and the generated code is older than the ppc\.hooks_applied stamp; prints one summary line.
