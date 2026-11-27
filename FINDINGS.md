@@ -660,3 +660,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   once on that stale reply and clears "busy" just as the new worker wakes -> worker sees not-busy -> quits.
   Fix: clear BOTH 832AD65C and 832AD680 at register (logged). Removed the noisy per-set log of 832AD680.
   --gpu-sync result on the flicker: unknown (the cutscene never loaded).
+- Run 2026-11-27 22:45 (handshake fix + --gpu-sync): CONFIRMED audio fix - at the second register the reply event
+  832AD65C WAS set (1); cleared, the worker stayed alive, callbacks reached 1000+, the cutscene loaded.
+- --gpu-sync made the sleeve flicker WORSE. So the GPU thread being behind is not the cause; the opposite fits:
+  with the GPU closer to the CPU it more often reads constants the game has not written yet (junk c24-c39).
+- Experiment 2: --gpu-lag - the GPU thread only starts a frame's commands after the game has called VdSwap for that
+  frame (30 ms escape so a mid-frame GPU wait cannot deadlock). If the flicker goes, make it the default.

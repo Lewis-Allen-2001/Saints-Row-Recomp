@@ -216,6 +216,7 @@ static std::atomic<uint64_t> g_packets{0}, g_draws{0};
 static constexpr uint32_t SWAP_MAGIC = 0x53574150;   // 'SWAP' marker placed in the NOP written by VdSwap
 static std::vector<TexInfo> g_frameTextures;
 static uint32_t g_presented = 0;
+bool g_gpuLag = false;   // --gpu-lag
 // ---- diagnostics: what does the game actually send? ----
 static std::atomic<int> g_drawDumps{0};
 static void DumpDiagnostics()
@@ -583,6 +584,19 @@ static void CommandProcessorThread()
         static bool firstWork = true;
         if (firstWork && base && wptr) { firstWork = false; Log("   GPU: first commands arrived (write pointer %u)\n", wptr); }
         if (!base || !size || wptr == rptr || wptr >= size) { Sleep(0); std::this_thread::sleep_for(std::chrono::microseconds(200)); continue; }
+        if (g_gpuLag)
+        {   // --gpu-lag (experiment): only start on a frame's commands once the game has finished that frame (called
+            // VdSwap for it), like real hardware running behind the CPU; give up waiting after 30 ms (the game may be
+            // waiting on the GPU itself mid-frame)
+            static auto pendingSince = std::chrono::steady_clock::time_point{};
+            if (g_presented >= g_swapCount.load())
+            {
+                auto now = std::chrono::steady_clock::now();
+                if (pendingSince == std::chrono::steady_clock::time_point{}) pendingSince = now;
+                if (now - pendingSince < std::chrono::milliseconds(30)) { std::this_thread::sleep_for(std::chrono::microseconds(200)); continue; }
+            }
+            pendingSince = std::chrono::steady_clock::time_point{};
+        }
         uint32_t ring = Phys(base);
         auto read = [&](uint32_t k) { return LD32(ring + ((k % size) * 4)); };
         g_wptrMoves++;
