@@ -100,6 +100,7 @@ STUB(XexGetProcedureAddress)
 // xmp_app: the player is always idle with no title playlist; everything else succeeds.
 #include <set>
 #include <mutex>
+#include <atomic>
 static uint32_t g_xmpState = 0;          // 0 idle, 1 playing, 2 paused
 static float g_xmpVolume = 1.0f;
 PPC_FUNC(__imp__XMsgInProcessCall)
@@ -111,6 +112,13 @@ PPC_FUNC(__imp__XMsgInProcessCall)
         std::lock_guard<std::mutex> lk(m);
         if (seen.insert((uint64_t)app << 32 | msg).second)
             Log("   XMsgInProcessCall: app %02X message %08X (buffer %08X, %u bytes)\n", app, msg, buf, ctx.r6.u32);
+    }
+    {   // diagnostics: every 300th call, what is being asked (the stuck cutscene loading screen polls this ~30/s)
+        static std::atomic<uint32_t> n{0};
+        uint32_t k = ++n;
+        if (k % 300 == 0)
+            Log("   XMsgInProcessCall #%u: app %02X message %08X buffer %08X/%08X: %08X %08X %08X %08X, caller %08X\n", k, app, msg, buf, ctx.r6.u32,
+                buf ? LD32(buf) : 0, buf ? LD32(buf + 4) : 0, buf ? LD32(buf + 8) : 0, buf ? LD32(buf + 12) : 0, (uint32_t)ctx.lr);
     }
     if (app == 0xFA && buf)
     {

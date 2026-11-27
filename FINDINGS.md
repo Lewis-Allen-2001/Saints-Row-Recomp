@@ -613,3 +613,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   showing over the blue sleeves (screenshot: arms of the gang members). Cause unknown - not guessing.
 - New tool: F9 in the game window pixel-logs the pixel under the mouse for the next 6 frames (every draw's colour /
   depth there, plus probes on the first). Lets the user point at a flickering spot during a cutscene.
+- Run 2026-11-27 22:07: cutscene did NOT load again (it loaded once at 21:51 and 21:59). Same picture: thread 16 polls
+  XMsgInProcessCall ~30/s, main loop sleep-polls. Only three (app, message) pairs were ever seen: FA/00070009
+  (XMPGetStatus), FC/00058004, FC/00058037 - so the XMP fix was right but not the whole story; still intermittent.
+- Diagnostic: every 300th XMsgInProcessCall logs app, message, buffer contents and caller address.
