@@ -411,6 +411,16 @@ int main(int argc, char** argv)
                 g_highlightShaders.push_back(strtoull(list.substr(p, q - p).c_str(), nullptr, 16)); p = q + 1;
             }
         }
+        else if (a == "--log-textures" && i + 1 < argc)
+        {
+            extern std::vector<uint64_t> g_logTexShaders;
+            std::string list = argv[++i];
+            for (size_t p = 0; p < list.size();)
+            {
+                size_t q = list.find(',', p); if (q == std::string::npos) q = list.size();
+                g_logTexShaders.push_back(strtoull(list.substr(p, q - p).c_str(), nullptr, 16)); p = q + 1;
+            }
+        }
         else if (a == "--skip-shader" && i + 1 < argc)
         {
             extern std::vector<uint64_t> g_skipShaders;

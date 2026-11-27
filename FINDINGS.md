@@ -439,3 +439,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix: depth bias from PA_SU_SC_MODE_CNTL bits 11/12/13 + PA_SU_POLY_OFFSET_FRONT/BACK_SCALE/OFFSET (0x2380-0x2383),
   converted as Xenia (offset -> integer bias, float24 in steps of 8; scale / 16 -> slope-scaled bias), part of the PSO.
   Logs the first uses (">> renderer: polygon offset for ps ..."); `--no-depth-bias` turns it off for comparison.
+- Polygon offset works (5 shaders use it: shadow/decal ones) but NOT the eyebrow shader 448FC2F7, so it doesn't explain
+  the brows. Kept (correct as Xenia).
+- New lead: the skin light pass C5F13631 reads tex0 at the brow pixel as plain grey (0.455 0.431 0.412) - i.e. its skin
+  texture has no eyebrows in it. In Player Creation the face texture is probably built at runtime (skin + brows painted
+  into a render target, then resolved). Added `--log-textures h1,h2` (address / format / size / swizzle / whether it is
+  a resolved image, per slot) to see where that texture comes from.

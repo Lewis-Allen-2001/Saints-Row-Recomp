@@ -32,6 +32,7 @@ bool DecodeTexture(const TexInfo& t, std::vector<uint32_t>& out);      // video.
 
 std::vector<std::pair<uint64_t, uint32_t>> g_probeShaders;   // --probe-shader HASH:N[,HASH:N]
 std::vector<uint64_t> g_highlightShaders;   // --highlight-shader h1,h2: paint these pixel shaders solid colours
+std::vector<uint64_t> g_logTexShaders;   // --log-textures h1,h2
 std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
 uint32_t g_dumpFrame = 0;
 uint32_t g_pixFrame = 0; int g_pixX = 0, g_pixY = 0;   // --pixel-log FRAME,X,Y: every draw's effect on one screen pixel   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
@@ -1066,6 +1067,22 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         uint32_t dim = (ps->info.textureMask & (1u << slot)) ? ps->info.textureDim[slot] : vs->info.textureDim[slot];
         bool fromResolve = false;
         D3D12_CPU_DESCRIPTOR_HANDLE s = used ? GetTexture(regs, slot, dim, &fromResolve) : g.nullSrv2D;
+        if (used && !g_logTexShaders.empty())
+        {
+            // --log-textures: what each texture slot of the chosen shaders points at (once per address)
+            static std::set<uint64_t> s_texSeen;
+            for (uint64_t h : g_logTexShaders)
+                if (h == psCode.hash || h == vsCode.hash)
+                {
+                    const uint32_t* f = &regs[0x4800 + slot * 6];
+                    uint64_t k = h ^ ((uint64_t)(f[1] & 0xFFFFF000u) << 20) ^ slot;
+                    if (s_texSeen.size() < 200 && s_texSeen.insert(k).second)
+                        Log(">> textures of %016llX: slot %u address %08X format %u %ux%u %s swizzle %03X sign %02X%s\n", (unsigned long long)h, slot,
+                            f[1] & 0xFFFFF000u, f[1] & 0x3F, (f[2] & 0x1FFF) + 1, ((f[2] >> 13) & 0x1FFF) + 1,
+                            (f[0] >> 31) ? "tiled" : "linear", (f[3] >> 1) & 0xFFF, (f[0] >> 2) & 0xFF,
+                            fromResolve ? " = a resolved (GPU-drawn) image" : "");
+                }
+        }
         if (used && (s.ptr == g.nullSrv2D.ptr || s.ptr == g.nullSrv3D.ptr || s.ptr == g.nullSrvCube.ptr))
         {
             // diagnostics: which textures a draw wanted but got a blank (black) stand-in for, once per kind
