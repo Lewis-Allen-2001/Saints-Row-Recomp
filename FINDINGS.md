@@ -491,3 +491,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   cache lived forever across frames -> now each frame in flight owns half the heap, cleared when reused, with 16-entry
   tables (s0..s15; s16..s31 static defaults) = 64 tables per frame. The pixel log didn't fire: this run reached only
   ~906 frames in 120 s, so use a frame number just after Player Creation appears (~895).
+- Two-pixel log either side of the seam (frame 895, x 796 / 804): both tiles produce matching values all the way through
+  the final composite (0.529 vs 0.502), so the right half is NOT washed out any more (the UNORM / stencil fixes took
+  care of that). Only the 1-px line at x = 800 remains.
+- Fix (from Xenia draw_util.cc GetHostViewportInfo): PA_SU_VTX_CNTL.pix_center = 0 (D3D9 integer pixel centres, what
+  Xbox games use) -> add 0.5 to the viewport offset. We never did, so everything was half a pixel off; the post passes
+  that read both tiles back meet with a half-texel error at the tile edge.
+- Sampler tables still overflow (>64 distinct per frame); next: smaller tables keyed only on used slots, or a
+  per-draw ring (to do).

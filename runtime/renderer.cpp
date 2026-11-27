@@ -1257,6 +1257,10 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         float zs = (vte & 16) ? RegF(regs, 0x2113) : 1.0f, zo = (vte & 32) ? RegF(regs, 0x2114) : 0.0f;
         float hw = ct->w * 0.5f, hh = ct->h * 0.5f;
         if ((regs[0x2205] >> 16) & 1) { int wx, wy; WindowOffset(regs, wx, wy); xo += (float)wx; yo += (float)wy; }   // vtx_window_offset_enable
+        // PA_SU_VTX_CNTL (0x2302) bit 0 pix_center: 0 = Direct3D 9 pixel centres at integer positions, so shift by half a
+        // pixel to Direct3D 12's .5 centres (as Xenia's half_pixel_offset). Without it everything sat half a pixel off,
+        // and post passes that read the two screen tiles back showed a seam where the tiles meet.
+        if ((regs[0x2302] & 1) == 0) { xo += 0.5f; yo += 0.5f; }
         float sys[16] = { xs / hw, -ys / hh, zs, 1.0f,
                           xo / hw - 1.0f, 1.0f - yo / hh, zo, 0.0f };
         uint32_t colorCtl = regs[0x2202];
