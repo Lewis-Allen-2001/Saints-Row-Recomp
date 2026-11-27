@@ -627,3 +627,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   session, so if the host runs the new worker first it wakes at once, sees handle 0 and quits; the callback then waits
   for a worker that no longer exists. On the Xbox the creator keeps running first, so the handle is always there.
 - Fix: new guest threads wait 2 ms before running (the Xbox's "creator runs on first" order).
+- Run 2026-11-27 22:21 (2 ms start delay): still hung. The driver WAS registered before the worker started this time,
+  and the worker still quit at once - so the "handle not written yet" reading was WRONG. Reading the code properly:
+  state+300 is not the driver handle; the audio callback (sub_8260D180) stores the current thread there while it
+  runs and clears it after. The worker quits when it wakes on 832AD680 while no callback is running. So the new
+  worker was woken by a STALE 832AD680 signal left over from the first audio session.
+- Fix: XAudioRegisterRenderDriverClient clears event 832AD680 (logs whether it was set). Also logged: every set of
+  832AD680 from outside the audio callback (thread + caller), so if it still happens we see who sets it.
+  The 2 ms thread start delay stays (it matches the Xbox order and is harmless).

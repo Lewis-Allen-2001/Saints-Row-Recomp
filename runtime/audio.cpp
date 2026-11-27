@@ -62,6 +62,15 @@ IMPL(XAudioRegisterRenderDriverClient)   // (u32* {callback, arg}, u32* driverOu
     g_audioArg = LD32(ctx.r3.u32 + 4); g_audioArgPtr = wrapped; g_audioCallback = LD32(ctx.r3.u32);
     if (ctx.r4.u32) ST32(ctx.r4.u32, 0x41550000);
     Log("   audio driver registered: callback 0x%08X arg 0x%08X (sound output not implemented yet)\n", g_audioCallback.load(), g_audioArg.load());
+    // Saints Row's audio worker (thread start 8260CAD8) waits on event 832AD680 and QUITS if it wakes while no audio
+    // callback is in progress. That event can be left signalled from the previous audio session (logos -> menus), so
+    // the new worker woke at once and quit, and the next callback then waited forever for it: no audio clock, and the
+    // intro cutscene (synced to audio) never started. A fresh session starts with the event clear, as on the Xbox.
+    {
+        extern int32_t ResetGuestEvent(uint32_t addr);
+        int32_t was = ResetGuestEvent(0x832AD680);
+        Log("   audio: worker event 832AD680 was %d at register (cleared)\n", was);
+    }
     g_audioRunning = true;
     bool expected = false;
     if (g_audioThreadStarted.compare_exchange_strong(expected, true)) std::thread(AudioThread).detach();
