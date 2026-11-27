@@ -699,3 +699,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   0x600, Context0..9 Kick from 0x650 (each a 32-context bitmask), Clear group after it. Writes here land in plain
   memory for us, so kicks are never seen. Xenia decodes with its own FFmpeg fork (AV_CODEC_ID_XMAFRAMES, not in
   stock FFmpeg); stock FFmpeg has an XMA2 decoder that takes whole 2 KB packets (what older Xenia used).
+- Sound step 2 (XMA): runtime/xma.cpp. Contexts now come from one 320-entry array whose physical address is in
+  XMA register 0x600 (before, each was allocated alone, so the game's context numbers - computed from the array -
+  were garbage and its kick writes landed at odd registers). A thread polls the kick / lock / clear registers every
+  1 ms; a kicked context is decoded with FFmpeg's XMA2 decoder one 2 KB packet at a time into its output ring
+  (512-sample frames of 16-bit big-endian PCM), input buffers are marked used up as packets run out, and "output
+  valid" is dropped when the ring is full. One-shot sounds flush the decoder's delay at the end; streaming contexts
+  (1 packet per buffer) never flush. Loops (loop_start / loop_end / loop_count) are NOT handled yet.
+  build_exe.ps1 downloads FFmpeg n7.1 (BtbN LGPL shared build) into deps\ffmpeg on first build.

@@ -50,6 +50,24 @@ $xexDst = "deps\XenonRecomp\XenonUtils\xex.cpp"
 if ((Test-Path $xexDst) -and ((Get-FileHash patches\xex.cpp).Hash -ne (Get-FileHash $xexDst).Hash)) {
   Copy-Item -Force patches\xex.cpp $xexDst; Write-Host "updated the XEX loader from patches\xex.cpp"
 }
+# FFmpeg for XMA sound (first build only): a ready-made Windows build (LGPL, shared libraries) into deps\ffmpeg
+if (!(Test-Path "deps\ffmpeg\include\libavcodec\avcodec.h")) {
+  $ffUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-lgpl-shared-7.1.zip"
+  Write-Host "Downloading FFmpeg for game sound (about 100 MB, first time only)..." -ForegroundColor Cyan
+  try {
+    $ProgressPreference = "SilentlyContinue"
+    Invoke-WebRequest -Uri $ffUrl -OutFile "deps\ffmpeg.zip" -UseBasicParsing
+    if (Test-Path "deps\ffmpeg_tmp") { Remove-Item -Recurse -Force "deps\ffmpeg_tmp" }
+    Expand-Archive "deps\ffmpeg.zip" -DestinationPath "deps\ffmpeg_tmp" -Force
+    $inner = Get-ChildItem "deps\ffmpeg_tmp" -Directory | Select-Object -First 1
+    if (Test-Path "deps\ffmpeg") { Remove-Item -Recurse -Force "deps\ffmpeg" }
+    Move-Item $inner.FullName "deps\ffmpeg"
+    Remove-Item -Recurse -Force "deps\ffmpeg_tmp", "deps\ffmpeg.zip"
+    Write-Host "FFmpeg ready in deps\ffmpeg" -ForegroundColor Green
+  } catch {
+    Write-Host "FFmpeg download failed ($($_.Exception.Message)) - building without game sound" -ForegroundColor Yellow
+  }
+}
 cmake -S runtime -B runtime\build -G Ninja -DCMAKE_BUILD_TYPE=Release `
   -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER="$llvm\lld-link.exe"
 if ($LASTEXITCODE) { Write-Host "CMake configure failed" -ForegroundColor Red; exit 1 }

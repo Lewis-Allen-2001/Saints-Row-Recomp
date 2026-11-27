@@ -17,8 +17,21 @@ target_compile_options(ppc_game PRIVATE -w /arch:AVX "/FI${CMAKE_CURRENT_SOURCE_
 target_precompile_headers(ppc_game PRIVATE ${KIT}/ppc/ppc_recomp_shared.h)
 
 # The PC runtime
-add_executable(SaintsRowPC main.cpp kernel.cpp kernel_stubs.cpp kernel_crt.cpp kernel_fs.cpp kernel_threads.cpp gpu.cpp video.cpp audio.cpp memory.cpp input.cpp net.cpp xenos_hlsl.cpp shader_check.cpp renderer.cpp)
+add_executable(SaintsRowPC main.cpp kernel.cpp kernel_stubs.cpp kernel_crt.cpp kernel_fs.cpp kernel_threads.cpp gpu.cpp video.cpp audio.cpp memory.cpp input.cpp net.cpp xenos_hlsl.cpp shader_check.cpp renderer.cpp xma.cpp)
 target_link_libraries(SaintsRowPC PRIVATE ppc_game XenonUtils winmm d3dcompiler d3d12 dxgi xaudio2 ole32)
 target_compile_options(SaintsRowPC PRIVATE /arch:AVX -Wno-unused-parameter)
 target_compile_definitions(SaintsRowPC PRIVATE SR_GAME_DIR="${GAME_DIR}" NOMINMAX)
 target_link_options(SaintsRowPC PRIVATE /STACK:0x4000000)
+
+# FFmpeg (XMA sound decoding): downloaded by build_exe.ps1 into deps/ffmpeg. Without it the game runs silent.
+set(FFMPEG_DIR ${KIT}/deps/ffmpeg)
+if (EXISTS ${FFMPEG_DIR}/include/libavcodec/avcodec.h)
+  target_include_directories(SaintsRowPC PRIVATE ${FFMPEG_DIR}/include)
+  target_link_libraries(SaintsRowPC PRIVATE ${FFMPEG_DIR}/lib/avcodec.lib ${FFMPEG_DIR}/lib/avutil.lib)
+  target_compile_definitions(SaintsRowPC PRIVATE SR_HAVE_FFMPEG)
+  file(GLOB FFMPEG_DLLS ${FFMPEG_DIR}/bin/*.dll)
+  add_custom_command(TARGET SaintsRowPC POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FFMPEG_DLLS} $<TARGET_FILE_DIR:SaintsRowPC>)
+  message(STATUS "FFmpeg found: XMA sound enabled")
+else()
+  message(STATUS "FFmpeg not found in deps/ffmpeg: XMA sound disabled")
+endif()
