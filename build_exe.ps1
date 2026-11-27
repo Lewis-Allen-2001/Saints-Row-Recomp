@@ -52,10 +52,18 @@ if ((Test-Path $xexDst) -and ((Get-FileHash patches\xex.cpp).Hash -ne (Get-FileH
 }
 # FFmpeg for XMA sound (first build only): a ready-made Windows build (LGPL, shared libraries) into deps\ffmpeg
 if (!(Test-Path "deps\ffmpeg\include\libavcodec\avcodec.h")) {
-  $ffUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-lgpl-shared-7.1.zip"
   Write-Host "Downloading FFmpeg for game sound (about 100 MB, first time only)..." -ForegroundColor Cyan
   try {
     $ProgressPreference = "SilentlyContinue"
+    # Ask GitHub for the current file names (they change with each FFmpeg version): a 64-bit Windows, LGPL, shared
+    # build of a release version (n7.x / n8.x...), else the newest "master" one
+    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest" -UseBasicParsing
+    $assets = @($rel.assets | Where-Object { $_.name -match 'win64-lgpl-shared.*\.zip$' })
+    $pick = $assets | Where-Object { $_.name -match '^ffmpeg-n\d' } | Sort-Object name -Descending | Select-Object -First 1
+    if (!$pick) { $pick = $assets | Select-Object -First 1 }
+    if (!$pick) { throw "no win64-lgpl-shared build listed" }
+    $ffUrl = $pick.browser_download_url
+    Write-Host "  $($pick.name)"
     Invoke-WebRequest -Uri $ffUrl -OutFile "deps\ffmpeg.zip" -UseBasicParsing
     if (Test-Path "deps\ffmpeg_tmp") { Remove-Item -Recurse -Force "deps\ffmpeg_tmp" }
     Expand-Archive "deps\ffmpeg.zip" -DestinationPath "deps\ffmpeg_tmp" -Force
