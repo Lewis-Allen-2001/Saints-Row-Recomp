@@ -675,7 +675,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 
 ### 2026-11-27 night - first look at gameplay
 - Run 22:54 (skip cutscene): the city appears for ~3 s with flickering text, then black. Log: from frame ~1800 the
-  renderer skips ~5600 draws per 300 frames... exactly: "descriptors" skips jump to ~3000 a frame. The city draws
+  renderer skips about 900 draws EVERY frame as "descriptors" (1,209,994 such skips by frame 3000). The city draws
   ~5650 draws a frame and each draw takes a 42-descriptor table; the per-frame budget was 200000 (~4760 draws), so
   everything after draw ~4760 in a frame - the final composite / UI passes included - was skipped -> black screen.
 - Fix: 450000 descriptors per frame (~10700 draws; 2 frames stay under the 1M shader-visible heap limit). The
