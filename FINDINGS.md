@@ -635,3 +635,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix: XAudioRegisterRenderDriverClient clears event 832AD680 (logs whether it was set). Also logged: every set of
   832AD680 from outside the audio callback (thread + caller), so if it still happens we see who sets it.
   The 2 ms thread start delay stays (it matches the Xbox order and is harmless).
+- Run 2026-11-27 22:26 (clear 832AD680 at register): cutscene PLAYED, audio callbacks kept running (1000+). But the
+  event was already clear at the second register ("was 0"), so this run does not prove the fix - it may be luck
+  again. Keep watching: a hang shows as "callback called 1 times" and never 1000.
+  (Note: the "set outside the callback" log is useless - the audio thread's id reads as 0 there, like the main thread.)
+- FLICKER (pale skin on sleeves), F9 pixel log at (269,373), frames 2026 vs 2027:
+  skin draw (ps 411B9A2A) writes 0.373 0.275 0.255; resolve to 10832000; then the CLOTHING draw ps 73D0D14BF0A5714F
+  (blend 00010001 replace, depthctl 1C700263) writes BLACK (0 0 0 1) in frame 2026 but BLUE (0.224 0.251 0.396) in
+  2027; then pass vs 7FA88DE1 / ps 78C752EB adds (blend ONE+ONE) the skin colour on top -> final skin (2026) or
+  pale lilac (2027). The vertex shader of the clothing draw differs per frame (996A1B92 in 2026, 9B43C2D5 in 2027),
+  same pixel shader. Next: trace ps 73D0D14B at a flickering pixel to see why it outputs black in some frames.
