@@ -34,7 +34,8 @@ public:
     XenosTranslation Run();
 
 private:
-    const uint32_t* w_; uint32_t n_; bool ps_; XenosOptions opt_;
+    const uint32_t* w_; uint32_t n_; bool ps_; XenosOptions opt_; uint32_t traceK_ = 0;
+    void Trace(uint32_t id, const std::string& v) { if (opt_.trace && ps_) Line(Fmt("XeTrace(%uu, %s);", id, v.c_str())); }
     bool usesRelConstBuffer_ = false;
     XenosTranslation out_;
     std::string body_;
@@ -106,6 +107,8 @@ void Translator::EmitExec(const Cf& cf)
         if (idx * 3 + 2 >= n_) { Line("// instruction outside the shader"); break; }
         const uint32_t* ins = w_ + idx * 3;
         out_.instructionCount++;
+        traceK_ = out_.instructionCount - 1;
+        if (opt_.trace) Line(Fmt("// [%u]", traceK_));
         if ((cf.seq >> (2 * k)) & 1)
         {
             uint32_t fop = ins[0] & 0x1F;
@@ -363,6 +366,8 @@ void Translator::EmitAlu(const uint32_t* i)
     {
         if (vMask) { std::string m = MaskStr(vMask); Line(Fmt("%s.%s = vr.%s;", Dest(vDest, vRel).c_str(), m.c_str(), m.c_str())); }
         if (sMask) { std::string m = MaskStr(sMask); Line(Fmt("%s.%s = sr.xxxx.%s;", Dest(sDest, sRel).c_str(), m.c_str(), m.c_str())); }
+        if (vMask) Trace(traceK_ * 2, Dest(vDest, vRel));
+        if (sMask) Trace(traceK_ * 2 + 1, Dest(sDest, sRel));
     }
     Line("ps = sr;");
     if (setsP0) Line("p0 = np0;");
@@ -478,6 +483,7 @@ void Translator::EmitTextureFetch(const uint32_t* i, bool weights)
         std::string v = sel < 4 ? Fmt("f.%c", kComp[sel]) : sel == 4 ? "0.0" : "1.0";
         Line(Fmt("%s.%c = %s;", Dest(dst, dstRel).c_str(), kComp[c], v.c_str()));
     }
+    Trace(traceK_ * 2, Dest(dst, dstRel));
     indent_--;
     Line("}");
     if (predicated) { indent_--; Line("}"); }
@@ -495,7 +501,7 @@ float4 XeMul4(float4 a, float4 b) { float4 m = a * b; return float4((a.x == 0.0 
 float XeDp4(float4 a, float4 b) { float4 m = XeMul4(a, b); return m.x + m.y + m.z + m.w; }
 cbuffer XeBoolLoopConsts : register(b1) { uint4 xe_bool[2]; uint4 xe_loop[8]; };
 cbuffer XeFetchConsts : register(b2) { uint4 xe_fetch[48]; };
-cbuffer XeSystem : register(b3) { float4 xe_ndc_scale; float4 xe_ndc_offset; uint4 xe_flags; float4 xe_alpha_ref; uint4 xe_tex_sign[2]; };
+cbuffer XeSystem : register(b3) { float4 xe_ndc_scale; float4 xe_ndc_offset; uint4 xe_flags; float4 xe_alpha_ref; uint4 xe_tex_sign[2]; uint4 xe_trace; };
 // xe_flags.x: alpha test (bits 0-2 function, bit 3 enable); xe_flags.y bit 0: colour target 0 is a gamma target
 // xe_tex_sign: per texture slot 8 bits = 2 bits per channel (0 unsigned, 1 signed, 2 biased *2-1, 3 gamma)
 float XeGammaToLinear(float v) { return pow(saturate(v), 2.2); }
@@ -608,6 +614,10 @@ XenosTranslation Translator::Run()
     for (const Cf& cf : cfs) EmitExec(cf);
 
     std::string h = kPrologue;
+    if (opt_.trace && ps_)
+        h += "RWByteAddressBuffer xe_trace_buf : register(u0);\nstatic float2 xe_tpos;\n"
+             "void XeTrace(uint id, float4 v) { if (xe_trace.w != 0u && all(uint2(xe_tpos) == xe_trace.xy)) {\n"
+             "    uint o = xe_trace.z + id * 32u; xe_trace_buf.Store4(o, asuint(v)); xe_trace_buf.Store4(o + 16u, uint4(1u, 0u, 0u, 0u)); } }\n";
     if (usesRelConstBuffer_) h += ps_ ? "Buffer<float4> xe_cfloat : register(t41);   // same values as c[], for relative reads\n"
                                       : "Buffer<float4> xe_cfloat : register(t40);   // same values as c[], for relative reads\n";
     if (out_.usesVertexFetch) h += kVertexFetchHelpers;
@@ -635,6 +645,7 @@ XenosTranslation Translator::Run()
         h += "    [unroll] for (int ii = 0; ii < 16; ii++) r[ii] = xe_i[ii];   // interpolators arrive in r0..r15\n";
         h += "    [unroll] for (int ci = 0; ci < 4; ci++) xe_color[ci] = 0.0;\n";
         if (out_.writesDepth) h += "    xe_depth = xe_fragpos.z;\n";
+        if (opt_.trace) h += "    xe_tpos = xe_fragpos.xy;\n";
     }
     h += "    float ps = 0.0; bool p0 = false; int a0 = 0; int aL = 0;\n";
     h += "    [loop] do\n    {\n";

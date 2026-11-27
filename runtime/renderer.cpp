@@ -32,6 +32,7 @@ bool DecodeTexture(const TexInfo& t, std::vector<uint32_t>& out);      // video.
 
 std::vector<std::pair<uint64_t, uint32_t>> g_probeShaders;   // --probe-shader HASH:N[,HASH:N]
 std::vector<uint64_t> g_highlightShaders;   // --highlight-shader h1,h2: paint these pixel shaders solid colours
+uint64_t g_traceShader = 0;   // --trace-shader HASH (with --pixel-log)
 std::vector<uint64_t> g_logTexShaders;   // --log-textures h1,h2
 std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
 uint32_t g_dumpFrame = 0;
@@ -129,6 +130,10 @@ struct State
     // --pixel-log: after each draw of the chosen frame, the chosen pixel of its target is copied to a readback buffer
     struct PixEntry { uint64_t draw, vs, ps; uint32_t colorBase, surf, blend, depthCtl, mask, stencil; int tx, ty; bool resolve; uint32_t dest; DXGI_FORMAT fmt; bool hasDepth = false; };
     ID3D12Resource* pixReadback = nullptr;
+    // --trace-shader: every result of one pixel shader at the pixel-log pixel, per draw (u0)
+    ID3D12Resource* traceBuf = nullptr; ID3D12Resource* traceZero = nullptr; ID3D12Resource* traceReadback = nullptr;
+    std::vector<uint64_t> traceDraws;   // draw numbers, slot = index
+    bool traceCopyPending = false;
     std::vector<PixEntry> pix;
 } g;
 
@@ -225,7 +230,7 @@ bool Init()
     nv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER; nv.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; nv.Buffer.NumElements = 1; g.nullBuffer = CpuSrv(); g.dev->CreateShaderResourceView(nullptr, &nv, g.nullBuffer);
 
     // root signature: b0 VS floats, b0 PS floats, b1 bool/loop, b2 fetch, b3 system, table t0..t41, 32 static samplers
-    D3D12_ROOT_PARAMETER rp[6] = {};
+    D3D12_ROOT_PARAMETER rp[7] = {};
     for (int i = 0; i < 5; i++) { rp[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; rp[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL; }
     rp[0].Descriptor.ShaderRegister = 0; rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
     rp[1].Descriptor.ShaderRegister = 0; rp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -242,7 +247,8 @@ bool Init()
         ss[i].AddressU = ss[i].AddressV = ss[i].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
         ss[i].MaxLOD = D3D12_FLOAT32_MAX; ss[i].ShaderRegister = i; ss[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     }
-    D3D12_ROOT_SIGNATURE_DESC rs{}; rs.NumParameters = 6; rs.pParameters = rp; rs.NumStaticSamplers = kStaticTextureSlots; rs.pStaticSamplers = ss;
+    rp[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; rp[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; rp[6].Descriptor.ShaderRegister = 0;   // u0: --trace-shader
+    D3D12_ROOT_SIGNATURE_DESC rs{}; rs.NumParameters = 7; rs.pParameters = rp; rs.NumStaticSamplers = kStaticTextureSlots; rs.pStaticSamplers = ss;
     rs.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     ID3DBlob* rsBlob = nullptr; ID3DBlob* rsErr = nullptr;
     if (FAILED(hr = D3D12SerializeRootSignature(&rs, D3D_ROOT_SIGNATURE_VERSION_1, &rsBlob, &rsErr)))
@@ -336,7 +342,16 @@ Shader* GetShader(XeShaderCode code, bool pixel)
     if (it != g.shaders.end()) return it->second.ok ? &it->second : nullptr;
     Shader& s = g.shaders[key];
     if (!code.words) return nullptr;
-    s.info = TranslateXenosShader(code.words->data(), (uint32_t)code.words->size(), pixel);
+    {
+        XenosOptions opt; opt.trace = pixel && g_traceShader == code.hash;
+        s.info = TranslateXenosShader(code.words->data(), (uint32_t)code.words->size(), pixel, opt);
+        if (opt.trace)
+        {
+            char name[64]; snprintf(name, sizeof(name), "trace_%016llX.hlsl", (unsigned long long)code.hash);
+            if (FILE* f = fopen(name, "wb")) { fwrite(s.info.hlsl.data(), 1, s.info.hlsl.size(), f); fclose(f); }
+            Log("tracing pixel shader %016llX (its HLSL with instruction numbers: %s)\n", (unsigned long long)code.hash, name);
+        }
+    }
     if (!s.info.ok) { Log("!! renderer: shader %016llX: %s\n", (unsigned long long)code.hash, s.info.error.c_str()); return nullptr; }
     if (pixel)
         for (auto& pr : g_probeShaders)
@@ -944,6 +959,29 @@ float HalfToFloat(uint16_t h)
     return sign ? -v : v;
 }
 
+// --trace-shader buffers (1 MB: 64 draws x 512 results x 32 bytes); cleared before the traced frame's first use
+bool TraceReady()
+{
+    if (!g.traceBuf)
+    {
+        D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_HEAP_PROPERTIES up{}; up.Type = D3D12_HEAP_TYPE_UPLOAD;
+        D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 1u << 20; bd.Height = 1;
+        bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        D3D12_RESOURCE_DESC ud = bd; ud.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &ud, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g.traceBuf)))) { g.traceBuf = nullptr; return false; }
+        g.dev->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&g.traceZero));
+        g.dev->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g.traceReadback));
+        if (!g.traceZero || !g.traceReadback) return false;
+        void* p = nullptr; g.traceZero->Map(0, nullptr, &p); memset(p, 0, 1u << 20); g.traceZero->Unmap(0, nullptr);
+        g.list->CopyBufferRegion(g.traceBuf, 0, g.traceZero, 0, 1u << 20);
+        D3D12_RESOURCE_BARRIER b = Transition(g.traceBuf, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        g.list->ResourceBarrier(1, &b);
+    }
+    return true;
+}
+
 } // namespace
 
 bool g_noDepthBias = false;   // --no-depth-bias (diagnostics)
@@ -1145,6 +1183,17 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         }
     }
     memcpy(fr.cpu + cSys + 64, texSign, sizeof(texSign));                  // xe_tex_sign[2]
+    {
+        uint32_t tr[4] = { 0, 0, 0, 0 };                                    // xe_trace: pixel x, y, byte offset, enabled
+        if (g_traceShader && g_traceShader == psCode.hash && g_pixFrame && g.frameNumber == g_pixFrame && TraceReady() && g.traceDraws.size() < 64)
+        {
+            int wx = 0, wy = 0;
+            if ((regs[0x2205] >> 16) & 1) WindowOffset(regs, wx, wy);
+            tr[0] = (uint32_t)(g_pixX + wx); tr[1] = (uint32_t)(g_pixY + wy); tr[2] = (uint32_t)g.traceDraws.size() * 16384u; tr[3] = 1;
+            g.traceDraws.push_back(g.draws);
+        }
+        memcpy(fr.cpu + cSys + 96, tr, sizeof(tr));
+    }
     for (UINT i = 33; i < 40; i++) g.dev->CopyDescriptorsSimple(1, at(i), g.nullBuffer, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
     // ---- pipeline + draw ----
@@ -1193,6 +1242,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     g.list->SetGraphicsRootConstantBufferView(3, fr.gpu + cFetch);
     g.list->SetGraphicsRootConstantBufferView(4, fr.gpu + cSys);
     g.list->SetGraphicsRootDescriptorTable(5, tblGpu);
+    if (g.traceBuf) g.list->SetGraphicsRootUnorderedAccessView(6, g.traceBuf->GetGPUVirtualAddress());
     g.list->SetPipelineState(pso);
     g.list->OMSetRenderTargets(1, &ct->rtv, FALSE, &dt->dsv);
     D3D12_VIEWPORT vp{ 0, 0, (float)ct->w, (float)ct->h, 0.0f, 1.0f };
@@ -1332,6 +1382,11 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         }
         g.pix.clear();
     }
+    if (g_pixFrame && g.frameNumber == g_pixFrame && g.traceBuf && !g.traceDraws.empty())
+    {
+        // copy the trace out (the frame's list is already submitted: use the next frame's list after the wait below)
+        g.traceCopyPending = true;
+    }
 
     // next frame: wait until the GPU has finished with its buffers
     g.frame = (g.frame + 1) % kFrames;
@@ -1347,6 +1402,42 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     nf.tempUploads.clear();
     nf.alloc->Reset();
     g.list->Reset(nf.alloc, nullptr);
+    if (g.traceCopyPending)
+    {
+        g.traceCopyPending = false;
+        D3D12_RESOURCE_BARRIER b = Transition(g.traceBuf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        g.list->ResourceBarrier(1, &b);
+        g.list->CopyBufferRegion(g.traceReadback, 0, g.traceBuf, 0, 1u << 20);
+        b = Transition(g.traceBuf, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        g.list->ResourceBarrier(1, &b);
+        g.list->Close();
+        ID3D12CommandList* l2[] = { g.list };
+        g.queue->ExecuteCommandLists(1, l2);
+        UINT64 fv = ++g.fenceCounter; g.queue->Signal(g.fence, fv);
+        g.fence->SetEventOnCompletion(fv, g.fenceEvent); WaitForSingleObject(g.fenceEvent, 5000);
+        nf.alloc->Reset(); g.list->Reset(nf.alloc, nullptr);
+        uint8_t* p = nullptr; D3D12_RANGE all{ 0, 1u << 20 };
+        if (SUCCEEDED(g.traceReadback->Map(0, &all, (void**)&p)))
+        {
+            Log(">> shader trace of ps %016llX at screen pixel (%d, %d), frame %u: %zu draws (see trace_%016llX.hlsl for [instruction] numbers)\n",
+                (unsigned long long)g_traceShader, g_pixX, g_pixY, g_pixFrame, g.traceDraws.size(), (unsigned long long)g_traceShader);
+            for (size_t d = 0; d < g.traceDraws.size(); d++)
+            {
+                const uint8_t* base = p + d * 16384;
+                bool any = false;
+                for (uint32_t id = 0; id < 512; id++)
+                {
+                    uint32_t flag; memcpy(&flag, base + id * 32 + 16, 4);
+                    if (flag != 1) continue;
+                    if (!any) { Log("   draw #%llu:\n", (unsigned long long)g.traceDraws[d]); any = true; }
+                    float v[4]; memcpy(v, base + id * 32, 16);
+                    Log("     [%u] %s = %g %g %g %g\n", id / 2, (id & 1) ? "scalar" : "vector", v[0], v[1], v[2], v[3]);
+                }
+            }
+            D3D12_RANGE none{ 0, 0 }; g.traceReadback->Unmap(0, &none);
+        }
+        g.traceDraws.clear();
+    }
     // log a short report now and then
     if (g.frameNumber == 1 || g.frameNumber % 300 == 0)
         Log(">> renderer: frame %u, draws %llu, drawn %llu, skipped %llu (resolve %u, shader %u, primitive %u, immediate %u, buffer full %u, descriptors %u, pipeline %u), %zu shaders, %zu pipelines, %zu textures\n",

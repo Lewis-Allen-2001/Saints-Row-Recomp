@@ -25,7 +25,7 @@ struct XenosTranslation
 // crashed on mode 0 for skinned-mesh vertex shaders; the shader check tries the others.
 //   0: c[(N + a0) & 255]   1: c[uint(N + a0) & 255u]   2: xe_cfloat.Load(...) from a Buffer<float4>
 //   (t40 in vertex shaders, t41 in pixel shaders)
-struct XenosOptions { int relativeConstMode = 2; };   // 2: the only form that compiles all skinned shaders (shader check 2026-11-26)
+struct XenosOptions { int relativeConstMode = 2; bool trace = false; };   // trace: record every result at one pixel (diagnostics)   // 2: the only form that compiles all skinned shaders (shader check 2026-11-26)
 
 // words: microcode as 32-bit values (host order, i.e. already byte-swapped from guest memory).
 XenosTranslation TranslateXenosShader(const uint32_t* words, uint32_t count, bool pixelShader,

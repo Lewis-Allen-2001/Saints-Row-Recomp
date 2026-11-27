@@ -433,6 +433,7 @@ int main(int argc, char** argv)
             Log("not drawing %zu shader(s) (diagnostics)\n", g_skipShaders.size());
         }
         else if (a == "--no-depth-bias") { extern bool g_noDepthBias; g_noDepthBias = true; Log("polygon offset off (diagnostics)\n"); }
+        else if (a == "--trace-shader" && i + 1 < argc) { extern uint64_t g_traceShader; g_traceShader = strtoull(argv[++i], nullptr, 16); }
         else if (a == "--no-cull") { extern bool g_noCull; g_noCull = true; Log("culling off (diagnostics)\n"); }
         else if (a == "--no-renderer") { void RendererSetDisabled(); RendererSetDisabled(); Log("renderer off: showing textures only\n"); }
         else if (a == "--shader-check") { int r = RunShaderCheck(); fflush(nullptr); return r; }

@@ -462,3 +462,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   comes from r0 (diffuse + specular sum); specular uses pow(x, 13) (c31.x = 13), which explodes if x > 1. c27..c32 hold
   scalars in .x with junk in .yzw (game uploads scalars from a float array) - only .x is read, harmless.
 - Next: probe r0 (/16).
+- Probe r0/16 at the brow (diffuse + specular sum): lights 1 and 2 small; light 3 has r0.x and r0.y >= 16 (still
+  saturated after /16), r0.w ~0.4. So one term of light 3's sum is enormous.
+- Added `--trace-shader HASH` (with --pixel-log): the translator emits XeTrace(id, register) after every instruction
+  for that one pixel shader, writing to a root UAV (u0) only at the pixel-log pixel; after the frame every draw's
+  results are logged per instruction ("[k] vector/scalar = ..."), and the shader's HLSL with // [k] markers is saved as
+  runtime\build\trace_<hash>.hlsl. One run shows every intermediate value - no more one-register probes.
