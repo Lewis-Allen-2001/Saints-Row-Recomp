@@ -28,6 +28,7 @@
 void* GetGameWindowHandle();                                           // video.cpp
 bool DecodeTexture(const TexInfo& t, std::vector<uint32_t>& out);      // video.cpp
 
+std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
 uint32_t g_dumpFrame = 0;   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
 
 namespace {
@@ -736,6 +737,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
             regs[0x2001] & 0x1FFF, regs[0x2002] & 0x1FFF, regs[0x2000], regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x2205], regs[0x2202]);
     if (mode == 6) { Resolve(regs); Skip(0); return; }
     if (mode == 0) { Skip(0); return; }
+    for (uint64_t h : g_skipShaders) if (h == vsCode.hash || h == psCode.hash) { Skip(1); return; }
     Shader* vs = GetShader(vsCode, false);
     Shader* ps = GetShader(psCode, true);
     if (!vs || !ps) { Skip(1); return; }

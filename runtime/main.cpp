@@ -380,6 +380,17 @@ int main(int argc, char** argv)
         else if (a == "--no-workarounds") { g_noWorkarounds = true; Log("workarounds OFF: running the game exactly as recompiled\n"); }
         else if (a == "--autotest" && i + 1 < argc) autotestSeconds = atoi(argv[++i]);
         else if (a == "--dump-draws" && i + 1 < argc) { extern uint32_t g_dumpFrame; g_dumpFrame = (uint32_t)atoi(argv[++i]); Log("dumping the draws of frame %u\n", g_dumpFrame); }
+        else if (a == "--skip-shader" && i + 1 < argc)
+        {
+            extern std::vector<uint64_t> g_skipShaders;
+            std::string list = argv[++i];
+            for (size_t p = 0; p < list.size();)
+            {
+                size_t q = list.find(',', p); if (q == std::string::npos) q = list.size();
+                g_skipShaders.push_back(strtoull(list.substr(p, q - p).c_str(), nullptr, 16)); p = q + 1;
+            }
+            Log("not drawing %zu shader(s) (diagnostics)\n", g_skipShaders.size());
+        }
         else if (a == "--no-cull") { extern bool g_noCull; g_noCull = true; Log("culling off (diagnostics)\n"); }
         else if (a == "--no-renderer") { void RendererSetDisabled(); RendererSetDisabled(); Log("renderer off: showing textures only\n"); }
         else if (a == "--shader-check") { int r = RunShaderCheck(); fflush(nullptr); return r; }

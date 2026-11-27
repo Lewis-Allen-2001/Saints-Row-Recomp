@@ -338,3 +338,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Renderer stats: 3.66M draws use GEQUAL (reversed depth), 13.8k use ALWAYS, and resolve depth clears = 0. Our depth buffers are only cleared once, when created.
 - Suspect: the game clears depth with a full-screen ALWAYS draw, which lands on a different depth buffer (we key them by base + width + height), so the scene's depth buffer keeps old values.
 - Added `--dump-draws N` to log every draw and resolve in frame N, to confirm before changing anything.
+
+### Frame 1500 draw dump (Player Creation)
+- Depth IS cleared each frame, by a full-screen rect drawn with depth func ALWAYS + depth write (depthctl 0x8777), on the same depth base as the scene. The "never cleared" theory is wrong.
+- Passes: depth-only pre-pass on surface 0x0A020280 / depth base 0x300 (colour mask 0) -> resolve; then the colour pass on surface 0x0C810320 / depth base 0x398.
+- In the colour pass the character pieces (VS F859F799.., 2559737E.., 1897F171..) are drawn opaque (blend 0x00010001), GEQUAL + write.
+- They are followed by ~250 alpha-blended draws (blend 0x07060706: src alpha / inv src alpha) using PS A2BA2FBD8FD79FDC and F18339A3307F1D3E (+ C91C1229.., 87262D79.., F1E340DB..).
+- Next suspect: those blended draws cover the character because they are not depth-rejected. Added `--skip-shader h1,h2` to hide them and see what they are.
