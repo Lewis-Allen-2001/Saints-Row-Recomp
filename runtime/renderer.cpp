@@ -554,8 +554,9 @@ bool PackedMipOffset(uint32_t w, uint32_t h, uint32_t mip, uint32_t& x, uint32_t
 // bits), border colour (dword 5 bits 0-1). Enums as Xenia xenos.h (ClampMode, TextureFilter, AnisoFilter, BorderColor).
 uint64_t SamplerKey(const uint32_t* f)
 {
-    return (uint64_t)((f[0] >> 10) & 0x1FF) | (uint64_t)((f[3] >> 19) & 0x1FF) << 9 | (uint64_t)((f[4] >> 2) & 0xFF) << 18
-         | (uint64_t)((f[4] >> 12) & 0x3FF) << 26 | (uint64_t)(f[5] & 3) << 36 | 1ull << 40;
+    // LOD min/max/bias are left out on purpose: they vary per texture and made the tables run out (> 64 per frame);
+    // the textures' own mip counts already limit the levels.
+    return (uint64_t)((f[0] >> 10) & 0x1FF) | (uint64_t)((f[3] >> 19) & 0x1FF) << 9 | (uint64_t)(f[5] & 3) << 36 | 1ull << 40;
 }
 D3D12_SAMPLER_DESC SamplerFromKey(uint64_t k)
 {
@@ -577,8 +578,8 @@ D3D12_SAMPLER_DESC SamplerFromKey(uint64_t k)
     if (aniso >= 2 && aniso <= 5) { d.Filter = D3D12_FILTER_ANISOTROPIC; d.MaxAnisotropy = 1u << (aniso - 1); }
     uint32_t minLevel = (k >> 18) & 0xF, maxLevel = (k >> 22) & 0xF;
     int32_t bias = (int32_t)(((k >> 26) & 0x3FF) << 22) >> 22;
-    d.MinLOD = (float)minLevel; d.MaxLOD = mip == 2 ? (float)minLevel : (float)maxLevel;   // 2 = base map only
-    d.MipLODBias = bias / 32.0f;
+    (void)minLevel; (void)maxLevel; (void)bias;
+    d.MinLOD = 0.0f; d.MaxLOD = mip == 2 ? 0.0f : D3D12_FLOAT32_MAX;   // 2 = base map only
     float bc = ((k >> 36) & 3) == 1 ? 1.0f : 0.0f;
     d.BorderColor[0] = d.BorderColor[1] = d.BorderColor[2] = bc; d.BorderColor[3] = bc;
     d.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
