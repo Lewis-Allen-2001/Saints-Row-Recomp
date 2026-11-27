@@ -691,3 +691,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   channels big-endian float, channel after channel (layout as Xenia's sequential_6_BE conversion - to be confirmed
   by ear), mixed to stereo, at most ~128 ms queued (older frames dropped). Logs the first non-silent frame.
   XMA (the compressed music / voice / most effects) is still not decoded: expect only uncompressed sounds for now.
+- Run 2026-11-27 23:09 (sound step 1): XAudio2 started fine, 20000+ frames played, but "first non-silent frame"
+  never logged: every frame the game mixed is pure silence. So the game's sound all goes through XMA (hardware
+  decoder) and nothing reaches its mixer until we decode XMA. Frame layout confirmed against Xenia's
+  sequential_6_BE_to_interleaved_6_LE (channel blocks of 256 big-endian floats).
+- XMA notes (Xenia apu/, BSD): decoder registers are MMIO at 0x7FEA0000 (register index * 4): ContextArrayAddress
+  0x600, Context0..9 Kick from 0x650 (each a 32-context bitmask), Clear group after it. Writes here land in plain
+  memory for us, so kicks are never seen. Xenia decodes with its own FFmpeg fork (AV_CODEC_ID_XMAFRAMES, not in
+  stock FFmpeg); stock FFmpeg has an XMA2 decoder that takes whole 2 KB packets (what older Xenia used).
