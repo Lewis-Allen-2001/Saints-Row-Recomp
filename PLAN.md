@@ -73,3 +73,9 @@ Next: confirm/implement memexport (likely face morphs), then into the game world
 - Two-sided stencil: back faces use the front reference (RB_STENCILREFMASK_BF ignored).
 - The vertical seam / washed-out right half: tile (window offset) handling of one of the passes.
 - Sampler state from the fetch constant (filter, clamp/wrap/mirror) - all textures currently linear + wrap.
+
+## Parked (2026-11-27)
+- Cutscene sleeve flicker (pale skin over clothing): clothing ps 73D0D14BF0A5714F writes black in some frames. Not a
+  CPU/GPU timing race (both --gpu-sync and --gpu-lag made it worse). Next lead when resumed: log which textures that
+  shader samples in a black frame vs a good frame (resolved image or memory, address, size) - the clothing textures
+  are composited at run time.

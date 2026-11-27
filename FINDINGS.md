@@ -666,3 +666,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   with the GPU closer to the CPU it more often reads constants the game has not written yet (junk c24-c39).
 - Experiment 2: --gpu-lag - the GPU thread only starts a frame's commands after the game has called VdSwap for that
   frame (30 ms escape so a mid-frame GPU wait cannot deadlock). If the flicker goes, make it the default.
+- Run 2026-11-27 22:50 (--gpu-lag): flicker WORSE again, plus stutters. Both timing experiments (GPU closer, GPU
+  further behind) made it worse -> it is not a CPU/GPU timing race in either direction. The "junk" constants
+  c24/c25/c37-c39 are NOT used by ps 73D0D14B (it reads c0 c2 c4 c10 c26-c36 c255), so they are irrelevant.
+  Remaining leads: its textures (t0-t2; Saints Row builds character clothing textures at run time by rendering +
+  resolving, so a resolved image could be missing/stale in some frames) and the second (black) draw of the same
+  mesh. PARKED by the 2-runs rule: --gpu-sync / --gpu-lag stay as opt-in flags, default behaviour unchanged.
