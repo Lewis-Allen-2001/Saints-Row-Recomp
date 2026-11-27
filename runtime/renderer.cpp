@@ -83,7 +83,7 @@ struct State
     ID3D12DescriptorHeap* dsvHeap = nullptr;
     UINT rtvInc = 0, dsvInc = 0, rtvUsed = 2, dsvUsed = 0;
     struct ColorTarget { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv{}; UINT w = 0, h = 0; DXGI_FORMAT fmt = kColorFormat; };
-    struct DepthTarget { ID3D12Resource* res = nullptr; ID3D12Resource* scratch = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE dsv{}; UINT w = 0, h = 0; };
+    struct DepthTarget { ID3D12Resource* res = nullptr; ID3D12Resource* scratch = nullptr; ID3D12Resource* pixScratch = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE dsv{}; UINT w = 0, h = 0; };
     struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0, bpp = 4; bool depth = false; DXGI_FORMAT fmt = kColorFormat; };
     std::unordered_map<uint64_t, ColorTarget> colorTargets;   // (EDRAM base, pitch)
     std::unordered_map<uint64_t, DepthTarget> depthTargets;   // (EDRAM base, width, height)
@@ -127,7 +127,7 @@ struct State
     uint64_t depthFuncDraws[8] = {};
     uint64_t depthClears = 0; float lastDepthClear = 1.0f;
     // --pixel-log: after each draw of the chosen frame, the chosen pixel of its target is copied to a readback buffer
-    struct PixEntry { uint64_t draw, vs, ps; uint32_t colorBase, surf, blend, depthCtl, mask, stencil; int tx, ty; bool resolve; uint32_t dest; DXGI_FORMAT fmt; };
+    struct PixEntry { uint64_t draw, vs, ps; uint32_t colorBase, surf, blend, depthCtl, mask, stencil; int tx, ty; bool resolve; uint32_t dest; DXGI_FORMAT fmt; bool hasDepth = false; };
     ID3D12Resource* pixReadback = nullptr;
     std::vector<PixEntry> pix;
 } g;
@@ -873,13 +873,13 @@ void Resolve(const uint32_t* regs)
 }
 
 // --pixel-log: copy the screen pixel (g_pixX, g_pixY), as it lands in this target (window offset applied), to the readback buffer
-void PixelLogCopy(const uint32_t* regs, State::ColorTarget* ct, uint64_t vs, uint64_t ps, bool resolve)
+void PixelLogCopy(const uint32_t* regs, State::ColorTarget* ct, State::DepthTarget* dt, uint64_t vs, uint64_t ps, bool resolve)
 {
     if (!ct || !ct->res || g.pix.size() >= 8192) return;
     if (!g.pixReadback)
     {
         D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
-        D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 8192 * 512; bd.Height = 1;
+        D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 2 * 8192 * 512; bd.Height = 1;
         bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         if (FAILED(g.dev->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g.pixReadback))))
         { g.pixReadback = nullptr; return; }
@@ -900,6 +900,41 @@ void PixelLogCopy(const uint32_t* regs, State::ColorTarget* ct, uint64_t vs, uin
     g.list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
     b = Transition(ct->res, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
     g.list->ResourceBarrier(1, &b);
+    // the depth there too: a depth plane can only be copied whole, so via a full-size R32 scratch
+    if (dt && dt->res && tx < (int)dt->w && ty < (int)dt->h)
+    {
+        if (!dt->pixScratch)
+        {
+            D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC rd{};
+            rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = dt->w; rd.Height = dt->h; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+            rd.Format = DXGI_FORMAT_R32_TYPELESS; rd.SampleDesc.Count = 1;
+            if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&dt->pixScratch))))
+                dt->pixScratch = nullptr;
+        }
+        if (dt->pixScratch)
+        {
+            D3D12_RESOURCE_BARRIER d1 = Transition(dt->res, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            g.list->ResourceBarrier(1, &d1);
+            D3D12_TEXTURE_COPY_LOCATION df{}, dto{};
+            df.pResource = dt->res; df.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; df.SubresourceIndex = 0;
+            dto.pResource = dt->pixScratch; dto.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            g.list->CopyTextureRegion(&dto, 0, 0, 0, &df, nullptr);
+            D3D12_RESOURCE_BARRIER d2[2] = { Transition(dt->res, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+                                             Transition(dt->pixScratch, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE) };
+            g.list->ResourceBarrier(2, d2);
+            D3D12_TEXTURE_COPY_LOCATION sf{}, st{};
+            sf.pResource = dt->pixScratch; sf.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            st.pResource = g.pixReadback; st.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            st.PlacedFootprint.Offset = (UINT64)(8192 + g.pix.size()) * 512;
+            st.PlacedFootprint.Footprint = { DXGI_FORMAT_R32_TYPELESS, 1, 1, 1, 256 };
+            D3D12_BOX dbox{ (UINT)tx, (UINT)ty, 0, (UINT)tx + 1, (UINT)ty + 1, 1 };
+            g.list->CopyTextureRegion(&st, 0, 0, 0, &sf, &dbox);
+            D3D12_RESOURCE_BARRIER d3 = Transition(dt->pixScratch, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+            g.list->ResourceBarrier(1, &d3);
+            e.hasDepth = true;
+        }
+    }
     g.pix.push_back(e);
 }
 float HalfToFloat(uint16_t h)
@@ -1175,7 +1210,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     D3D12_INDEX_BUFFER_VIEW ibv{ fr.gpu + ibOff, (UINT)(idx.size() * 4), DXGI_FORMAT_R32_UINT };
     g.list->IASetIndexBuffer(&ibv);
     g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
-    if (g_pixFrame && g.frameNumber == g_pixFrame) PixelLogCopy(regs, ct, vsCode.hash, psCode.hash, false);
+    if (g_pixFrame && g.frameNumber == g_pixFrame) PixelLogCopy(regs, ct, dt, vsCode.hash, psCode.hash, false);
     g.drawn++;
 }
 
@@ -1245,7 +1280,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     {
         g.fence->SetEventOnCompletion(fr.fenceValue, g.fenceEvent);
         WaitForSingleObject(g.fenceEvent, 5000);
-        uint8_t* p = nullptr; D3D12_RANGE all{ 0, 8192 * 512 };
+        uint8_t* p = nullptr; D3D12_RANGE all{ 0, 2 * 8192 * 512 };
         if (SUCCEEDED(g.pixReadback->Map(0, &all, (void**)&p)))
         {
             Log(">> pixel log: frame %u, screen pixel (%d, %d), %zu draws / resolves; showing the ones that changed it\n", g_pixFrame, g_pixX, g_pixY, g.pix.size());
@@ -1260,17 +1295,22 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
                 }
                 if (e.tx < 0) continue;
                 uint64_t raw; memcpy(&raw, p + k * 512, 8);
+                if (e.fmt != kColorFormat) raw &= 0xFFFFFFFFull;
+                if (e.hasDepth) { uint32_t db; memcpy(&db, p + (8192 + k) * 512, 4); raw ^= (uint64_t)db * 0x9E3779B97F4A7C15ull; }
                 uint64_t key = (uint64_t)e.colorBase << 32 | e.surf;
                 auto it = last.find(key);
                 if (it != last.end() && it->second == raw) continue;
                 last[key] = raw;
+                memcpy(&raw, p + k * 512, 8);
                 float v[4];
                 if (e.fmt == DXGI_FORMAT_R8G8B8A8_UNORM) for (int c = 0; c < 4; c++) v[c] = ((raw >> (8 * c)) & 0xFF) / 255.0f;
                 else if (e.fmt == DXGI_FORMAT_R10G10B10A2_UNORM) { for (int c = 0; c < 3; c++) v[c] = ((raw >> (10 * c)) & 0x3FF) / 1023.0f; v[3] = ((raw >> 30) & 3) / 3.0f; }
                 else for (int c = 0; c < 4; c++) v[c] = HalfToFloat((uint16_t)(raw >> (16 * c)));
-                Log("   #%llu vs %016llX ps %016llX target %X surf %08X fmt %d at (%d,%d) blend %08X depthctl %08X mask %X stencil %08X -> %.3f %.3f %.3f %.3f\n",
+                float depth = -1.0f;
+                if (e.hasDepth) memcpy(&depth, p + (8192 + k) * 512, 4);
+                Log("   #%llu vs %016llX ps %016llX target %X surf %08X fmt %d at (%d,%d) blend %08X depthctl %08X mask %X stencil %08X -> %.3f %.3f %.3f %.3f depth %.7f\n",
                     (unsigned long long)e.draw, (unsigned long long)e.vs, (unsigned long long)e.ps, e.colorBase, e.surf, (int)e.fmt, e.tx, e.ty,
-                    e.blend, e.depthCtl, e.mask, e.stencil, v[0], v[1], v[2], v[3]);
+                    e.blend, e.depthCtl, e.mask, e.stencil, v[0], v[1], v[2], v[3], depth);
             }
             D3D12_RANGE none{ 0, 0 };
             g.pixReadback->Unmap(0, &none);

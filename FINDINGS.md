@@ -445,3 +445,5 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   texture has no eyebrows in it. In Player Creation the face texture is probably built at runtime (skin + brows painted
   into a render target, then resolved). Added `--log-textures h1,h2` (address / format / size / swizzle / whether it is
   a resolved image, per slot) to see where that texture comes from.
+- Pixel log now also records the DEPTH at the pixel after every draw (depth plane -> full-size R32 scratch -> 1 texel to
+  readback), so we can see whether the skin light pass should have been rejected by depth at the brow.
