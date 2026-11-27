@@ -540,3 +540,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix (Xenia's float24 "rounding" mode): every pixel shader now outputs SV_Depth, rounded to 20e4 and back
   (XeFloat32To20e4 + XeFloat20e4To32, round to nearest even) when the depth target is float24 (xe_flags.w).
   Cost: early depth test is off for all draws (optimise later, e.g. only for float24 targets / conservative depth).
+- Float24 rounding: no change on the right tile (kept; matches Xenia). CORRECTION of the reasoning above: the clear
+  shader (VS 14432978 reads x, y, z from the vertex stream, w = 1; the vertex data has z = 0) clears depth to 0, not to
+  0.0062678. So the log really says the inter-tile clear did NOT change that spot's depth at all - the clear is not
+  reaching that depth buffer/pixel on our side. Both the VTE fix and the rounding fix were theories the data did not
+  confirm (rule 4 broken). Open question for next session: why a depth-only (mode 5) clear rect at window 0 does not
+  write the depth target - check which depth resource and size it binds (GetDepthTarget key) and whether the rect
+  survives clipping, by comparing the clear's own target/scissor/viewport with the scene draws'.
