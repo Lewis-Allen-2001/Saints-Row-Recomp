@@ -592,6 +592,12 @@ static DWORD WINAPI HostThreadMain(LPVOID p)
 {
     auto* ts = (ThreadStart*)p;
     { std::unique_lock<std::mutex> lk(g_km); g_kcv.wait(lk, [&] { return !ts->obj->suspended; }); }
+    // On the Xbox a new (or just resumed) thread does not run the instant it is created: the creating thread keeps the
+    // CPU until it blocks or its time slice ends. Games rely on that. Saints Row creates its audio worker, resumes it,
+    // and only then registers the audio driver; the worker's first look at the driver handle must come after that.
+    // Here the host thread could run first, see no handle, and quit - the audio callback then waited forever and the
+    // intro cutscene never started (intermittent). A short delay restores the Xbox order.
+    Sleep(2);
     RegisterThread(ts->id, ts->start);
     t_threadId = ts->id;
     void* mem = _aligned_malloc(sizeof(PPCContext), 0x40);

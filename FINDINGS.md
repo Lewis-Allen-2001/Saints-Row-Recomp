@@ -617,3 +617,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   XMsgInProcessCall ~30/s, main loop sleep-polls. Only three (app, message) pairs were ever seen: FA/00070009
   (XMPGetStatus), FC/00058004, FC/00058037 - so the XMP fix was right but not the whole story; still intermittent.
 - Diagnostic: every 300th XMsgInProcessCall logs app, message, buffer contents and caller address.
+- Run 2026-11-27 22:12 - ROOT CAUSE of the intermittent cutscene hang (the XMP status poll was a red herring: it runs
+  all game long, from boot). In hanging runs the audio callback ran only once ever ("callback called 1 times", never
+  1000), and thread 900 (our audio thread) sits in the game's callback waiting on event 832AD65C forever.
+  The audio worker thread (start 8260CAD8, thread 15) exits ~0.3 s after starting, without unregistering.
+  Its loop (read from the recompiled code): wait on event 832AD680 (set by the callback); if state+300 (the driver
+  handle) is 0, set 832AD65C and EXIT. The game creates + resumes the worker and only then calls
+  XAudioRegisterRenderDriverClient (which writes the handle). 832AD680 can be left signalled from the previous audio
+  session, so if the host runs the new worker first it wakes at once, sees handle 0 and quits; the callback then waits
+  for a worker that no longer exists. On the Xbox the creator keeps running first, so the handle is always there.
+- Fix: new guest threads wait 2 ms before running (the Xbox's "creator runs on first" order).
