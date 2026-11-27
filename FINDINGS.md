@@ -393,3 +393,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   layout as 3/4). We emitted `if (p0 == cond)`, and since these shaders never set p0, every such block was skipped -
   whole lighting / shadow sections of the character shaders (the "if (p0 == true)" blocks seen in 448FC2F7 / 4EA14A41).
 - Fix: 13/14 now use XeBool(boolAddr) like 3/4. Eye shader: 7 bool-conditional blocks, 0 predicate blocks.
+- cexec fix: EYES FIXED (lit, iris + white). Eyebrows still white.
+- Highlight runs: the white brow streaks stay white whatever shader is painted or hidden (incl. the brow shader itself),
+  so they are not one draw's colour. Likely cause: our render targets are all RGBA16F, while the game's targets are
+  8_8_8_8 etc. (0..1). Values over 1 (or alpha over 1) that the Xbox would clamp survive and get blown up by the
+  glow / composite passes into white.
+- Fix: the pixel shader epilogue clamps to the real target's range (RB_COLOR_INFO format, Xenia's enum): 8_8_8_8,
+  8_8_8_8_GAMMA, 2_10_10_10(_AS_10_10_10_10) -> 0..1; 2_10_10_10_FLOAT(_AS_16) -> 0..31.875 rgb, 0..1 alpha;
+  16_16 / 16_16_16_16 -> -32..32.

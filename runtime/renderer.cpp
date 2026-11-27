@@ -971,7 +971,13 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         float sys[16] = { xs / hw, -ys / hh, zs, 1.0f,
                           xo / hw - 1.0f, 1.0f - yo / hh, zo, 0.0f };
         uint32_t colorCtl = regs[0x2202];
-        uint32_t flags[4] = { (colorCtl & 7) | (((colorCtl >> 3) & 1) << 3), ((regs[0x2001] >> 16) & 0xF) == 1 ? 1u : 0u, 0, 0 };
+        uint32_t rtFormat = (regs[0x2001] >> 16) & 0xF;                // RB_COLOR_INFO colour format
+        // bit 0: gamma target; bit 1: fixed-point target (8_8_8_8, 8_8_8_8_GAMMA, 2_10_10_10, its AS_10_10_10_10) -> clamp
+        // to 0..1; bit 2: 2_10_10_10_FLOAT (7e3) target -> clamp to 0..31.875. Our targets are all RGBA16F, which would
+        // otherwise keep values the Xbox could never store (e.g. over-bright eyebrows feeding the glow passes).
+        uint32_t rtFlags = (rtFormat == 1 ? 1u : 0u) | ((rtFormat == 0 || rtFormat == 1 || rtFormat == 2 || rtFormat == 10) ? 2u : 0u)
+                         | ((rtFormat == 3 || rtFormat == 12) ? 4u : 0u) | ((rtFormat == 4 || rtFormat == 5) ? 8u : 0u);   // bit 3: 16-bit fixed -32..32
+        uint32_t flags[4] = { (colorCtl & 7) | (((colorCtl >> 3) & 1) << 3), rtFlags, 0, 0 };
         memcpy(&sys[8], flags, 16);
         sys[12] = RegF(regs, 0x210E);                                // RB_ALPHA_REF
         memcpy(fr.cpu + cSys, sys, sizeof(sys));

@@ -634,7 +634,11 @@ XenosTranslation Translator::Run()
     h += body_;
     h += "    } while (false);\n";
     if (!ps_) h += "    xe_pos.xyz = xe_pos.xyz * xe_ndc_scale.xyz + xe_ndc_offset.xyz * xe_pos.w;\n";
-    else h += "    if (xe_flags.y & 1u) xe_color[0].rgb = float3(XeLinearToGamma(xe_color[0].r), XeLinearToGamma(xe_color[0].g), XeLinearToGamma(xe_color[0].b));\n"
+    else h += "    // the render target's range (as the Xbox stores it): fixed-point targets hold 0..1, 7e3 float targets 0..31.875\n"
+              "    if (xe_flags.y & 2u) xe_color[0] = saturate(xe_color[0]);\n"
+              "    else if (xe_flags.y & 4u) xe_color[0] = clamp(xe_color[0], 0.0, float4(31.875, 31.875, 31.875, 1.0));\n"
+              "    else if (xe_flags.y & 8u) xe_color[0] = clamp(xe_color[0], -32.0, 32.0);\n"
+              "    if (xe_flags.y & 1u) xe_color[0].rgb = float3(XeLinearToGamma(xe_color[0].r), XeLinearToGamma(xe_color[0].g), XeLinearToGamma(xe_color[0].b));\n"
               "    if (xe_flags.x & 8u) { uint af = xe_flags.x & 7u; float al = xe_color[0].a, rf = xe_alpha_ref.x;\n"
               "        bool xe_pass = af == 1u ? al < rf : af == 2u ? al == rf : af == 3u ? al <= rf : af == 4u ? al > rf :\n"
               "                    af == 5u ? al != rf : af == 6u ? al >= rf : af == 7u;\n"
