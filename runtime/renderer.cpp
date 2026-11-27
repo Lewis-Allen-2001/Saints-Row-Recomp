@@ -1490,6 +1490,32 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         }
     }
     g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
+    // Depth clears drawn as a rectangle (depth ALWAYS + write): the pixel log showed the clear between the two screen
+    // tiles writing colour but leaving depth untouched on our side, so the right tile kept the left tile's depths and
+    // its far buildings failed the depth test. Until the root cause is found, also apply such a rectangle's depth with
+    // a real depth clear over its scissor: z comes from the rectangle's vertices (x, y, z floats at the start of each
+    // vertex in fetch slot 0, as the game's clear shader reads them), mapped like the vertex epilogue does.
+    if (rect && ((regs[0x2200] >> 1) & 1) && ((regs[0x2200] >> 2) & 1) && ((regs[0x2200] >> 4) & 7) == 7 && vsCode.hash == 0x1443297898A19A6Dull)
+    {
+        uint32_t f0 = regs[0x4800], f1 = regs[0x4801];
+        if ((f0 & 3) == 3)
+        {
+            const uint8_t* vp = GPtr(PhysAddr(f0 & 0x1FFFFFFCu));
+            auto rd = [&](uint32_t i) { uint32_t u; memcpy(&u, vp + 4 * i, 4); uint32_t e = f1 & 3;
+                if (e == 1) u = ((u & 0x00FF00FFu) << 8) | ((u >> 8) & 0x00FF00FFu); else if (e == 2) u = _byteswap_ulong(u); else if (e == 3) u = (u << 16) | (u >> 16);
+                float v; memcpy(&v, &u, 4); return v; };
+            float z0 = rd(2), z1 = rd(7 + 2), z2 = rd(14 + 2);
+            if (z0 == z1 && z1 == z2)
+            {
+                uint32_t vte = regs[0x2206];
+                float z = z0 * ((vte & 16) ? RegF(regs, 0x2113) : 1.0f) + ((vte & 32) ? RegF(regs, 0x2114) : 0.0f);
+                z = z < 0.0f ? 0.0f : z > 1.0f ? 1.0f : z;
+                g.list->ClearDepthStencilView(dt->dsv, D3D12_CLEAR_FLAG_DEPTH, z, 0, 1, &sc);
+                static int s_logged = 0;
+                if (s_logged < 4) { s_logged++; Log(">> renderer: rectangle depth clear -> also cleared depth to %g over %d,%d-%d,%d\n", z, (int)sc.left, (int)sc.top, (int)sc.right, (int)sc.bottom); }
+            }
+        }
+    }
     if (g_pixFrame && g.frameNumber == g_pixFrame) PixelLogCopy(regs, ct, dt, vsCode.hash, psCode.hash, false);
     if (g_pixFrame && g.frameNumber == g_pixFrame)
         for (uint64_t h : g_logTexShaders)

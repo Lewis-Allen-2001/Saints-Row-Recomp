@@ -547,3 +547,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   confirm (rule 4 broken). Open question for next session: why a depth-only (mode 5) clear rect at window 0 does not
   write the depth target - check which depth resource and size it binds (GetDepthTarget key) and whether the rect
   survives clipping, by comparing the clear's own target/scissor/viewport with the scene draws'.
+- Probes at the shared EDRAM spot (244,193): the clear between the tiles (DB8EA0EB rect, depth ALWAYS + write) changes
+  the COLOUR there but leaves the DEPTH at the left tile's 0.0062642; then the right tile's far buildings
+  (4003005534 / A2BA2FBD) and the sky are rejected by depth there. Root cause of the missing depth write still unknown
+  (same depth buffer, same size; the start-of-frame clear with the same shader does write 0).
+- Workaround (one fix run, as the rules say): after a rectangle draw with the game's clear shader (VS 14432978) and
+  depth ALWAYS + write, also ClearDepthStencilView over its scissor to the rectangle's z (read from its vertices,
+  mapped through the viewport z). Logs ">> renderer: rectangle depth clear". Replace with the real fix once found.
