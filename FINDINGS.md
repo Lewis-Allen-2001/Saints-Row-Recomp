@@ -487,3 +487,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Samplers: the 32 static linear+wrap samplers are replaced by a sampler table built from each fetch constant (clamp
   x/y/z, mag/min/mip filter, anisotropy, LOD min/max/bias, border colour), enums as Xenia. Tables are cached (64 max).
 - Seam: --pixel-log now takes a second pixel (FRAME,X,Y,X2,Y2) so the two tiles can be compared draw by draw.
+- Batch 1 run: floor still flickers (so not missing mips). Sampler tables overflowed ("more than 64") because the
+  cache lived forever across frames -> now each frame in flight owns half the heap, cleared when reused, with 16-entry
+  tables (s0..s15; s16..s31 static defaults) = 64 tables per frame. The pixel log didn't fire: this run reached only
+  ~906 frames in 120 s, so use a frame number just after Player Creation appears (~895).

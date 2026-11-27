@@ -45,6 +45,7 @@ constexpr UINT64 kUploadSize = 96ull << 20;                // per frame in fligh
 constexpr UINT kDescriptorsPerFrame = 200000;
 constexpr UINT kTableSize = 42;                            // t0 .. t41
 constexpr UINT kStaticTextureSlots = 32;
+constexpr UINT kSamplerTable = 16;          // samplers per table (s0..s15); each frame gets half the 2048-sampler heap
 constexpr DXGI_FORMAT kColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;   // float / HDR colour targets
 // Host format for a guest colour format (RB_COLOR_INFO bits 16-19). Fixed-point guest targets get UNORM host targets so
 // that blending saturates like on the Xbox (an RGBA16F target let additive passes push alpha to 2.0, which the game's
@@ -93,8 +94,8 @@ struct State
     uint64_t depthResolves = 0, resolvesDone = 0, presentsFront = 0, presentsFallback = 0;
     ID3D12RootSignature* blitRoot = nullptr;
     ID3D12PipelineState* blitPso = nullptr;
-    ID3D12DescriptorHeap* samplerHeap = nullptr; UINT samplerInc = 0, samplerTablesUsed = 0;
-    std::unordered_map<uint64_t, UINT> samplerTables;      // hash of 32 sampler states -> first descriptor of its table
+    ID3D12DescriptorHeap* samplerHeap = nullptr; UINT samplerInc = 0;
+    std::unordered_map<uint64_t, UINT> samplerTables[kFrames];   // per frame in flight: hash of the states -> first descriptor
     ID3D12DescriptorHeap* srvHeap = nullptr;               // shader visible, kFrames * kDescriptorsPerFrame
     ID3D12DescriptorHeap* cpuSrvHeap = nullptr;            // non-visible: textures + null views
     UINT srvInc = 0, cpuSrvUsed = 0;
@@ -242,8 +243,16 @@ bool Init()
     D3D12_DESCRIPTOR_RANGE range{}; range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; range.NumDescriptors = kTableSize; range.BaseShaderRegister = 0;
     rp[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; rp[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     rp[5].DescriptorTable.NumDescriptorRanges = 1; rp[5].DescriptorTable.pDescriptorRanges = &range;
-    // s0..s31: a sampler table built from each texture's fetch constant (filters, clamp modes, LOD range)
-    D3D12_DESCRIPTOR_RANGE srange{}; srange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER; srange.NumDescriptors = kStaticTextureSlots; srange.BaseShaderRegister = 0;
+    // s0..s15: a sampler table built from each texture's fetch constant (filters, clamp modes, LOD range);
+    // s16..s31 (rarely used): plain linear repeat static samplers
+    D3D12_STATIC_SAMPLER_DESC ss[kStaticTextureSlots - kSamplerTable] = {};
+    for (UINT i = 0; i < kStaticTextureSlots - kSamplerTable; i++)
+    {
+        ss[i].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        ss[i].AddressU = ss[i].AddressV = ss[i].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        ss[i].MaxLOD = D3D12_FLOAT32_MAX; ss[i].ShaderRegister = kSamplerTable + i; ss[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    }
+    D3D12_DESCRIPTOR_RANGE srange{}; srange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER; srange.NumDescriptors = kSamplerTable; srange.BaseShaderRegister = 0;
     rp[7].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; rp[7].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     rp[7].DescriptorTable.NumDescriptorRanges = 1; rp[7].DescriptorTable.pDescriptorRanges = &srange;
     {
@@ -252,7 +261,7 @@ bool Init()
         g.samplerInc = g.dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
     }
     rp[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; rp[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; rp[6].Descriptor.ShaderRegister = 4;   // u4: --trace-shader (SM5: u0-u3 overlap the colour outputs)
-    D3D12_ROOT_SIGNATURE_DESC rs{}; rs.NumParameters = 8; rs.pParameters = rp; rs.NumStaticSamplers = 0; rs.pStaticSamplers = nullptr;
+    D3D12_ROOT_SIGNATURE_DESC rs{}; rs.NumParameters = 8; rs.pParameters = rp; rs.NumStaticSamplers = kStaticTextureSlots - kSamplerTable; rs.pStaticSamplers = ss;
     rs.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     ID3DBlob* rsBlob = nullptr; ID3DBlob* rsErr = nullptr;
     if (FAILED(hr = D3D12SerializeRootSignature(&rs, D3D_ROOT_SIGNATURE_VERSION_1, &rsBlob, &rsErr)))
@@ -575,31 +584,33 @@ D3D12_SAMPLER_DESC SamplerFromKey(uint64_t k)
     d.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
     return d;
 }
-// GPU handle of a 32-sampler table for these states (tables are created once and reused; 64 fit in the heap)
+// GPU handle of a sampler table (s0..s15) for these states. Each frame in flight owns half of the 2048-sampler heap
+// (64 tables), cleared when the frame's buffers are reused, so tables can't run out across frames.
 D3D12_GPU_DESCRIPTOR_HANDLE SamplerTable(const uint64_t keys[32])
 {
     uint64_t h = 1469598103934665603ull;
-    for (int i = 0; i < 32; i++) { h ^= keys[i]; h *= 1099511628211ull; }
-    auto it = g.samplerTables.find(h);
+    for (UINT i = 0; i < kSamplerTable; i++) { h ^= keys[i]; h *= 1099511628211ull; }
+    auto& cache = g.samplerTables[g.frame];
+    UINT perFrame = 2048 / kFrames / kSamplerTable, frameBase = g.frame * (2048 / kFrames);
+    auto it = cache.find(h);
     UINT first;
-    if (it != g.samplerTables.end()) first = it->second;
-    else if ((g.samplerTablesUsed + 1) * 32 <= 2048)
+    if (it != cache.end()) first = it->second;
+    else if (cache.size() < perFrame)
     {
-        first = g.samplerTablesUsed++ * 32;
+        first = frameBase + (UINT)cache.size() * kSamplerTable;
         D3D12_CPU_DESCRIPTOR_HANDLE c = g.samplerHeap->GetCPUDescriptorHandleForHeapStart(); c.ptr += (SIZE_T)first * g.samplerInc;
-        for (int i = 0; i < 32; i++) { D3D12_SAMPLER_DESC d = SamplerFromKey(keys[i]); g.dev->CreateSampler(&d, c); c.ptr += g.samplerInc; }
-        g.samplerTables[h] = first;
+        for (UINT i = 0; i < kSamplerTable; i++) { D3D12_SAMPLER_DESC d = SamplerFromKey(keys[i]); g.dev->CreateSampler(&d, c); c.ptr += g.samplerInc; }
+        cache[h] = first;
     }
     else
     {
         static bool s_warned = false;
-        if (!s_warned) { s_warned = true; Log("!! renderer: more than 64 different sampler tables - later ones reuse the first\n"); }
-        first = 0;
+        if (!s_warned) { s_warned = true; Log("!! renderer: more than %u different sampler tables in one frame - later ones reuse the first\n", perFrame); }
+        first = frameBase;
     }
     D3D12_GPU_DESCRIPTOR_HANDLE gh = g.samplerHeap->GetGPUDescriptorHandleForHeapStart(); gh.ptr += (UINT64)first * g.samplerInc;
     return gh;
 }
-
 // Texture for a fetch slot (decoded + uploaded once, then cached).
 D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint32_t dim, bool* fromResolve = nullptr)
 {
@@ -1379,7 +1390,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     }
     ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt, depthBias, slopeBias);
     if (!pso) { Skip(6); return; }
-    if (g.samplerTablesUsed == 0) { uint64_t none[32] = {}; SamplerTable(none); }   // table 0: defaults (the fallback)
+    if (g.samplerTables[g.frame].empty()) { uint64_t none[32] = {}; SamplerTable(none); }   // first table of the frame: defaults (the fallback)
     D3D12_GPU_DESCRIPTOR_HANDLE samplers = SamplerTable(samplerKeys);
     ID3D12DescriptorHeap* heaps[] = { g.srvHeap, g.samplerHeap };
     g.list->SetDescriptorHeaps(2, heaps);
@@ -1551,7 +1562,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         g.fence->SetEventOnCompletion(nf.fenceValue, g.fenceEvent);
         WaitForSingleObject(g.fenceEvent, 2000);
     }
-    nf.used = 0; nf.descUsed = 0; nf.vertexCopies.clear();
+    nf.used = 0; nf.descUsed = 0; nf.vertexCopies.clear(); g.samplerTables[g.frame].clear();
     for (ID3D12Resource* r : nf.tempUploads) r->Release();
     nf.tempUploads.clear();
     nf.alloc->Reset();
