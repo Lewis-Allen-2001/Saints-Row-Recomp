@@ -533,11 +533,24 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint
     t.format = f[1] & 0x3F; t.endian = (f[1] >> 6) & 3; t.address = f[1] & 0xFFFFF000u;
     t.width = (f[2] & 0x1FFF) + 1; t.height = ((f[2] >> 13) & 0x1FFF) + 1;
     if (!t.address || t.width > 4096 || t.height > 4096) return fallback;
+    // Packed mips (fetch dword 5 bit 11): a level whose shorter side is <= 16 texels lives inside a shared 32x32 tile,
+    // at texel offset 16 along x (y for wide textures) for the first packed level, as Xenia's GetPackedMipOffset.
+    // A 16x16 eyebrow normal map read from (0, 0) came out all zero -> non-unit normal -> pow(N.H, 13) blew up white.
+    if ((f[5] >> 11) & 1)
+    {
+        auto log2c = [](uint32_t v) { uint32_t l = 0; while ((1u << l) < v) l++; return l; };
+        uint32_t lw = log2c(t.width), lh = log2c(t.height);
+        if ((lw < lh ? lw : lh) <= 4)
+        {
+            bool wide = lw > (lh > 1 ? lh : 1);
+            if (wide) t.offY = 16; else t.offX = 16;
+        }
+    }
     {
         auto rit = g.resolved.find(t.address & 0x1FFFF000u);             // an image the GPU copied there (resolve)
         if (rit != g.resolved.end() && rit->second.res) { if (fromResolve) *fromResolve = true; return rit->second.srv; }
     }
-    uint64_t key = (uint64_t)t.address << 32 ^ (uint64_t)t.format << 26 ^ (uint64_t)t.width << 13 ^ t.height ^ (uint64_t)t.pitch << 40;
+    uint64_t key = (uint64_t)t.address << 32 ^ (uint64_t)t.format << 26 ^ (uint64_t)t.width << 13 ^ t.height ^ (uint64_t)t.pitch << 40 ^ (uint64_t)(t.offX | t.offY) << 58;
     auto it = g.textures.find(key);
     if (it != g.textures.end()) { it->second.lastUsed = g.frameNumber; return it->second.srv; }
 

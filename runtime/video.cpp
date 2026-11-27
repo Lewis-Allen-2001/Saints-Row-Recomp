@@ -38,8 +38,10 @@ static inline uint32_t TiledInner(uint32_t x, uint32_t y, uint32_t log2Bpp, uint
     return ((off & ~0x1FFu) << 3) + ((off & 0x1C0) << 2) + (off & 0x3F) + ((y & 16) << 7) + (((((y & 8) >> 2) + (x >> 3)) & 3) << 6);
 }
 // Byte offset of element (x, y)
+static thread_local uint32_t s_offElemX = 0, s_offElemY = 0;   // packed-mip offset of the level being decoded, in elements
 static inline uint32_t ElementOffset(const TexInfo& t, uint32_t x, uint32_t y, uint32_t log2Bpp, uint32_t pitchElems)
 {
+    x += s_offElemX; y += s_offElemY;
     if (!t.tiled) return (y * pitchElems + x) << log2Bpp;
     return (TiledInner(x, y, log2Bpp, TiledOuter(y, pitchElems, log2Bpp)) >> log2Bpp) << log2Bpp;
 }
@@ -56,6 +58,10 @@ static bool Decode(const TexInfo& t, std::vector<uint32_t>& out)
     out.assign((size_t)t.width * t.height, 0xFF000000);
     const uint8_t* src = GPtr(Phys(t.address));
     uint32_t pitchTexels = t.pitch ? t.pitch : ((t.width + 31) & ~31u);
+    {
+        bool block = t.format == 18 || t.format == 19 || t.format == 20 || t.format == 60 || t.format == 49 || t.format == 58 || t.format == 59;
+        s_offElemX = block ? t.offX / 4 : t.offX; s_offElemY = block ? t.offY / 4 : t.offY;
+    }
     switch (t.format)
     {
     case 2: // k_8

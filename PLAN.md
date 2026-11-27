@@ -55,3 +55,21 @@ the world appear.
 
 **Status 2026-11-26 22:00:** Player Creation renders fully (3D scene, character, menu) in correct colours.
 Next: confirm/implement memexport (likely face morphs), then into the game world.
+
+## Working rules from 2026-11-27 (to stop going round in circles and save the user's runs)
+1. No more screenshot guessing (highlight / skip / probe-by-colour runs). When something looks wrong, ONE diagnostic
+   run with the exact tools: `--pixel-log FRAME,X,Y` (every draw that changes a pixel, with depth) and
+   `--trace-shader HASH` (every instruction's result at that pixel). Read the numbers, find the instruction, fix.
+2. Before asking for a run, compare the feature with Xenia's code for it (BSD, cloned at /home/claude/xenia).
+   Every fix today that worked came from that comparison (stencil, cexec 13/14, packed mips).
+3. Fix several confirmed gaps per run where possible (audit list below), and only ask for the shader check when the
+   translator changed.
+4. If a visual bug isn't fixed after 2 runs, trace it - don't theorise a third time.
+
+## Renderer gaps vs Xenia still open (audit list, fix in batches)
+- Mip levels: only level 0 of each texture is uploaded (distant surfaces shimmer / flicker - likely the floor flicker).
+- Cube textures (reflections) and 3D textures: still blank stand-ins.
+- Texture formats beyond 2, 4, 6, 18-20, 60 (k_8_8, 4_4_4_4, 1_5_5_5, 16-bit, float, DXN, DXT3A/5A, ...).
+- Two-sided stencil: back faces use the front reference (RB_STENCILREFMASK_BF ignored).
+- The vertical seam / washed-out right half: tile (window offset) handling of one of the passes.
+- Sampler state from the fetch constant (filter, clamp/wrap/mirror) - all textures currently linear + wrap.

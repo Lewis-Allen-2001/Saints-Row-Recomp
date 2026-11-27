@@ -468,3 +468,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   for that one pixel shader, writing to a root UAV (u0) only at the pixel-log pixel; after the frame every draw's
   results are logged per instruction ("[k] vector/scalar = ..."), and the shader's HLSL with // [k] markers is saved as
   runtime\build\trace_<hash>.hlsl. One run shows every intermediate value - no more one-register probes.
+
+### 2026-11-27 - ROOT CAUSE of the white eyebrows (shader trace)
+- Trace of the eyebrow light pass C5F13631 at the brow pixel: the normal map (slot 2, CTX1 16x16 at 005A2000) samples
+  (0, 0) -> normal (-1, -1) -> N = (1, -1, -1) (length 1.73) -> N.H = 1.69 > 1 -> pow(N.H, 13) = 939 -> white. Light 3 is
+  simply the light whose half-vector lines up.
+- Why (0, 0): the texture has PACKED MIPS (fetch dword 5 bit 11). On the Xbox a level whose shorter side is <= 16
+  texels sits inside a shared 32x32 tile, at texel offset 16 along x (y for wide textures) - Xenia GetPackedMipOffset.
+  We read it from (0, 0), i.e. empty memory.
+- Fix: GetTexture applies that offset (TexInfo.offX/offY; decoder offsets in elements, /4 for block formats).
+  Affects every small texture with packed mips (normal maps, masks, detail textures) across the game.
