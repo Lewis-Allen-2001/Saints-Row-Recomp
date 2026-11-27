@@ -601,3 +601,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   so the game never sees the player's state and waits forever. (Why the slow run got through is not explained yet.)
 - Fix (run 2 of the rule = fix): XMsgInProcessCall implemented for the music player as Xenia's xmp_app: always idle,
   GetStatus / GetVolume / GetPlaybackController write their outputs. Each new (app, message) pair is logged once.
+- Run 2026-11-27 21:51 (XMP fix): the intro cutscene PLAYS. CONFIRMED: the hang was the music-player status stub.
+  Slow because the cutscene's 164 new shaders were compiled for the first time (105 s total, up to 1.4 s each) - the
+  cache covers them from now on. Flicker: "buffer full" skipped 155,720 draws - the cutscene needed more than the
+  96 MB per-frame upload buffer (vertex buffers are copied per frame), so whole groups of draws vanished at random.
+- Fix: upload buffer 256 MB per frame; a vertex range inside a buffer already copied this frame (meshes sharing one
+  vertex pool) reuses that copy. "renderer time:" now also prints the most upload space one frame used.
+- Also seen: "more than 64 different sampler tables in one frame" in the cutscene (sampler heap limit) - open.

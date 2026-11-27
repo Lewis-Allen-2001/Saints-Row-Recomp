@@ -22,6 +22,7 @@
 #include <vector>
 #include <utility>
 #include <set>
+#include <map>
 #include <chrono>
 #include "runtime.h"
 #include "renderer.h"
@@ -43,7 +44,7 @@ uint32_t g_pixFrame = 0; int g_pixX = 0, g_pixY = 0, g_pixX2 = -1, g_pixY2 = -1;
 namespace {
 
 constexpr UINT kWidth = 1280, kHeight = 720, kFrames = 2;
-constexpr UINT64 kUploadSize = 96ull << 20;                // per frame in flight
+constexpr UINT64 kUploadSize = 256ull << 20;               // per frame in flight (cutscenes needed > 96 MB)
 constexpr UINT kDescriptorsPerFrame = 200000;
 constexpr UINT kTableSize = 42;                            // t0 .. t41
 constexpr UINT kStaticTextureSlots = 32;
@@ -79,7 +80,7 @@ struct Texture { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{
 struct State
 {
     bool disabled = false, failed = false, ready = false;
-    double shaderCompileMs = 0, psoMs = 0; uint32_t shaderCompiles = 0, shaderCacheHits = 0;   // load-time costs
+    UINT64 peakUpload = 0; double shaderCompileMs = 0, psoMs = 0; uint32_t shaderCompiles = 0, shaderCacheHits = 0;   // load-time costs
     ID3D12Device* dev = nullptr;
     ID3D12CommandQueue* queue = nullptr;
     IDXGISwapChain3* swap = nullptr;
@@ -114,6 +115,7 @@ struct State
         UINT descUsed = 0;
         UINT64 fenceValue = 0;
         std::unordered_map<uint64_t, UINT64> vertexCopies;  // (address, size) -> offset in upload
+        std::map<uint32_t, std::pair<uint32_t, UINT64>> vertexRanges;   // copied guest range start -> (bytes, offset)
         std::vector<ID3D12Resource*> tempUploads;          // texture uploads and replaced resources, released when
                                                            // this frame is reused (the GPU may still be using them)
     } frames[kFrames];
@@ -1291,8 +1293,21 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         if (it != fr.vertexCopies.end()) off = it->second;
         else
         {
-            if (!Alloc(bytes + 16, 16, off)) { Skip(4); return; }
-            memcpy(fr.cpu + off, GPtr(PhysAddr(addr)), bytes);
+            // a range inside one already copied this frame (meshes sharing a big vertex pool) reuses that copy
+            bool found = false;
+            auto r = fr.vertexRanges.upper_bound(addr);
+            if (r != fr.vertexRanges.begin())
+            {
+                --r;
+                if ((uint64_t)addr + bytes <= (uint64_t)r->first + r->second.first) { off = r->second.second + (addr - r->first); found = true; }
+            }
+            if (!found)
+            {
+                if (!Alloc(bytes + 16, 16, off)) { Skip(4); return; }
+                memcpy(fr.cpu + off, GPtr(PhysAddr(addr)), bytes);
+                auto& e = fr.vertexRanges[addr];
+                if (bytes > e.first) e = { bytes, off };
+            }
             fr.vertexCopies[key] = off;
         }
         fetch[slot * 2] = (uint32_t)off | (d0 & 3);                 // offset inside this frame's upload buffer
@@ -1702,7 +1717,8 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         g.fence->SetEventOnCompletion(nf.fenceValue, g.fenceEvent);
         WaitForSingleObject(g.fenceEvent, 2000);
     }
-    nf.used = 0; nf.descUsed = 0; nf.vertexCopies.clear(); g.samplerTables[g.frame].clear();
+    if (g.frames[(g.frame + kFrames - 1) % kFrames].used > g.peakUpload) g.peakUpload = g.frames[(g.frame + kFrames - 1) % kFrames].used;
+    nf.used = 0; nf.descUsed = 0; nf.vertexCopies.clear(); nf.vertexRanges.clear(); g.samplerTables[g.frame].clear();
     for (ID3D12Resource* r : nf.tempUploads) r->Release();
     nf.tempUploads.clear();
     nf.alloc->Reset();
@@ -1776,8 +1792,8 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
             g.skipReasons[0], g.skipReasons[1], g.skipReasons[2], g.skipReasons[3], g.skipReasons[4], g.skipReasons[5], g.skipReasons[6],
             g.shaders.size(), g.psos.size(), g.textures.size());
     if (g.frameNumber % 300 == 0)
-        Log(">> renderer time: %u shaders compiled in %.1f s total, %u loaded from the shader cache; pipelines created in %.1f s total\n",
-            g.shaderCompiles, g.shaderCompileMs / 1000, g.shaderCacheHits, g.psoMs / 1000);
+        Log(">> renderer time: %u shaders compiled in %.1f s total, %u loaded from the shader cache; pipelines created in %.1f s total; most upload space one frame used %.0f MB of %.0f\n",
+            g.shaderCompiles, g.shaderCompileMs / 1000, g.shaderCacheHits, g.psoMs / 1000, g.peakUpload / 1048576.0, kUploadSize / 1048576.0);
     if (g.frameNumber == 1 || g.frameNumber % 300 == 0)
         Log(">> renderer targets: %zu colour, %zu depth, %zu resolved images, %llu copies done (%llu of depth); frames shown from the front buffer %llu, fallback %llu\n",
             g.colorTargets.size(), g.depthTargets.size(), g.resolved.size(), (unsigned long long)g.resolvesDone, (unsigned long long)g.depthResolves,
