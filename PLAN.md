@@ -93,6 +93,7 @@ Next: confirm/implement memexport (likely face morphs), then into the game world
 - Done: XAudio2 output of the game's mix; XMA decoder emulation (4 MB-aligned context array, kick/lock/clear polling,
   FFmpeg XMA2 per 2 KB packet, packet-accurate loops); FFmpeg auto-download in build_exe.ps1.
 - Heard: ambience (sirens, birds) and punch effects. Missing/choppy: menu music, cutscene voices.
-- Last change (untested at end of session): contexts stay enabled until locked. Next if still choppy: check
+- Last change: contexts stay enabled until locked (tested: still choppy). START HERE next session: no stereo XMA
+  context has ever produced sound (music/voices are stereo) - see FINDINGS 23:45 for the exact checks. Next if still choppy: check
   output-ring accounting against the game's read offset, sample rates (many contexts say 24 kHz), and whether
   music/voices use streaming contexts (1 packet per buffer) that need different refill handling.

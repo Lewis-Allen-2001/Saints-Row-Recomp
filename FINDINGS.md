@@ -727,3 +727,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   The hardware keeps a kicked context decoding until the game locks it, topping up the output ring as the game
   consumes it - streaming music/voices depend on that, and one pass per kick leaves gaps (choppy) or starves them.
 - Fix: kicked contexts stay enabled and are worked every 1 ms until a Lock write (as Xenia's "new" decoder).
+- Run 2026-11-27 23:45 (contexts stay enabled): still choppy; no menu music, no cutscene voices; some ambience.
+  210 context kicks, 38 "first sound" events - ALL of them mono 24 kHz; NO stereo context has ever produced sound.
+  One loop seen working (context 13, packets 0..7, forever). Strong lead for next session: context 0 =
+  stereo, 208 packets, loop forever (very likely the menu music): kicked 20 times, "no output buffer" 3 times, but
+  packets fed 0 and frames out 0 - Work() never reached the packet feed for it. Check, in order: OpenDecoder for
+  2 channels (avcodec_open2 result / FFmpeg XMA2 stereo setup with the 34-byte extradata - log it unconditionally),
+  the output-space test for stereo (frame = 2048 bytes), and the input-buffer / current_buffer bits for this context.
+  Choppiness of the mono sounds: next check the output ring accounting against the game's read offset.
