@@ -43,7 +43,19 @@ constexpr UINT64 kUploadSize = 96ull << 20;                // per frame in fligh
 constexpr UINT kDescriptorsPerFrame = 200000;
 constexpr UINT kTableSize = 42;                            // t0 .. t41
 constexpr UINT kStaticTextureSlots = 32;
-constexpr DXGI_FORMAT kColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;   // all colour targets (fits the HDR formats)
+constexpr DXGI_FORMAT kColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;   // float / HDR colour targets
+// Host format for a guest colour format (RB_COLOR_INFO bits 16-19). Fixed-point guest targets get UNORM host targets so
+// that blending saturates like on the Xbox (an RGBA16F target let additive passes push alpha to 2.0, which the game's
+// multi-pass skin lighting then turned into white eyebrows).
+inline DXGI_FORMAT HostColorFormat(uint32_t guestFormat)
+{
+    switch (guestFormat)
+    {
+    case 0: case 1: return DXGI_FORMAT_R8G8B8A8_UNORM;                  // 8_8_8_8, 8_8_8_8_GAMMA
+    case 2: case 10: return DXGI_FORMAT_R10G10B10A2_UNORM;              // 2_10_10_10 (+ AS_10_10_10_10)
+    default: return kColorFormat;
+    }
+}
 
 inline uint32_t PhysAddr(uint32_t p) { return 0xA0000000u + (p & 0x1FFFFFFFu); }
 inline UINT64 AlignUp(UINT64 v, UINT64 a) { return (v + a - 1) & ~(a - 1); }
@@ -68,9 +80,9 @@ struct State
     ID3D12DescriptorHeap* rtvHeap = nullptr;               // [0], [1] back buffers, then colour targets
     ID3D12DescriptorHeap* dsvHeap = nullptr;
     UINT rtvInc = 0, dsvInc = 0, rtvUsed = 2, dsvUsed = 0;
-    struct ColorTarget { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv{}; UINT w = 0, h = 0; };
+    struct ColorTarget { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv{}; UINT w = 0, h = 0; DXGI_FORMAT fmt = kColorFormat; };
     struct DepthTarget { ID3D12Resource* res = nullptr; ID3D12Resource* scratch = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE dsv{}; UINT w = 0, h = 0; };
-    struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0, bpp = 4; bool depth = false; };
+    struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0, bpp = 4; bool depth = false; DXGI_FORMAT fmt = kColorFormat; };
     std::unordered_map<uint64_t, ColorTarget> colorTargets;   // (EDRAM base, pitch)
     std::unordered_map<uint64_t, DepthTarget> depthTargets;   // (EDRAM base, width, height)
     std::unordered_map<uint32_t, Resolved> resolved;          // guest physical address -> copied image
@@ -113,7 +125,7 @@ struct State
     uint64_t depthFuncDraws[8] = {};
     uint64_t depthClears = 0; float lastDepthClear = 1.0f;
     // --pixel-log: after each draw of the chosen frame, the chosen pixel of its target is copied to a readback buffer
-    struct PixEntry { uint64_t draw, vs, ps; uint32_t colorBase, surf, blend, depthCtl, mask, stencil; int tx, ty; bool resolve; uint32_t dest; };
+    struct PixEntry { uint64_t draw, vs, ps; uint32_t colorBase, surf, blend, depthCtl, mask, stencil; int tx, ty; bool resolve; uint32_t dest; DXGI_FORMAT fmt; };
     ID3D12Resource* pixReadback = nullptr;
     std::vector<PixEntry> pix;
 } g;
@@ -418,12 +430,12 @@ D3D12_BLEND_OP XeBlendOp(uint32_t o)
 }
 
 ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t psHash, D3D12_PRIMITIVE_TOPOLOGY_TYPE topo,
-                            bool rect, uint32_t blend, uint32_t depthCtl, uint32_t colorMask, uint32_t cull, uint32_t stencilMasks)
+                            bool rect, uint32_t blend, uint32_t depthCtl, uint32_t colorMask, uint32_t cull, uint32_t stencilMasks, DXGI_FORMAT rtFmt)
 {
     uint64_t key = vsHash * 0x100000001B3ull ^ psHash ^ ((uint64_t)topo << 56) ^ ((uint64_t)rect << 60)
                  ^ ((uint64_t)blend * 0x9E3779B1ull) ^ ((uint64_t)depthCtl << 32) ^ ((uint64_t)(colorMask & 0xF) << 52)
                  ^ ((uint64_t)(cull & 7) << 61) ^ ((uint64_t)(cull & 7) * 0xC2B2AE3D27D4EB4Full)
-                 ^ ((uint64_t)stencilMasks * 0xFF51AFD7ED558CCDull);
+                 ^ ((uint64_t)stencilMasks * 0xFF51AFD7ED558CCDull) ^ ((uint64_t)rtFmt * 0x9FB21C651E98DF25ull);
     auto it = g.psos.find(key);
     if (it != g.psos.end()) return it->second;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
@@ -473,7 +485,7 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     }
     d.PrimitiveTopologyType = topo;
     d.NumRenderTargets = 1;
-    d.RTVFormats[0] = kColorFormat;
+    d.RTVFormats[0] = rtFmt;
     d.DSVFormat = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
     d.SampleDesc.Count = 1;
     ID3D12PipelineState* pso = nullptr;
@@ -558,9 +570,9 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint
 }
 
 // ---- render targets (one per EDRAM surface) and resolved images ----
-State::ColorTarget* GetColorTarget(uint32_t base, uint32_t pitch, UINT w, UINT h)
+State::ColorTarget* GetColorTarget(uint32_t base, uint32_t pitch, UINT w, UINT h, DXGI_FORMAT fmt)
 {
-    uint64_t key = (uint64_t)base | (uint64_t)pitch << 16;
+    uint64_t key = (uint64_t)base | (uint64_t)pitch << 16 | (uint64_t)fmt << 32;
     auto& t = g.colorTargets[key];
     if (t.res && t.w >= w && t.h >= h) return &t;
     if (t.res) { w = w > t.w ? w : t.w; h = h > t.h ? h : t.h; g.frames[g.frame].tempUploads.push_back(t.res); t.res = nullptr; }   // grow (contents lost)
@@ -568,15 +580,15 @@ State::ColorTarget* GetColorTarget(uint32_t base, uint32_t pitch, UINT w, UINT h
     D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC rd{};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = w; rd.Height = h; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
-    rd.Format = kColorFormat; rd.SampleDesc.Count = 1; rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-    D3D12_CLEAR_VALUE cv{}; cv.Format = kColorFormat;
+    rd.Format = fmt; rd.SampleDesc.Count = 1; rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    D3D12_CLEAR_VALUE cv{}; cv.Format = fmt;
     if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_RENDER_TARGET, &cv, IID_PPV_ARGS(&t.res))))
     { t.res = nullptr; return nullptr; }
     g.dev->CreateRenderTargetView(t.res, nullptr, t.rtv);
     float zero[4] = { 0, 0, 0, 0 };
     g.list->ClearRenderTargetView(t.rtv, zero, 0, nullptr);
-    t.w = w; t.h = h;
-    Log("   renderer: colour target EDRAM %u pitch %u -> %ux%u (%zu targets)\n", base, pitch, w, h, g.colorTargets.size());
+    t.w = w; t.h = h; t.fmt = fmt;
+    Log("   renderer: colour target EDRAM %u pitch %u format %d -> %ux%u (%zu targets)\n", base, pitch, (int)fmt, w, h, g.colorTargets.size());
     return &t;
 }
 State::DepthTarget* GetDepthTarget(uint32_t base, UINT w, UINT h, float clear)
@@ -645,7 +657,7 @@ void Resolve(const uint32_t* regs)
 {
     uint32_t copyCtl = regs[0x2318];
     if (g_pixFrame && g.frameNumber == g_pixFrame && g.pix.size() < 8192)
-        g.pix.push_back(State::PixEntry{ g.draws, 0, 0, regs[0x2001] & 0x1FFF, regs[0x2000], copyCtl, regs[0x2002], 0, 0, -1, -1, true, regs[0x2319] });
+        g.pix.push_back(State::PixEntry{ g.draws, 0, 0, regs[0x2001] & 0x1FFF, regs[0x2000], copyCtl, regs[0x2002], 0, 0, -1, -1, true, regs[0x2319], kColorFormat });
     if (g_dumpFrame && g.frameNumber == g_dumpFrame)
         Log("  [dump] resolve: copy control %08X colour base %X depth base %X surface %08X dest base %08X clear colour %08X depth %08X\n",
             copyCtl, regs[0x2001] & 0x1FFF, regs[0x2002] & 0x1FFF, regs[0x2000], regs[0x2319], regs[0x231E], regs[0x231D]);
@@ -669,7 +681,7 @@ void Resolve(const uint32_t* regs)
     if (src < 4)
     {
         static const uint32_t kInfo[4] = { 0x2001, 0x2003, 0x2004, 0x2005 };
-        ct = GetColorTarget(regs[kInfo[src]] & 0x1FFF, pitch, tw, th);
+        ct = GetColorTarget(regs[kInfo[src]] & 0x1FFF, pitch, tw, th, HostColorFormat((regs[kInfo[src]] >> 16) & 0xF));
     }
     // copy (commands 0 raw / 1 convert); 2 = constant, 3 = null (clear only)
     uint32_t destRaw = regs[0x2319] & 0x1FFFFFFFu, dw = regs[0x231A] & 0x3FFF, dh = (regs[0x231A] >> 16) & 0x3FFF;
@@ -730,20 +742,20 @@ void Resolve(const uint32_t* regs)
     {
         auto& r = g.resolved[dest];
         r.bpp = bpp;
-        if (!r.res || r.w < dw || r.h < dh || r.depth)
+        if (!r.res || r.w < dw || r.h < dh || r.depth || r.fmt != ct->fmt)
         {
             if (r.res) g.frames[g.frame].tempUploads.push_back(r.res);    // freed once the GPU is done with this frame
             D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
             D3D12_RESOURCE_DESC rd{};
             rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = dw; rd.Height = dh; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
-            rd.Format = kColorFormat; rd.SampleDesc.Count = 1;
+            rd.Format = ct->fmt; rd.SampleDesc.Count = 1;
             r.res = nullptr;
             if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                                                       nullptr, IID_PPV_ARGS(&r.res))))
             { g.resolved.erase(dest); return; }
             if (!r.srv.ptr) r.srv = CpuSrv();
             g.dev->CreateShaderResourceView(r.res, nullptr, r.srv);
-            r.w = dw; r.h = dh; r.depth = false;
+            r.w = dw; r.h = dh; r.depth = false; r.fmt = ct->fmt;
         }
         D3D12_RESOURCE_BARRIER b[2] = {
             Transition(ct->res, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE),
@@ -772,7 +784,7 @@ void Resolve(const uint32_t* regs)
     // whole, so copy into a full-size R32 scratch first, then the rectangle into the destination image (R32_FLOAT).
     if (src == 4 && command < 2 && dest && dw && dh && rx1 > rx0 && ry1 > ry0)
     {
-        State::ColorTarget* sizeRef = GetColorTarget(regs[0x2001] & 0x1FFF, pitch, tw, th);   // the size draws used
+        State::ColorTarget* sizeRef = GetColorTarget(regs[0x2001] & 0x1FFF, pitch, tw, th, HostColorFormat((regs[0x2001] >> 16) & 0xF));   // the size draws used
         State::DepthTarget* dt = sizeRef ? GetDepthTarget(regs[0x2002] & 0x1FFF, sizeRef->w, sizeRef->h, 0.0f) : nullptr;
         if (dt)
         {
@@ -871,7 +883,7 @@ void PixelLogCopy(const uint32_t* regs, State::ColorTarget* ct, uint64_t vs, uin
     int wx = 0, wy = 0;
     if ((regs[0x2205] >> 16) & 1) WindowOffset(regs, wx, wy);
     int tx = g_pixX + wx, ty = g_pixY + wy;
-    State::PixEntry e{ g.draws, vs, ps, regs[0x2001] & 0x1FFF, regs[0x2000], regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x210D], tx, ty, resolve, regs[0x2319] };
+    State::PixEntry e{ g.draws, vs, ps, regs[0x2001] & 0x1FFF, regs[0x2000], regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x210D], tx, ty, resolve, regs[0x2319], ct->fmt };
     if (tx < 0 || ty < 0 || tx >= (int)ct->w || ty >= (int)ct->h) { e.tx = -1; g.pix.push_back(e); return; }
     D3D12_RESOURCE_BARRIER b = Transition(ct->res, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
     g.list->ResourceBarrier(1, &b);
@@ -879,7 +891,7 @@ void PixelLogCopy(const uint32_t* regs, State::ColorTarget* ct, uint64_t vs, uin
     from.pResource = ct->res; from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     to.pResource = g.pixReadback; to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     to.PlacedFootprint.Offset = (UINT64)g.pix.size() * 512;
-    to.PlacedFootprint.Footprint = { kColorFormat, 1, 1, 1, 256 };
+    to.PlacedFootprint.Footprint = { ct->fmt, 1, 1, 1, 256 };
     D3D12_BOX box{ (UINT)tx, (UINT)ty, 0, (UINT)tx + 1, (UINT)ty + 1, 1 };
     g.list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
     b = Transition(ct->res, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -986,7 +998,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
 
     // ---- the surface being drawn to ----
     UINT tw, th; TargetSize(regs, tw, th);
-    State::ColorTarget* ct = GetColorTarget(regs[0x2001] & 0x1FFF, regs[0x2000] & 0x3FFF, tw, th);
+    State::ColorTarget* ct = GetColorTarget(regs[0x2001] & 0x1FFF, regs[0x2000] & 0x3FFF, tw, th, HostColorFormat((regs[0x2001] >> 16) & 0xF));
     if (!ct) { Skip(6); return; }
     float startDepth = 1.0f;
     {
@@ -1084,7 +1096,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     if ((regs[0x2200] >> 1) & 1) g.depthFuncDraws[(regs[0x2200] >> 4) & 7]++;
     uint32_t cull = g_noCull ? 0 : (regs[0x2205] & 7);
     if ((cull & 3) == 3 && topoType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE && !rect) { Skip(2); return; }   // both faces culled
-    ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask, cull, regs[0x210D]);
+    ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt);
     if (!pso) { Skip(6); return; }
     ID3D12DescriptorHeap* heaps[] = { g.srvHeap };
     g.list->SetDescriptorHeaps(1, heaps);
@@ -1201,10 +1213,13 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
                 auto it = last.find(key);
                 if (it != last.end() && it->second == raw) continue;
                 last[key] = raw;
-                Log("   #%llu vs %016llX ps %016llX target %X surf %08X at (%d,%d) blend %08X depthctl %08X mask %X stencil %08X -> %.3f %.3f %.3f %.3f\n",
-                    (unsigned long long)e.draw, (unsigned long long)e.vs, (unsigned long long)e.ps, e.colorBase, e.surf, e.tx, e.ty,
-                    e.blend, e.depthCtl, e.mask, e.stencil,
-                    HalfToFloat((uint16_t)raw), HalfToFloat((uint16_t)(raw >> 16)), HalfToFloat((uint16_t)(raw >> 32)), HalfToFloat((uint16_t)(raw >> 48)));
+                float v[4];
+                if (e.fmt == DXGI_FORMAT_R8G8B8A8_UNORM) for (int c = 0; c < 4; c++) v[c] = ((raw >> (8 * c)) & 0xFF) / 255.0f;
+                else if (e.fmt == DXGI_FORMAT_R10G10B10A2_UNORM) { for (int c = 0; c < 3; c++) v[c] = ((raw >> (10 * c)) & 0x3FF) / 1023.0f; v[3] = ((raw >> 30) & 3) / 3.0f; }
+                else for (int c = 0; c < 4; c++) v[c] = HalfToFloat((uint16_t)(raw >> (16 * c)));
+                Log("   #%llu vs %016llX ps %016llX target %X surf %08X fmt %d at (%d,%d) blend %08X depthctl %08X mask %X stencil %08X -> %.3f %.3f %.3f %.3f\n",
+                    (unsigned long long)e.draw, (unsigned long long)e.vs, (unsigned long long)e.ps, e.colorBase, e.surf, (int)e.fmt, e.tx, e.ty,
+                    e.blend, e.depthCtl, e.mask, e.stencil, v[0], v[1], v[2], v[3]);
             }
             D3D12_RANGE none{ 0, 0 };
             g.pixReadback->Unmap(0, &none);

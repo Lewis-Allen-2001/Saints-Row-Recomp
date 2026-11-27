@@ -404,3 +404,14 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Render-target range clamp: no change to the eyebrows (kept; it is correct anyway).
 - Added `--pixel-log FRAME,X,Y`: after every draw of that frame, the screen pixel (window offset applied) is copied from
   the draw's target to a readback buffer; the log lists each draw/resolve that changed it (shaders, blend, depth, value).
+- PIXEL LOG (frame 1500, right eyebrow, second tile at (57,307) of surface 0x0C810320) - the real cause:
+  - environment draw writes the background; an additive pass (blend ONE/ONE) pushes ALPHA to 2.0;
+  - the eyebrow shader writes a correct brown (0.124 0.088 0.045, a 0.412);
+  - then the game's multi-pass skin lighting runs 3 times: resolve the target -> draw PS C5F13631 reading that copy ->
+    additive PS 78C752EB. Each pass reads back alpha that was allowed to exceed 1 (1.41), and by the third pass the
+    result is 1.0 1.0 1.0 (white).
+  - On the Xbox these targets are 8_8_8_8: blending saturates at 1, so alpha never exceeds 1. Our RGBA16F targets don't
+    saturate blending (the shader-output clamp can't help, it's the blend result).
+- Fix: colour targets now use a host format per guest format: 8_8_8_8 / 8_8_8_8_GAMMA -> R8G8B8A8_UNORM, 2_10_10_10 ->
+  R10G10B10A2_UNORM, others stay RGBA16F. Targets are keyed by (base, pitch, format); PSOs and resolve copies follow
+  the target's format.
