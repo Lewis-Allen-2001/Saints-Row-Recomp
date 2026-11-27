@@ -33,6 +33,7 @@ int RunShaderCheck()
     namespace fs = std::filesystem;
     int total = 0, ok = 0, failTranslate = 0, failCompile = 0, logged = 0;
     int variantOk[3] = {};   // failed shaders that compile as B / C / D
+    int memexport = 0, vertexTextures = 0;
     std::error_code ec;
     fs::remove_all("shaders_hlsl", ec);              // only this run's failures should be in the folder
     fs::create_directories("shaders_hlsl");
@@ -56,6 +57,8 @@ int RunShaderCheck()
             continue;
         }
         Log("   checking %s (%u instructions)\n", name.c_str(), t.instructionCount);
+        if (t.usesMemexport) { memexport++; Log(">> shader %s uses memexport (writes data to memory)\n", name.c_str()); }
+        if (!ps && t.textureMask) { vertexTextures++; Log(">> shader %s is a vertex shader that samples textures (mask %08X)\n", name.c_str(), t.textureMask); }
         fflush(nullptr);
         ID3DBlob* code = nullptr; ID3DBlob* err = nullptr; bool crashed = false;
         HRESULT hr = SafeCompile(&t.hlsl, name.c_str(), ps, &code, &err, &crashed);
@@ -92,6 +95,7 @@ int RunShaderCheck()
     }
     Log(">> shader check: %d shaders, %d compiled OK, %d failed to translate, %d failed to compile\n",
         total, ok, failTranslate, failCompile);
+    Log(">> shader features: %d use memexport, %d vertex shaders sample textures\n", memexport, vertexTextures);
     if (failCompile)
         Log(">> shader check retries of the %d failed: B (unsigned relative index) %d OK, C (relative constants from a buffer) %d OK, D (optimiser off) %d OK\n",
             failCompile, variantOk[0], variantOk[1], variantOk[2]);

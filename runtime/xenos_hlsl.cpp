@@ -173,13 +173,13 @@ void Translator::WriteExport(uint32_t reg, uint32_t mask, const std::string& val
     {
         if (reg == 62) Line(Fmt("xe_pos.%s = (%s).%s;", m.c_str(), value.c_str(), m.c_str()));
         else if (reg < 16) Line(Fmt("xe_o[%u].%s = (%s).%s;", reg, m.c_str(), value.c_str(), m.c_str()));
-        else Line(Fmt("// vertex export %u (point size / memexport) ignored", reg));
+        else { if (reg >= 32 && reg <= 37) out_.usesMemexport = true; Line(Fmt("// vertex export %u (point size / memexport) ignored", reg)); }
     }
     else
     {
         if (reg < 4) { out_.colorMask |= 1u << reg; Line(Fmt("xe_color[%u].%s = (%s).%s;", reg, m.c_str(), value.c_str(), m.c_str())); }
         else if (reg == 61) { if (mask & 1) { out_.writesDepth = true; Line(Fmt("xe_depth = (%s).x;", value.c_str())); } }
-        else Line(Fmt("// pixel export %u (memexport) ignored", reg));
+        else { if (reg >= 32 && reg <= 37) out_.usesMemexport = true; Line(Fmt("// pixel export %u (memexport) ignored", reg)); }
     }
 }
 

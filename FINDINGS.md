@@ -314,3 +314,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   Remaining: face flat / mask-like with a vertical seam. Suspect **memexport** (vertex shaders writing to
   memory, exports 32/33, ignored by the translator) used for face morph targets (game loads morph_stream);
   to confirm: check whether the face draws' vertex shaders contain memexport before implementing.
+## 2026-11-27
+- Face investigation: none of the 28 locally translated shaders uses memexport. The shader check now reports
+  shaders that write export registers 32-37 (memexport) and vertex shaders that sample textures (the other
+  common GPU mesh-deformation method), so the full set on the PC (incl. Player Creation's) can be checked.

@@ -48,6 +48,9 @@ if ($ShaderCheck) {
   $res = $log | Select-String '>> shader check: .*' | Select-Object -Last 1
   $out.Add("Result:   $(if ($res) { $res.Line.Trim() } else { 'no result (the check did not finish)' })")
   $out.Add("")
+  $feat = $log | Select-String '>> shader features: .*' | Select-Object -Last 1
+  if ($feat) { $out.Add("Features: $($feat.Line.Trim())") }
+  $log | Select-String '>> shader .* (uses memexport|samples textures)' | ForEach-Object { $out.Add("  " + $_.Line.Trim()) }
   $retry = $log | Select-String '>> shader check retries.*' | Select-Object -Last 1
   if ($retry) { $out.Add("Retries:  $($retry.Line.Trim())") }
   $out.Add("")

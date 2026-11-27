@@ -16,6 +16,7 @@ struct XenosTranslation
     bool usesVertexFetch = false;
     std::vector<uint32_t> vertexFetchSlots;   // vertex fetch constants read (slot = index * 3 + sel; 2 dwords each)
     bool writesDepth = false;
+    bool usesMemexport = false;   // writes export registers 32-37 (eA / eM0-4): the shader stores data to memory
     uint32_t colorMask = 0;     // pixel shader: colour exports written (bit n = target n)
     uint32_t instructionCount = 0;
 };
