@@ -380,6 +380,12 @@ int main(int argc, char** argv)
         else if (a == "--no-workarounds") { g_noWorkarounds = true; Log("workarounds OFF: running the game exactly as recompiled\n"); }
         else if (a == "--autotest" && i + 1 < argc) autotestSeconds = atoi(argv[++i]);
         else if (a == "--dump-draws" && i + 1 < argc) { extern uint32_t g_dumpFrame; g_dumpFrame = (uint32_t)atoi(argv[++i]); Log("dumping the draws of frame %u\n", g_dumpFrame); }
+        else if (a == "--pixel-log" && i + 1 < argc)
+        {
+            extern uint32_t g_pixFrame; extern int g_pixX, g_pixY;
+            unsigned f = 0; int x = 0, y = 0;
+            if (sscanf(argv[++i], "%u,%d,%d", &f, &x, &y) == 3) { g_pixFrame = f; g_pixX = x; g_pixY = y; Log("pixel log: frame %u pixel (%d, %d)\n", f, x, y); }
+        }
         else if (a == "--probe-shader" && i + 1 < argc)
         {
             extern std::vector<std::pair<uint64_t, uint32_t>> g_probeShaders;

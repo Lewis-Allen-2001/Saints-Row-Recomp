@@ -401,3 +401,6 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix: the pixel shader epilogue clamps to the real target's range (RB_COLOR_INFO format, Xenia's enum): 8_8_8_8,
   8_8_8_8_GAMMA, 2_10_10_10(_AS_10_10_10_10) -> 0..1; 2_10_10_10_FLOAT(_AS_16) -> 0..31.875 rgb, 0..1 alpha;
   16_16 / 16_16_16_16 -> -32..32.
+- Render-target range clamp: no change to the eyebrows (kept; it is correct anyway).
+- Added `--pixel-log FRAME,X,Y`: after every draw of that frame, the screen pixel (window offset applied) is copied from
+  the draw's target to a readback buffer; the log lists each draw/resolve that changed it (shaders, blend, depth, value).

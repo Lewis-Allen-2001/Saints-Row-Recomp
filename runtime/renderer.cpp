@@ -33,7 +33,8 @@ bool DecodeTexture(const TexInfo& t, std::vector<uint32_t>& out);      // video.
 std::vector<std::pair<uint64_t, uint32_t>> g_probeShaders;   // --probe-shader HASH:N[,HASH:N]
 std::vector<uint64_t> g_highlightShaders;   // --highlight-shader h1,h2: paint these pixel shaders solid colours
 std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
-uint32_t g_dumpFrame = 0;   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
+uint32_t g_dumpFrame = 0;
+uint32_t g_pixFrame = 0; int g_pixX = 0, g_pixY = 0;   // --pixel-log FRAME,X,Y: every draw's effect on one screen pixel   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
 
 namespace {
 
@@ -111,6 +112,10 @@ struct State
     // depth diagnostics: z-tested draws per comparison function, and resolve depth clears
     uint64_t depthFuncDraws[8] = {};
     uint64_t depthClears = 0; float lastDepthClear = 1.0f;
+    // --pixel-log: after each draw of the chosen frame, the chosen pixel of its target is copied to a readback buffer
+    struct PixEntry { uint64_t draw, vs, ps; uint32_t colorBase, surf, blend, depthCtl, mask, stencil; int tx, ty; bool resolve; uint32_t dest; };
+    ID3D12Resource* pixReadback = nullptr;
+    std::vector<PixEntry> pix;
 } g;
 
 void Fail(const char* what, HRESULT hr)
@@ -639,6 +644,8 @@ float Float20e4ToFloat(uint32_t v)
 void Resolve(const uint32_t* regs)
 {
     uint32_t copyCtl = regs[0x2318];
+    if (g_pixFrame && g.frameNumber == g_pixFrame && g.pix.size() < 8192)
+        g.pix.push_back(State::PixEntry{ g.draws, 0, 0, regs[0x2001] & 0x1FFF, regs[0x2000], copyCtl, regs[0x2002], 0, 0, -1, -1, true, regs[0x2319] });
     if (g_dumpFrame && g.frameNumber == g_dumpFrame)
         Log("  [dump] resolve: copy control %08X colour base %X depth base %X surface %08X dest base %08X clear colour %08X depth %08X\n",
             copyCtl, regs[0x2001] & 0x1FFF, regs[0x2002] & 0x1FFF, regs[0x2000], regs[0x2319], regs[0x231E], regs[0x231D]);
@@ -847,6 +854,43 @@ void Resolve(const uint32_t* regs)
             g.list->ClearDepthStencilView(dt->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, d, (UINT8)(regs[0x231D] & 0xFF), 0, nullptr);
         g.depthClears++; g.lastDepthClear = d;
     }
+}
+
+// --pixel-log: copy the screen pixel (g_pixX, g_pixY), as it lands in this target (window offset applied), to the readback buffer
+void PixelLogCopy(const uint32_t* regs, State::ColorTarget* ct, uint64_t vs, uint64_t ps, bool resolve)
+{
+    if (!ct || !ct->res || g.pix.size() >= 8192) return;
+    if (!g.pixReadback)
+    {
+        D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 8192 * 512; bd.Height = 1;
+        bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(g.dev->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g.pixReadback))))
+        { g.pixReadback = nullptr; return; }
+    }
+    int wx = 0, wy = 0;
+    if ((regs[0x2205] >> 16) & 1) WindowOffset(regs, wx, wy);
+    int tx = g_pixX + wx, ty = g_pixY + wy;
+    State::PixEntry e{ g.draws, vs, ps, regs[0x2001] & 0x1FFF, regs[0x2000], regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x210D], tx, ty, resolve, regs[0x2319] };
+    if (tx < 0 || ty < 0 || tx >= (int)ct->w || ty >= (int)ct->h) { e.tx = -1; g.pix.push_back(e); return; }
+    D3D12_RESOURCE_BARRIER b = Transition(ct->res, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    g.list->ResourceBarrier(1, &b);
+    D3D12_TEXTURE_COPY_LOCATION from{}, to{};
+    from.pResource = ct->res; from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    to.pResource = g.pixReadback; to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint.Offset = (UINT64)g.pix.size() * 512;
+    to.PlacedFootprint.Footprint = { kColorFormat, 1, 1, 1, 256 };
+    D3D12_BOX box{ (UINT)tx, (UINT)ty, 0, (UINT)tx + 1, (UINT)ty + 1, 1 };
+    g.list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+    b = Transition(ct->res, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    g.list->ResourceBarrier(1, &b);
+    g.pix.push_back(e);
+}
+float HalfToFloat(uint16_t h)
+{
+    uint32_t sign = (h >> 15) & 1, exp = (h >> 10) & 0x1F, man = h & 0x3FF;
+    float v = exp == 0 ? ldexpf((float)man, -24) : exp == 31 ? (man ? NAN : INFINITY) : ldexpf((float)(man | 0x400), (int)exp - 25);
+    return sign ? -v : v;
 }
 
 } // namespace
@@ -1068,6 +1112,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     D3D12_INDEX_BUFFER_VIEW ibv{ fr.gpu + ibOff, (UINT)(idx.size() * 4), DXGI_FORMAT_R32_UINT };
     g.list->IASetIndexBuffer(&ibv);
     g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
+    if (g_pixFrame && g.frameNumber == g_pixFrame) PixelLogCopy(regs, ct, vsCode.hash, psCode.hash, false);
     g.drawn++;
 }
 
@@ -1133,6 +1178,39 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     if (FAILED(hr)) { Fail("Present", hr); return; }
     fr.fenceValue = ++g.fenceCounter;
     g.queue->Signal(g.fence, fr.fenceValue);
+    if (g_pixFrame && g.frameNumber == g_pixFrame && g.pixReadback)
+    {
+        g.fence->SetEventOnCompletion(fr.fenceValue, g.fenceEvent);
+        WaitForSingleObject(g.fenceEvent, 5000);
+        uint8_t* p = nullptr; D3D12_RANGE all{ 0, 8192 * 512 };
+        if (SUCCEEDED(g.pixReadback->Map(0, &all, (void**)&p)))
+        {
+            Log(">> pixel log: frame %u, screen pixel (%d, %d), %zu draws / resolves; showing the ones that changed it\n", g_pixFrame, g_pixX, g_pixY, g.pix.size());
+            std::unordered_map<uint64_t, uint64_t> last;   // (target base, surface) -> last value
+            for (size_t k = 0; k < g.pix.size(); k++)
+            {
+                auto& e = g.pix[k];
+                if (e.resolve)
+                {
+                    Log("   #%llu resolve: copy control %08X colour base %X surface %08X dest %08X\n", (unsigned long long)e.draw, e.blend, e.colorBase, e.surf, e.dest);
+                    continue;
+                }
+                if (e.tx < 0) continue;
+                uint64_t raw; memcpy(&raw, p + k * 512, 8);
+                uint64_t key = (uint64_t)e.colorBase << 32 | e.surf;
+                auto it = last.find(key);
+                if (it != last.end() && it->second == raw) continue;
+                last[key] = raw;
+                Log("   #%llu vs %016llX ps %016llX target %X surf %08X at (%d,%d) blend %08X depthctl %08X mask %X stencil %08X -> %.3f %.3f %.3f %.3f\n",
+                    (unsigned long long)e.draw, (unsigned long long)e.vs, (unsigned long long)e.ps, e.colorBase, e.surf, e.tx, e.ty,
+                    e.blend, e.depthCtl, e.mask, e.stencil,
+                    HalfToFloat((uint16_t)raw), HalfToFloat((uint16_t)(raw >> 16)), HalfToFloat((uint16_t)(raw >> 32)), HalfToFloat((uint16_t)(raw >> 48)));
+            }
+            D3D12_RANGE none{ 0, 0 };
+            g.pixReadback->Unmap(0, &none);
+        }
+        g.pix.clear();
+    }
 
     // next frame: wait until the GPU has finished with its buffers
     g.frame = (g.frame + 1) % kFrames;
