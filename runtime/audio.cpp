@@ -62,14 +62,18 @@ IMPL(XAudioRegisterRenderDriverClient)   // (u32* {callback, arg}, u32* driverOu
     g_audioArg = LD32(ctx.r3.u32 + 4); g_audioArgPtr = wrapped; g_audioCallback = LD32(ctx.r3.u32);
     if (ctx.r4.u32) ST32(ctx.r4.u32, 0x41550000);
     Log("   audio driver registered: callback 0x%08X arg 0x%08X (sound output not implemented yet)\n", g_audioCallback.load(), g_audioArg.load());
-    // Saints Row's audio worker (thread start 8260CAD8) waits on event 832AD680 and QUITS if it wakes while no audio
-    // callback is in progress. That event can be left signalled from the previous audio session (logos -> menus), so
-    // the new worker woke at once and quit, and the next callback then waited forever for it: no audio clock, and the
-    // intro cutscene (synced to audio) never started. A fresh session starts with the event clear, as on the Xbox.
+    // Saints Row's audio handshake: the callback (sub_8260D180) marks itself busy (state+300 = its thread), sets event
+    // 832AD680 to wake the audio worker (thread start 8260CAD8), and waits for the worker's reply on event 832AD65C;
+    // then it clears the busy mark. The worker QUITS if it wakes and finds no callback busy - that is how the game
+    // stops it, and on quitting it sets 832AD65C once more. That last reply is left signalled after the first audio
+    // session ends (logos -> menus). In the next session the first callback then returns at once on the stale reply
+    // and clears its busy mark while the new worker is just waking up: the worker sees "not busy", quits, and every
+    // later callback waits forever for it. No audio clock -> the intro cutscene (synced to audio) never starts.
+    // A fresh session starts with both handshake events clear, as it would on hardware.
     {
         extern int32_t ResetGuestEvent(uint32_t addr);
-        int32_t was = ResetGuestEvent(0x832AD680);
-        Log("   audio: worker event 832AD680 was %d at register (cleared)\n", was);
+        int32_t reply = ResetGuestEvent(0x832AD65C), wake = ResetGuestEvent(0x832AD680);
+        Log("   audio: handshake events at register: reply 832AD65C was %d, wake 832AD680 was %d (both cleared)\n", reply, wake);
     }
     g_audioRunning = true;
     bool expected = false;

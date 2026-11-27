@@ -653,3 +653,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   (LOAD_ALU_CONSTANT) after the CPU has already rewritten it for a later frame.
 - Experiment: --gpu-sync makes each VdSwap wait until the GPU thread has processed everything submitted. If the
   flicker / junk constants disappear with it, the cause is the GPU thread running too far behind the CPU.
+- Run 2026-11-27 22:39 (--gpu-sync): cutscene HUNG again, with 832AD680 clear at register -> the stale-WAKE theory
+  was wrong too. The worker still quit at once. Correct reading of the handshake: callback sets state+300 = busy,
+  sets 832AD680 (wake), waits on 832AD65C (reply), then clears state+300. The worker, on quitting, sets the REPLY
+  832AD65C once more - and with callbacks stopped nothing consumes it. Next session: the first callback returns at
+  once on that stale reply and clears "busy" just as the new worker wakes -> worker sees not-busy -> quits.
+  Fix: clear BOTH 832AD65C and 832AD680 at register (logged). Removed the noisy per-set log of 832AD680.
+  --gpu-sync result on the flicker: unknown (the cutscene never loaded).

@@ -243,8 +243,6 @@ IMPL(NtClearEvent) { ENTER(NtClearEvent); std::lock_guard<std::mutex> lk(g_km); 
                      o->signal = 0; SyncGuest(o); TRACE("NtClearEvent %08X", ctx.r3.u32); RET(S_SUCCESS); }
 IMPL(KeSetEvent)   { ENTER(KeSetEvent);   std::lock_guard<std::mutex> lk(g_km); KObject* o = FromGuest(ctx.r3.u32);
                      if (o) { o->setCount++; o->lastSetBy = t_threadId; o->lastSetAt = (uint32_t)ctx.lr; }
-                     if (ctx.r3.u32 == 0x832AD680 && t_threadId != 900)   // audio worker wake-up set outside the audio callback
-                         Log("   audio: worker event 832AD680 set by thread %u from %08X (was %d)\n", t_threadId, (uint32_t)ctx.lr, o ? o->signal : -1);
                      int32_t p = o ? SetEventObj(o) : 0; TRACE("KeSetEvent %08X %s (was %d)", ctx.r3.u32, KindName(o), p); RET(p); }
 // Clear a guest event's signal (used by audio.cpp); returns the previous state, -1 if the object is unknown
 int32_t ResetGuestEvent(uint32_t addr) { std::lock_guard<std::mutex> lk(g_km); KObject* o = FromGuest(addr); if (!o) return -1;
