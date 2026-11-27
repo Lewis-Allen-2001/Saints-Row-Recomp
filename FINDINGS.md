@@ -707,3 +707,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   valid" is dropped when the ring is full. One-shot sounds flush the decoder's delay at the end; streaming contexts
   (1 packet per buffer) never flush. Loops (loop_start / loop_end / loop_count) are NOT handled yet.
   build_exe.ps1 downloads FFmpeg n7.1 (BtbN LGPL shared build) into deps\ffmpeg on first build.
+- Run 2026-11-27 23:23: FFmpeg downloaded (n9.0, via the GitHub API) and the decoder started ("XMA: decoder ready",
+  contexts at B63D1000), but no context was EVER kicked - the kick registers (0x650-0x659) never went non-zero.
+  So the game signals the chip some other way (earlier dumps showed 0x01000000 at 0x69C, 0x6C4, 0x6DC...).
+  Diagnostic 1: every 10 s, log all non-zero XMA registers and the first 8 contexts in use.
+  ("1 warning generated" in the build = a harmless strcpy deprecation warning.)

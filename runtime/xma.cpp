@@ -21,6 +21,8 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#include <string>
+#include <cstdio>
 #include "runtime.h"
 #ifdef SR_HAVE_FFMPEG
 extern "C" {
@@ -261,6 +263,29 @@ void XmaThread()
         }
         for (int id = 0; id < kContexts; id++)
             if (g_ctx[id].used && g_ctx[id].enabled) { g_ctx[id].enabled = false; Work(id); }
+        // diagnostics: every 10 s, the non-zero decoder registers and the contexts in use (what the game wrote)
+        static int s_tick = 0, s_dumps = 0;
+        if (++s_tick % 10000 == 0 && s_dumps++ < 12)
+        {
+            std::string regs;
+            for (uint32_t r = 0; r < 0x4000; r++)
+            {
+                uint32_t v = LD32(RegAddr(r)); if (!v) continue;
+                char b[32]; snprintf(b, sizeof b, " %03X=%08X", r, v); regs += b;
+                if (regs.size() > 1200) { regs += " ..."; break; }
+            }
+            Log("-- XMA registers (non-zero):%s\n", regs.c_str());
+            int shown = 0;
+            for (int id = 0; id < kContexts && shown < 8; id++)
+            {
+                if (!g_ctx[id].used) continue;
+                shown++;
+                char b[256]; int o = snprintf(b, sizeof b, "--   XMA context %d (kicks %llu, frames out %llu):", id,
+                                              (unsigned long long)g_ctx[id].kicks, (unsigned long long)g_ctx[id].framesOut);
+                for (int k = 0; k < 10; k++) o += snprintf(b + o, sizeof b - o, " %08X", LD32(g_array + id * 64 + k * 4));
+                Log("%s\n", b);
+            }
+        }
     }
 }
 } // namespace
