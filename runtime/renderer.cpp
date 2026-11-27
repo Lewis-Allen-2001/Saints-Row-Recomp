@@ -60,6 +60,7 @@ inline DXGI_FORMAT HostColorFormat(uint32_t guestFormat)
 inline uint32_t PhysAddr(uint32_t p) { return 0xA0000000u + (p & 0x1FFFFFFFu); }
 inline UINT64 AlignUp(UINT64 v, UINT64 a) { return (v + a - 1) & ~(a - 1); }
 inline float RegF(const uint32_t* regs, uint32_t i) { float f; memcpy(&f, &regs[i], 4); return f; }
+inline uint32_t FloatBits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 
 struct Shader
 {
@@ -430,12 +431,13 @@ D3D12_BLEND_OP XeBlendOp(uint32_t o)
 }
 
 ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t psHash, D3D12_PRIMITIVE_TOPOLOGY_TYPE topo,
-                            bool rect, uint32_t blend, uint32_t depthCtl, uint32_t colorMask, uint32_t cull, uint32_t stencilMasks, DXGI_FORMAT rtFmt)
+                            bool rect, uint32_t blend, uint32_t depthCtl, uint32_t colorMask, uint32_t cull, uint32_t stencilMasks, DXGI_FORMAT rtFmt, int depthBias, float slopeBias)
 {
     uint64_t key = vsHash * 0x100000001B3ull ^ psHash ^ ((uint64_t)topo << 56) ^ ((uint64_t)rect << 60)
                  ^ ((uint64_t)blend * 0x9E3779B1ull) ^ ((uint64_t)depthCtl << 32) ^ ((uint64_t)(colorMask & 0xF) << 52)
                  ^ ((uint64_t)(cull & 7) << 61) ^ ((uint64_t)(cull & 7) * 0xC2B2AE3D27D4EB4Full)
-                 ^ ((uint64_t)stencilMasks * 0xFF51AFD7ED558CCDull) ^ ((uint64_t)rtFmt * 0x9FB21C651E98DF25ull);
+                 ^ ((uint64_t)stencilMasks * 0xFF51AFD7ED558CCDull) ^ ((uint64_t)rtFmt * 0x9FB21C651E98DF25ull)
+                 ^ ((uint64_t)(uint32_t)depthBias * 0xD6E8FEB86659FD93ull) ^ ((uint64_t)FloatBits(slopeBias) * 0xA0761D6478BD642Full);
     auto it = g.psos.find(key);
     if (it != g.psos.end()) return it->second;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
@@ -461,6 +463,7 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     // inside-out heads, missing eyes/teeth/hair; the "black screen" that suggested flipping it was the loading screen.)
     d.RasterizerState.FrontCounterClockwise = ((cull >> 2) & 1) == 0;
     d.RasterizerState.DepthClipEnable = TRUE;
+    d.RasterizerState.DepthBias = depthBias; d.RasterizerState.SlopeScaledDepthBias = slopeBias;
     bool zEnable = (depthCtl >> 1) & 1, zWrite = (depthCtl >> 2) & 1;
     static const D3D12_COMPARISON_FUNC kCmp[8] = { D3D12_COMPARISON_FUNC_NEVER, D3D12_COMPARISON_FUNC_LESS, D3D12_COMPARISON_FUNC_EQUAL,
         D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_COMPARISON_FUNC_GREATER, D3D12_COMPARISON_FUNC_NOT_EQUAL,
@@ -907,6 +910,7 @@ float HalfToFloat(uint16_t h)
 
 } // namespace
 
+bool g_noDepthBias = false;   // --no-depth-bias (diagnostics)
 bool g_noCull = false;   // --no-cull: draw both faces (diagnostics)
 bool RendererEnabled() { return !g.disabled && !g.failed; }
 void RendererSetDisabled() { g.disabled = true; }
@@ -1096,7 +1100,37 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     if ((regs[0x2200] >> 1) & 1) g.depthFuncDraws[(regs[0x2200] >> 4) & 7]++;
     uint32_t cull = g_noCull ? 0 : (regs[0x2205] & 7);
     if ((cull & 3) == 3 && topoType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE && !rect) { Skip(2); return; }   // both faces culled
-    ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt);
+    // Polygon offset (depth bias), as Xenia: PA_SU_SC_MODE_CNTL bit 11 front / 12 back / 13 non-triangle enable,
+    // PA_SU_POLY_OFFSET_* scale (1/16 subpixel units) and offset; prefer the front values. Decals such as the
+    // eyebrows rely on it to stay in front of the skin when the skin is redrawn for each light.
+    int depthBias = 0; float slopeBias = 0.0f;
+    {
+        uint32_t mc = regs[0x2205];
+        float scale = 0.0f, offset = 0.0f;
+        if (topoType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE)
+        {
+            if (((mc >> 11) & 1) && !(mc & 1)) { scale = RegF(regs, 0x2380); offset = RegF(regs, 0x2381); }
+            if (((mc >> 12) & 1) && !(mc & 2) && scale == 0.0f && offset == 0.0f) { scale = RegF(regs, 0x2382); offset = RegF(regs, 0x2383); }
+        }
+        else if ((mc >> 13) & 1) { scale = RegF(regs, 0x2380); offset = RegF(regs, 0x2381); }
+        if (offset != 0.0f)
+        {
+            bool float24 = (regs[0x2002] >> 16) & 1;
+            int32_t n = (int32_t)ceilf(fabsf(offset) * (float24 ? (float)(1u << 24) / 8.0f : (float)((1u << 24) - 1)));
+            if (float24) n <<= 3;
+            depthBias = offset < 0.0f ? -n : n;
+        }
+        slopeBias = scale * (1.0f / 16.0f);
+        if ((depthBias || slopeBias != 0.0f))
+        {
+            static std::set<uint64_t> s_seen;
+            if (s_seen.size() < 30 && s_seen.insert(psCode.hash ^ ((uint64_t)FloatBits(offset) << 32)).second)
+                Log(">> renderer: polygon offset for ps %016llX: offset %g scale %g -> depth bias %d, slope %g\n",
+                    (unsigned long long)psCode.hash, offset, scale, depthBias, slopeBias);
+        }
+        if (g_noDepthBias) { depthBias = 0; slopeBias = 0.0f; }
+    }
+    ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt, depthBias, slopeBias);
     if (!pso) { Skip(6); return; }
     ID3D12DescriptorHeap* heaps[] = { g.srvHeap };
     g.list->SetDescriptorHeaps(1, heaps);

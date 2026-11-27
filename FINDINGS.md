@@ -431,3 +431,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   ~1000 frames in 120 s (frame rate varies), so use a frame around 960.
 - build_exe.ps1: hooks are applied in one pass (each generated file read once) and skipped entirely when hooks.txt is
   unchanged and the generated code is older than the ppc\.hooks_applied stamp; prints one summary line.
+- Pixel log at frame 960 (brow pixel): the eyebrow shader writes the correct brown (0.125 0.090 0.047, a 0.412), then
+  the per-light skin pass (C5F13631, depth GEQUAL no write, stencil EQUAL) redraws the SKIN at that pixel and
+  overwrites the brow; three lights later the pixel is white. On the Xbox the skin redraw must FAIL the depth test
+  there, i.e. the brow sits in front of the skin. We never implemented polygon offset (depth bias), which is how
+  decals are pushed in front.
+- Fix: depth bias from PA_SU_SC_MODE_CNTL bits 11/12/13 + PA_SU_POLY_OFFSET_FRONT/BACK_SCALE/OFFSET (0x2380-0x2383),
+  converted as Xenia (offset -> integer bias, float24 in steps of 8; scale / 16 -> slope-scaled bias), part of the PSO.
+  Logs the first uses (">> renderer: polygon offset for ps ..."); `--no-depth-bias` turns it off for comparison.
