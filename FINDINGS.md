@@ -570,3 +570,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   advances. Diagnostic: the watchdog dumps the XMA contexts and non-zero XMA registers every 20 s.
 - Input: keyboard and mouse added (keybinds.ini). test.ps1 defaults now 90 s, A at 10 and 14 s; --press takes a
   button letter ("45Y").
+- Run 2026-11-27 21:13 (120 s, presses 10,14,45Y,50): start-up loading was slow this time (frame 900 only at ~83 s),
+  so the 45 s / 50 s presses fell while the game was not reading the pad and were lost. The user pressed Y at ~105 s;
+  the 120 s limit then ended the run during the post-Begin-Game load (the "black screen then closed"). The XMA dumps
+  are all from before the cutscene, so the audio theory is still unchecked. Fix to the test tool: an auto press now
+  starts at the first pad read at or after its time, so presses are no longer lost during loading.

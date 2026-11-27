@@ -249,10 +249,18 @@ static const auto g_inputStart = std::chrono::steady_clock::now();
 static WORD AutoPress()
 {
     double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_inputStart).count();
+    // a press starts at the first poll at or after its time (the game may not poll while loading) and lasts 200 ms
+    static std::vector<double> started;
+    if (started.size() != g_autoPressSeconds.size()) started.assign(g_autoPressSeconds.size(), -1.0);
     for (size_t i = 0; i < g_autoPressSeconds.size(); i++)
     {
         double p = g_autoPressSeconds[i];
-        if (t >= p && t < p + 0.2)
+        if (t >= p && started[i] < 0) { started[i] = t; break; }
+    }
+    for (size_t i = 0; i < g_autoPressSeconds.size(); i++)
+    {
+        double p = g_autoPressSeconds[i];
+        if (started[i] >= 0 && t < started[i] + 0.2)
         {
             char c = i < g_autoPressButtons.size() ? g_autoPressButtons[i] : 'A';
             WORD bit = c == 'B' ? B : c == 'X' ? X : c == 'Y' ? Y : c == 'S' ? START : A;
