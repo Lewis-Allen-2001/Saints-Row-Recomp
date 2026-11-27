@@ -223,6 +223,30 @@ void PresentFrame(const std::vector<TexInfo>& texs, uint32_t frame, uint64_t dra
     }
 }
 
+// ---- mouse capture / raw mouse input (read by input.cpp) ----
+static std::atomic<bool> g_mouseCaptured{false};
+static std::atomic<int> g_mouseDX{0}, g_mouseDY{0}, g_mouseWheel{0};
+static void SetMouseCapture(HWND hwnd, bool on)
+{
+    if (on)
+    {
+        RECT rc; GetClientRect(hwnd, &rc);
+        POINT a{ rc.left, rc.top }, b{ rc.right, rc.bottom }; ClientToScreen(hwnd, &a); ClientToScreen(hwnd, &b);
+        RECT clip{ a.x, a.y, b.x, b.y }; ClipCursor(&clip);
+        if (!g_mouseCaptured) { while (ShowCursor(FALSE) >= 0) {} }
+        g_mouseCaptured = true;
+    }
+    else if (g_mouseCaptured)
+    {
+        ClipCursor(nullptr);
+        while (ShowCursor(TRUE) < 0) {}
+        g_mouseCaptured = false;
+    }
+    g_mouseDX = 0; g_mouseDY = 0; g_mouseWheel = 0;
+}
+bool IsMouseCaptured() { return g_mouseCaptured && IsGameWindowFocused(); }
+void TakeMouseInput(int& dx, int& dy, int& wheel) { dx = g_mouseDX.exchange(0); dy = g_mouseDY.exchange(0); wheel = g_mouseWheel.exchange(0); }
+
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
@@ -240,6 +264,29 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         EndPaint(hwnd, &ps); return 0;
     }
     case WM_CLOSE: Log("-- window closed by user\n"); ExitProcess(0);
+    // Mouse: a click in the window captures the mouse (hidden, kept inside the window); Left Alt or leaving the
+    // window releases it. While captured, raw mouse movement and the wheel go to input.cpp.
+    case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
+        if (!g_mouseCaptured) SetMouseCapture(hwnd, true);
+        return 0;
+    case WM_SYSKEYDOWN: case WM_KEYDOWN:
+        if (wp == VK_MENU && g_mouseCaptured) { SetMouseCapture(hwnd, false); return 0; }
+        if (msg == WM_SYSKEYDOWN && wp != VK_F4) return 0;   // keep Alt / F10 from opening the window menu
+        break;
+    case WM_SYSKEYUP: if (wp == VK_MENU || wp == VK_F10) return 0; break;
+    case WM_KILLFOCUS: SetMouseCapture(hwnd, false); return 0;
+    case WM_SIZE: case WM_MOVE: if (g_mouseCaptured) SetMouseCapture(hwnd, true); break;   // re-clip to the new window rect
+    case WM_INPUT:
+    {
+        RAWINPUT ri; UINT size = sizeof(ri);
+        if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
+            ri.header.dwType == RIM_TYPEMOUSE && g_mouseCaptured)
+        {
+            if (!(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) { g_mouseDX += ri.data.mouse.lLastX; g_mouseDY += ri.data.mouse.lLastY; }
+            if (ri.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) g_mouseWheel += (SHORT)ri.data.mouse.usButtonData;
+        }
+        break;   // DefWindowProc must still see WM_INPUT
+    }
     }
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
@@ -255,6 +302,8 @@ void StartWindow()
         RECT r{ 0, 0, OUT_W, OUT_H }; AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
         g_hwnd = CreateWindowA("SaintsRowPC", "Saints Row (recompiled) - starting...", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                                CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+        RAWINPUTDEVICE rid{ 0x01, 0x02, 0, g_hwnd };   // generic desktop / mouse: WM_INPUT with raw movement
+        if (!RegisterRawInputDevices(&rid, 1, sizeof(rid))) Log("   input: raw mouse input unavailable\n");
         MSG m; while (GetMessageA(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageA(&m); }
     }).detach();
 }
