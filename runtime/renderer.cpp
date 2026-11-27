@@ -389,9 +389,9 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     d.RasterizerState.CullMode = (topo == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE && !rect && (cull & 2)) ? D3D12_CULL_MODE_BACK
                                : (topo == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE && !rect && (cull & 1)) ? D3D12_CULL_MODE_FRONT
                                : D3D12_CULL_MODE_NONE;
-    // Our NDC mapping keeps the Xbox's screen orientation (Xenia's does not), so the winding is the opposite of
-    // Xenia's: face 0 = clockwise front. (Test 2026-11-26 21:47: Xenia's rule culled every menu triangle.)
-    d.RasterizerState.FrontCounterClockwise = ((cull >> 2) & 1) != 0;
+    // As Xenia: face 0 = counter-clockwise is front. (2026-11-27: the opposite rule culled the fronts of 3D meshes -
+    // inside-out heads, missing eyes/teeth/hair; the "black screen" that suggested flipping it was the loading screen.)
+    d.RasterizerState.FrontCounterClockwise = ((cull >> 2) & 1) == 0;
     d.RasterizerState.DepthClipEnable = TRUE;
     bool zEnable = (depthCtl >> 1) & 1, zWrite = (depthCtl >> 2) & 1;
     static const D3D12_COMPARISON_FUNC kCmp[8] = { D3D12_COMPARISON_FUNC_NEVER, D3D12_COMPARISON_FUNC_LESS, D3D12_COMPARISON_FUNC_EQUAL,

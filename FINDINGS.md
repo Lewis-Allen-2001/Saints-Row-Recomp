@@ -325,3 +325,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   (r, interpolators, outputs, colours); renderer retries any failing shader with the optimiser off.
   These 4 are likely new Player Creation shaders (captured yesterday evening) -> their draws were skipped,
   which may be part of the face problem.
+- Culling test (13:14, `--no-cull`): face, eyes, teeth and full hair present (character ghostly again).
+  So yesterday's flipped winding culled the **fronts** of 3D meshes (we saw the inside of the head). The
+  "black screen" that led to flipping it was the loading screen (Player Creation appears ~frame 880-900).
+  **Fix:** back to Xenia's rule (face 0 = counter-clockwise front). Expect: opaque character with features;
+  the ghostly look should go with back faces culled. Also note the background changed with culling off
+  (sky instead of alley) - check which one is right once culling is correct.
