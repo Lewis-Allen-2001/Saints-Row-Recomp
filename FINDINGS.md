@@ -595,3 +595,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   The same happened in the fast 21:08 run, while the slow 21:20 run DID reach the cutscene -> looks timing-related.
 - Diagnostic 1 of 2: the watchdog now lists, every 20 s, which Xbox calls each thread made (top 6), to see what the
   main loop polls while stuck on the loading screen.
+- Run 2026-11-27 21:45 (per-thread call counts): while stuck, thread 16 (start 820FA530) appears ONLY after Begin Game
+  and polls XMsgInProcessCall ~30 times a second (app 0xFA = the music player, XMP; message 00070009 = XMPGetStatus),
+  with the main loop sleep-polling. XMsgInProcessCall was a stub that returned success without writing the status,
+  so the game never sees the player's state and waits forever. (Why the slow run got through is not explained yet.)
+- Fix (run 2 of the rule = fix): XMsgInProcessCall implemented for the music player as Xenia's xmp_app: always idle,
+  GetStatus / GetVolume / GetPlaybackController write their outputs. Each new (app, message) pair is logged once.
