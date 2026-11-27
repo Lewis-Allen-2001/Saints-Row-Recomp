@@ -478,3 +478,4 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   We read it from (0, 0), i.e. empty memory.
 - Fix: GetTexture applies that offset (TexInfo.offX/offY; decoder offsets in elements, /4 for block formats).
   Affects every small texture with packed mips (normal maps, masks, detail textures) across the game.
+- RESULT: packed-mip fix -> eyebrows correct (brown, shaded). Player Creation face is now complete.
