@@ -514,3 +514,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   0. Tile 1 is cleared by a rect (8777, viewport 400+400) and reads 0.0; the clear before tile 2 is a mode-5 rect
   (8777, window 0, viewport 640+640). Suspect: that clear's depth comes out 0.0063 on our side (viewport z mapping or
   clipping of rect-list clears). --dump-draws now logs VTE, z scale/offset, clip control and the vertex data of rects.
+- Rect dump: the tile clears use PA_CL_VTE_CNTL 0x300 = no viewport scale/offset, vtx_xy_fmt=1, vtx_z_fmt=1,
+  vtx_w0_fmt=0 (screen-space rects whose W is given as 1/W and XY/Z already divided). We ignored VTE bits 8-10.
+- FIX (Xenia d3d12_command_processor.cc + dxbc translator epilogue): vertex shader epilogue now does w = 1/w unless
+  vtx_w0_fmt, xy *= w if vtx_xy_fmt, z *= w if vtx_z_fmt, before the viewport mapping (flags in xe_flags.z).
+  Expected: the clear before the right tile writes the right depth, so the far buildings pass there.

@@ -651,7 +651,11 @@ XenosTranslation Translator::Run()
     h += "    [loop] do\n    {\n";
     h += body_;
     h += "    } while (false);\n";
-    if (!ps_) h += "    xe_pos.xyz = xe_pos.xyz * xe_ndc_scale.xyz + xe_ndc_offset.xyz * xe_pos.w;\n";
+    if (!ps_) h += "    // PA_CL_VTE_CNTL bits 10 / 8 / 9 (as Xenia): W given as 1/W, XY and Z already divided by W\n"
+                   "    if ((xe_flags.z & 1u) == 0u) xe_pos.w = 1.0 / xe_pos.w;\n"
+                   "    if (xe_flags.z & 2u) xe_pos.xy *= xe_pos.w;\n"
+                   "    if (xe_flags.z & 4u) xe_pos.z *= xe_pos.w;\n"
+                   "    xe_pos.xyz = xe_pos.xyz * xe_ndc_scale.xyz + xe_ndc_offset.xyz * xe_pos.w;\n";
     else h += "    // the render target's range (as the Xbox stores it): fixed-point targets hold 0..1, 7e3 float targets 0..31.875\n"
               "    if (xe_flags.y & 2u) xe_color[0] = saturate(xe_color[0]);\n"
               "    else if (xe_flags.y & 4u) xe_color[0] = clamp(xe_color[0], 0.0, float4(31.875, 31.875, 31.875, 1.0));\n"
