@@ -36,6 +36,7 @@ uint64_t g_traceShader = 0;   // --trace-shader HASH (with --pixel-log)
 std::vector<uint64_t> g_logTexShaders;   // --log-textures h1,h2
 std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
 uint32_t g_dumpFrame = 0;
+uint32_t g_pixFrames = 1;   // --pixel-frames N: pixel-log N consecutive frames (colour/depth only)
 uint32_t g_pixFrame = 0; int g_pixX = 0, g_pixY = 0, g_pixX2 = -1, g_pixY2 = -1;   // second pixel optional   // --pixel-log FRAME,X,Y: every draw's effect on one screen pixel   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
 
 namespace {
@@ -827,10 +828,12 @@ float Float20e4ToFloat(uint32_t v)
 // A resolve (RB_MODECONTROL copy mode): copy the source surface into an image for the guest destination
 // address (RB_COPY_DEST_BASE), which later texture fetches of that address use; then apply the requested
 // colour / depth clears to the source surface.
+static bool PixLogFrame() { return g_pixFrame && g.frameNumber >= g_pixFrame && g.frameNumber < g_pixFrame + g_pixFrames; }
+
 void Resolve(const uint32_t* regs)
 {
     uint32_t copyCtl = regs[0x2318];
-    if (g_pixFrame && g.frameNumber == g_pixFrame && g.pix.size() < 8192)
+    if (PixLogFrame() && g.pix.size() < 8192)
         g.pix.push_back(State::PixEntry{ g.draws, 0, 0, regs[0x2001] & 0x1FFF, regs[0x2000], copyCtl, regs[0x2002], 0, 0, -1, -1, true, regs[0x2319], kColorFormat });
     if (g_dumpFrame && g.frameNumber == g_dumpFrame)
         Log("  [dump] resolve: copy control %08X colour base %X depth base %X surface %08X dest base %08X clear colour %08X depth %08X\n",
@@ -1516,7 +1519,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
             }
         }
     }
-    if (g_pixFrame && g.frameNumber == g_pixFrame) PixelLogCopy(regs, ct, dt, vsCode.hash, psCode.hash, false);
+    if (PixLogFrame()) PixelLogCopy(regs, ct, dt, vsCode.hash, psCode.hash, false);
     if (g_pixFrame && g.frameNumber == g_pixFrame)
         for (uint64_t h : g_logTexShaders)
             if (h == psCode.hash)
@@ -1597,7 +1600,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     if (FAILED(hr)) { Fail("Present", hr); return; }
     fr.fenceValue = ++g.fenceCounter;
     g.queue->Signal(g.fence, fr.fenceValue);
-    if (g_pixFrame && g.frameNumber == g_pixFrame && g.pixReadback)
+    if (PixLogFrame() && g.pixReadback)
     {
         g.fence->SetEventOnCompletion(fr.fenceValue, g.fenceEvent);
         WaitForSingleObject(g.fenceEvent, 5000);
@@ -1606,7 +1609,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         {
             for (int pixIndex = 0; pixIndex < (g_pixX2 >= 0 ? 2 : 1); pixIndex++)
             {
-            Log(">> pixel log: frame %u, screen pixel (%d, %d), %zu draws / resolves; showing the ones that changed it\n", g_pixFrame,
+            Log(">> pixel log: frame %u, screen pixel (%d, %d), %zu draws / resolves; showing the ones that changed it\n", g.frameNumber,
                 pixIndex ? g_pixX2 : g_pixX, pixIndex ? g_pixY2 : g_pixY, g.pix.size());
             std::unordered_map<uint64_t, uint64_t> last;   // (target base, surface) -> last value
             for (size_t k = 0; k < g.pix.size(); k++)

@@ -387,6 +387,7 @@ int main(int argc, char** argv)
             int n = sscanf(argv[++i], "%u,%d,%d,%d,%d", &f, &x, &y, &x2, &y2);
             if (n >= 3) { g_pixFrame = f; g_pixX = x; g_pixY = y; if (n == 5) { g_pixX2 = x2; g_pixY2 = y2; } Log("pixel log: frame %u pixel (%d, %d)%s\n", f, x, y, n == 5 ? " and a second pixel" : ""); }
         }
+        else if (a == "--pixel-frames" && i + 1 < argc) { extern uint32_t g_pixFrames; g_pixFrames = (uint32_t)atoi(argv[++i]); if (g_pixFrames < 1) g_pixFrames = 1; Log("pixel log: %u consecutive frames\n", g_pixFrames); }
         else if (a == "--probe-shader" && i + 1 < argc)
         {
             extern std::vector<std::pair<uint64_t, uint32_t>> g_probeShaders;

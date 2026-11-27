@@ -554,3 +554,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Workaround (one fix run, as the rules say): after a rectangle draw with the game's clear shader (VS 14432978) and
   depth ALWAYS + write, also ClearDepthStencilView over its scissor to the rectangle's z (read from its vertices,
   mapped through the viewport z). Logs ">> renderer: rectangle depth clear". Replace with the real fix once found.
+- RESULT (2026-11-27): both tiles now render; the right tile shows the alley buildings and sky. Player Creation's
+  whole screen draws. Next on Player Creation: floor flicker (right side, behind the character).
+- Added `--pixel-frames N` (with --pixel-log): log the pixel's colour/depth history for N consecutive frames in one
+  run (probes and trace still only for the first frame), so a flicker shows up as a frame-to-frame difference.
