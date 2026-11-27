@@ -22,6 +22,7 @@
 #include <vector>
 #include <utility>
 #include <set>
+#include <atomic>
 #include <map>
 #include <chrono>
 #include "runtime.h"
@@ -870,6 +871,9 @@ float Float20e4ToFloat(uint32_t v)
 // A resolve (RB_MODECONTROL copy mode): copy the source surface into an image for the guest destination
 // address (RB_COPY_DEST_BASE), which later texture fetches of that address use; then apply the requested
 // colour / depth clears to the source surface.
+// F9 in the game window: pixel-log the screen pixel under the mouse for the next 6 frames (set from the window thread)
+static std::atomic<int> g_pixRequestX{-1}, g_pixRequestY{-1};
+void RequestPixelLog(int x, int y) { g_pixRequestY = y; g_pixRequestX = x; }
 static bool PixLogFrame() { return g_pixFrame && g.frameNumber >= g_pixFrame && g.frameNumber < g_pixFrame + g_pixFrames; }
 
 void Resolve(const uint32_t* regs)
@@ -1711,6 +1715,12 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     // next frame: wait until the GPU has finished with its buffers
     g.frame = (g.frame + 1) % kFrames;
     g.frameNumber++;
+    if (int rx = g_pixRequestX.exchange(-1); rx >= 0 && g.pix.empty() && g.probes.empty())
+    {
+        g_pixX = rx; g_pixY = g_pixRequestY; g_pixX2 = -1; g_pixY2 = -1;
+        g_pixFrame = g.frameNumber + 1; g_pixFrames = 6;
+        Log(">> pixel log requested (F9) at screen pixel (%d, %d): frames %u-%u\n", g_pixX, g_pixY, g_pixFrame, g_pixFrame + 5);
+    }
     auto& nf = g.frames[g.frame];
     if (g.fence->GetCompletedValue() < nf.fenceValue)
     {

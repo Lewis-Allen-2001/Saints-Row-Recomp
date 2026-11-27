@@ -270,6 +270,17 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (!g_mouseCaptured) SetMouseCapture(hwnd, true);
         return 0;
     case WM_SYSKEYDOWN: case WM_KEYDOWN:
+        if (wp == VK_F9 && !(lp & (1 << 30)))   // F9: log every draw at the pixel under the mouse (diagnostics)
+        {
+            POINT pt; GetCursorPos(&pt); ScreenToClient(hwnd, &pt);
+            RECT rc; GetClientRect(hwnd, &rc);
+            if (rc.right > 0 && rc.bottom > 0 && pt.x >= 0 && pt.y >= 0 && pt.x < rc.right && pt.y < rc.bottom)
+            {
+                extern void RequestPixelLog(int x, int y);
+                RequestPixelLog(pt.x * 1280 / rc.right, pt.y * 720 / rc.bottom);
+            }
+            return 0;
+        }
         if (wp == VK_MENU && g_mouseCaptured) { SetMouseCapture(hwnd, false); return 0; }
         if (msg == WM_SYSKEYDOWN && wp != VK_F4) return 0;   // keep Alt / F10 from opening the window menu
         break;

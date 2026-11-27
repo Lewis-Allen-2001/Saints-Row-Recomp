@@ -608,3 +608,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix: upload buffer 256 MB per frame; a vertex range inside a buffer already copied this frame (meshes sharing one
   vertex pool) reuses that copy. "renderer time:" now also prints the most upload space one frame used.
 - Also seen: "more than 64 different sampler tables in one frame" in the cutscene (sampler heap limit) - open.
+- Run 2026-11-27 21:59 (256 MB upload): no more "buffer full" skips (peak 55 MB/frame). Choppiness = the remaining
+  first-time shader compiles (23, up to 1.4 s each; now cached). Flicker remains: the user says it is the pale skin
+  showing over the blue sleeves (screenshot: arms of the gang members). Cause unknown - not guessing.
+- New tool: F9 in the game window pixel-logs the pixel under the mouse for the next 6 frames (every draw's colour /
+  depth there, plus probes on the first). Lets the user point at a flickering spot during a cutscene.
