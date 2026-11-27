@@ -136,7 +136,12 @@ struct State
     // --trace-shader: every result of one pixel shader at the pixel-log pixel, per draw (u0)
     ID3D12Resource* traceBuf = nullptr; ID3D12Resource* traceZero = nullptr; ID3D12Resource* traceReadback = nullptr;
     std::vector<uint64_t> traceDraws;   // draw numbers, slot = index
-    bool traceCopyPending = false;
+    // --pixel-log probes: per draw over the logged pixel, an occlusion query with depth/stencil off (does it cover the
+    // pixel?) and one with the real depth/stencil tests but no writes (does it pass there?)
+    ID3D12QueryHeap* probeHeap = nullptr; ID3D12Resource* probeReadback = nullptr;
+    struct Probe { uint64_t draw, vs, ps; uint32_t depthCtl, stencil; };
+    std::vector<Probe> probes;
+    bool traceCopyPending = false, probeCopyPending = false;
     std::vector<PixEntry> pix;
 } g;
 
@@ -1428,6 +1433,44 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     g.list->IASetPrimitiveTopology(topo);
     D3D12_INDEX_BUFFER_VIEW ibv{ fr.gpu + ibOff, (UINT)(idx.size() * 4), DXGI_FORMAT_R32_UINT };
     g.list->IASetIndexBuffer(&ibv);
+    if (g_pixFrame && g.frameNumber == g_pixFrame && g.probes.size() < 4000)
+    {
+        int pwx = 0, pwy = 0;
+        if ((regs[0x2205] >> 16) & 1) WindowOffset(regs, pwx, pwy);
+        int px = (g_pixX2 >= 0 ? g_pixX2 : g_pixX) + pwx, py = (g_pixX2 >= 0 ? g_pixY2 : g_pixY) + pwy;
+        if (px >= sc.left && px < sc.right && py >= sc.top && py < sc.bottom)
+        {
+            if (!g.probeHeap)
+            {
+                D3D12_QUERY_HEAP_DESC qd{}; qd.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION; qd.Count = 8000;
+                g.dev->CreateQueryHeap(&qd, IID_PPV_ARGS(&g.probeHeap));
+                D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
+                D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 8000 * 8; bd.Height = 1;
+                bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                g.dev->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g.probeReadback));
+            }
+            ID3D12PipelineState* cover = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], 0, 0, cull, 0, ct->fmt, 0, 0.0f);
+            ID3D12PipelineState* test = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200] & ~4u, 0, cull,
+                                               regs[0x210D] & 0x0000FFFFu, ct->fmt, depthBias, slopeBias);
+            if (g.probeHeap && g.probeReadback && cover && test)
+            {
+                UINT q = (UINT)g.probes.size() * 2;
+                D3D12_RECT one{ px, py, px + 1, py + 1 };
+                g.list->RSSetScissorRects(1, &one);
+                g.list->SetPipelineState(cover);
+                g.list->BeginQuery(g.probeHeap, D3D12_QUERY_TYPE_OCCLUSION, q);
+                g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
+                g.list->EndQuery(g.probeHeap, D3D12_QUERY_TYPE_OCCLUSION, q);
+                g.list->SetPipelineState(test);
+                g.list->BeginQuery(g.probeHeap, D3D12_QUERY_TYPE_OCCLUSION, q + 1);
+                g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
+                g.list->EndQuery(g.probeHeap, D3D12_QUERY_TYPE_OCCLUSION, q + 1);
+                g.list->SetPipelineState(pso);
+                g.list->RSSetScissorRects(1, &sc);
+                g.probes.push_back({ g.draws, vsCode.hash, psCode.hash, regs[0x2200], regs[0x210D] });
+            }
+        }
+    }
     g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
     if (g_pixFrame && g.frameNumber == g_pixFrame) PixelLogCopy(regs, ct, dt, vsCode.hash, psCode.hash, false);
     if (g_pixFrame && g.frameNumber == g_pixFrame)
@@ -1556,6 +1599,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         }
         g.pix.clear();
     }
+    if (g_pixFrame && g.frameNumber == g_pixFrame && !g.probes.empty()) g.probeCopyPending = true;
     if (g_pixFrame && g.frameNumber == g_pixFrame && g.traceBuf && !g.traceDraws.empty())
     {
         // copy the trace out (the frame's list is already submitted: use the next frame's list after the wait below)
@@ -1576,6 +1620,32 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     nf.tempUploads.clear();
     nf.alloc->Reset();
     g.list->Reset(nf.alloc, nullptr);
+    if (g.probeCopyPending)
+    {
+        g.probeCopyPending = false;
+        g.list->ResolveQueryData(g.probeHeap, D3D12_QUERY_TYPE_OCCLUSION, 0, (UINT)g.probes.size() * 2, g.probeReadback, 0);
+        g.list->Close();
+        ID3D12CommandList* l2[] = { g.list };
+        g.queue->ExecuteCommandLists(1, l2);
+        UINT64 fv = ++g.fenceCounter; g.queue->Signal(g.fence, fv);
+        g.fence->SetEventOnCompletion(fv, g.fenceEvent); WaitForSingleObject(g.fenceEvent, 5000);
+        nf.alloc->Reset(); g.list->Reset(nf.alloc, nullptr);
+        uint64_t* q = nullptr; D3D12_RANGE all{ 0, g.probes.size() * 16 };
+        if (SUCCEEDED(g.probeReadback->Map(0, &all, (void**)&q)))
+        {
+            Log(">> pixel probes at screen pixel (%d, %d), frame %u: draws that cover it (depth/stencil off) and whether they pass the real tests\n",
+                g_pixX2 >= 0 ? g_pixX2 : g_pixX, g_pixX2 >= 0 ? g_pixY2 : g_pixY, g_pixFrame);
+            for (size_t k = 0; k < g.probes.size(); k++)
+            {
+                if (!q[2 * k]) continue;
+                auto& p = g.probes[k];
+                Log("   #%llu vs %016llX ps %016llX depthctl %08X stencil %08X: covers, %s\n", (unsigned long long)p.draw,
+                    (unsigned long long)p.vs, (unsigned long long)p.ps, p.depthCtl, p.stencil, q[2 * k + 1] ? "passes" : "REJECTED by depth/stencil");
+            }
+            D3D12_RANGE none{ 0, 0 }; g.probeReadback->Unmap(0, &none);
+        }
+        g.probes.clear();
+    }
     if (g.traceCopyPending)
     {
         g.traceCopyPending = false;

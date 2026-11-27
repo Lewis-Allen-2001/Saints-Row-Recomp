@@ -503,3 +503,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   missing - the brick building on the left ends exactly at the tile boundary. Checked against Xenia: tile predication
   (SET_BIN_MASK/SELECT, predicated packets), EVENT_WRITE_EXT and _ZPD handling all match. Next: --dump-draws now logs
   each draw's window offset, scissor and viewport, to compare the two tiles' draw lists.
+- Pixel log, left brick (594,193) vs right sky (1044,193): left gets a distant building (4003005534 / A2BA2FBD, depth
+  0.0036) which writes stencil 1, so the sky (stencil EQUAL 0) skips it. Right: no building draw ever changes the pixel,
+  so stencil stays 0 and the sky fills it. Both tiles receive the same draws with correct window offsets/scissors.
+- Added pixel probes (with --pixel-log; uses the second pixel): for each draw whose scissor contains the pixel, two
+  1-pixel occlusion queries - depth/stencil off (does the geometry cover the pixel?) and the real tests without writes
+  (does it pass?). Tells "not covering" from "rejected" for the missing building.
