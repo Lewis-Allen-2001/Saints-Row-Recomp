@@ -530,3 +530,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   there, then compare with Xenia's handling of rect-list clears / depth-only (mode 5) draws.
   (2) floor flicker (mips ruled out) - pixel-log a floor pixel on two consecutive frames.
   (3) audit list in PLAN.md (cube/3D textures, more formats, two-sided stencil ref).
+
+### 2026-11-27 evening - right tile buildings: ROOT CAUSE
+- Pixel log of the shared EDRAM spot (screen 244 in tile 1 = screen 1044 in tile 2): in tile 1 a far building writes
+  depth 0.0062678; the clear before tile 2 (ALWAYS + write) leaves 0.0062678 - i.e. the game's clear value IS that
+  depth (its "far" value), not 0. In tile 2 the same building, at the same depth, then fails GEQUAL by a hair.
+- On the Xbox depth is stored as 20e4 float (RB_DEPTH_INFO bit 16 = 1 here, depth info 0x00010398): both values round
+  to the same 20e4 number, so GEQUAL passes. Our D32_FLOAT keeps the tiny difference.
+- Fix (Xenia's float24 "rounding" mode): every pixel shader now outputs SV_Depth, rounded to 20e4 and back
+  (XeFloat32To20e4 + XeFloat20e4To32, round to nearest even) when the depth target is float24 (xe_flags.w).
+  Cost: early depth test is off for all draws (optimise later, e.g. only for float24 targets / conservative depth).

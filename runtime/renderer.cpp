@@ -1298,7 +1298,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
                          | ((rtFormat == 3 || rtFormat == 12) ? 4u : 0u) | ((rtFormat == 4 || rtFormat == 5) ? 8u : 0u);   // bit 3: 16-bit fixed -32..32
         // xe_flags.z: PA_CL_VTE_CNTL vtx_w0_fmt (bit 10) -> 1, vtx_xy_fmt (bit 8) -> 2, vtx_z_fmt (bit 9) -> 4
         uint32_t vteFlags = ((vte >> 10) & 1) | (((vte >> 8) & 1) << 1) | (((vte >> 9) & 1) << 2);
-        uint32_t flags[4] = { (colorCtl & 7) | (((colorCtl >> 3) & 1) << 3), rtFlags, vteFlags, 0 };
+        uint32_t flags[4] = { (colorCtl & 7) | (((colorCtl >> 3) & 1) << 3), rtFlags, vteFlags, (regs[0x2002] >> 16) & 1 };   // w: float24 depth
         memcpy(&sys[8], flags, 16);
         sys[12] = RegF(regs, 0x210E);                                // RB_ALPHA_REF
         memcpy(fr.cpu + cSys, sys, sizeof(sys));

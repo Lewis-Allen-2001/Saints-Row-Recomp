@@ -614,6 +614,17 @@ XenosTranslation Translator::Run()
     for (const Cf& cf : cfs) EmitExec(cf);
 
     std::string h = kPrologue;
+    if (ps_)
+        h += "// 32-bit float -> 20e4 (round to nearest even) -> 32-bit float, from Xenia's XeFloat32To20e4 / XeFloat20e4To32\n"
+             "float XeF24Round(float z) {\n"
+             "    uint f = asuint(z); f = min(f <= 0x7FFFFFFFu ? f : 0u, 0x3FFFFFF8u);\n"
+             "    uint den = ((f & 0x7FFFFFu) | 0x800000u) >> min(113u - (f >> 23u), 24u);\n"
+             "    uint f24 = f < 0x38800000u ? den : f + 0xC8000000u;\n"
+             "    f24 += 3u + ((f24 >> 3u) & 1u); f24 = (f24 >> 3u) & 0xFFFFFFu;\n"
+             "    uint m = f24 & 0xFFFFFu, e = f24 >> 20u;\n"
+             "    if (e == 0u) return (float)m * 5.8207660913467407e-11;   // denormal: m * 2^-34\n"
+             "    return asfloat(((e + 112u) << 23u) | (m << 3u));\n"
+             "}\n";
     if (opt_.trace && ps_)
         h += "RWByteAddressBuffer xe_trace_buf : register(u4);   // u0-u3 share slots with the 4 colour outputs in SM5\nstatic float2 xe_tpos;\n"
              "void XeTrace(uint id, float4 v) { if (xe_trace.w != 0u && all(uint2(xe_tpos) == xe_trace.xy)) {\n"
@@ -640,11 +651,11 @@ XenosTranslation Translator::Run()
     else
     {
         h += "\nvoid main(float4 xe_fragpos : SV_Position, float4 xe_i[16] : TEXCOORD0, out float4 xe_color[4] : SV_Target0";
-        h += out_.writesDepth ? ", out float xe_depth : SV_Depth)\n{\n" : ")\n{\n";
+        h += ", out float xe_depth : SV_Depth)\n{\n";   // always: float24 depth is rounded per pixel (see the epilogue)
         h += "    float4 r[128]; [unroll] for (int ri = 0; ri < 128; ri++) r[ri] = 0.0;\n";
         h += "    [unroll] for (int ii = 0; ii < 16; ii++) r[ii] = xe_i[ii];   // interpolators arrive in r0..r15\n";
         h += "    [unroll] for (int ci = 0; ci < 4; ci++) xe_color[ci] = 0.0;\n";
-        if (out_.writesDepth) h += "    xe_depth = xe_fragpos.z;\n";
+        h += "    xe_depth = xe_fragpos.z;\n";
         if (opt_.trace) h += "    xe_tpos = xe_fragpos.xy;\n";
     }
     h += "    float ps = 0.0; bool p0 = false; int a0 = 0; int aL = 0;\n";
@@ -657,6 +668,9 @@ XenosTranslation Translator::Run()
                    "    if (xe_flags.z & 4u) xe_pos.z *= xe_pos.w;\n"
                    "    xe_pos.xyz = xe_pos.xyz * xe_ndc_scale.xyz + xe_ndc_offset.xyz * xe_pos.w;\n";
     else h += "    // the render target's range (as the Xbox stores it): fixed-point targets hold 0..1, 7e3 float targets 0..31.875\n"
+              "    // the Xbox stores depth as 20e4 float (RB_DEPTH_INFO bit 16): round to it, as Xenia's rounding mode, so values\n"
+              "    // that are equal on the Xbox stay equal here (the far buildings were failing GEQUAL by a hair against the clear)\n"
+              "    if (xe_flags.w & 1u) xe_depth = XeF24Round(xe_depth);\n"
               "    if (xe_flags.y & 2u) xe_color[0] = saturate(xe_color[0]);\n"
               "    else if (xe_flags.y & 4u) xe_color[0] = clamp(xe_color[0], 0.0, float4(31.875, 31.875, 31.875, 1.0));\n"
               "    else if (xe_flags.y & 8u) xe_color[0] = clamp(xe_color[0], -32.0, 32.0);\n"
