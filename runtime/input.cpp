@@ -2,6 +2,7 @@
 // player 1 while the game window has focus. The game only understands a pad, so keys, mouse buttons and the wheel are
 // bound to pad buttons, and mouse movement drives the right stick. Bindings live in keybinds.ini next to the exe
 // (written with the defaults on first run; edit and restart). Click in the window to capture the mouse, Alt releases it.
+#define _CRT_SECURE_NO_WARNINGS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <vector>

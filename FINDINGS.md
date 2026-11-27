@@ -575,3 +575,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   the 120 s limit then ended the run during the post-Begin-Game load (the "black screen then closed"). The XMA dumps
   are all from before the cutscene, so the audio theory is still unchecked. Fix to the test tool: an auto press now
   starts at the first pad read at or after its time, so presses are no longer lost during loading.
+- Run 2026-11-27 21:20 (240 s, user pressed Begin Game): the intro cutscene LOADS and renders (character close-up,
+  street, telegraph pole). So it was never an audio hang - just very slow. Watchdog GPU progress shows long stretches
+  where the GPU fence does not move (e.g. 20-35 s, 45-65 s, 105-155 s); start-up is also slow (A press at 14 s was only
+  read at ~65 s). Runs before the XMA-dump commit were fast (3900 frames / 160 s); both runs with it were slow.
+  Fix run: XMA dump removed from the watchdog (its question is answered). If speed returns, the dump was the cause.
+- Cutscene look: hair and eyebrow edges are hard and jagged (alpha test). The 360 likely uses alpha-to-coverage for
+  these; check RB_COLORCONTROL alpha-to-mask later.
