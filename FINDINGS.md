@@ -588,3 +588,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix: compiled shaders are cached on disk (runtime\build\shadercache\<HLSL hash>.dxbc), so each is compiled once ever.
   Also logged: any shader compile or pipeline creation over 250 ms, and every 300 frames the total compile / pipeline
   time ("renderer time:"). The first run after this fills the cache; the second run shows the gain.
+- Run 2026-11-27 21:39 (second run with the shader cache): FAST - 13800 frames in 240 s, GPU fence moving steadily,
+  only 2 shaders compiled (1.2 s), 146 from the cache. The shader cache fixed the slowness.
+- But now the intro cutscene does NOT load: after Begin Game, cs_tss_intro / misc2 / morph_stream are read, then no
+  more file activity; the loading screen keeps rendering at full speed for 3+ minutes; all workers idle in waits.
+  The same happened in the fast 21:08 run, while the slow 21:20 run DID reach the cutscene -> looks timing-related.
+- Diagnostic 1 of 2: the watchdog now lists, every 20 s, which Xbox calls each thread made (top 6), to see what the
+  main loop polls while stuck on the loading screen.

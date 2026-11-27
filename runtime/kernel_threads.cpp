@@ -48,6 +48,7 @@ static void SyncGuest(KObject* o) { if (o->guestObj) ST32(o->guestObj + 4, (uint
 std::atomic<bool> g_traceSync{false};
 static std::atomic<int> g_traceLines{0};
 static thread_local uint32_t t_threadId = 0;
+uint32_t GuestThreadId() { return t_threadId; }
 static const char* KindName(KObject* o)
 {
     if (!o) return "unknown";
@@ -561,6 +562,7 @@ void StartWatchdog()
             }
             std::lock_guard<std::mutex> lk(g_tiMutex);
             Log("-- watchdog %ds: %zu guest threads\n", tick * 5, g_threads.size());
+            { extern void DumpImportCounts(int); if (tick % 4 == 0) DumpImportCounts(20); }
             for (auto* t : g_threads)
             {
                 std::string where;

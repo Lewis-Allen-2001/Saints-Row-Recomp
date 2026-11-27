@@ -6,6 +6,8 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <map>
+#include <algorithm>
 #include "runtime.h"
 #include "memory.h"
 
@@ -15,11 +17,43 @@
 static void FillVideoMode(uint32_t p);
 static const uint32_t STATUS_SUCCESS = 0, STATUS_NOT_FOUND = 0xC0000034, STATUS_UNSUCCESSFUL = 0xC0000001;
 
+static std::mutex g_importStatsMutex;
+static std::unordered_map<uint64_t, uint32_t> g_importStats;          // (thread id << 48 ^ name pointer) -> calls
+static std::unordered_map<uint64_t, const char*> g_importNames;
+// Watchdog: which Xbox calls each thread made since the last report (top 6 per thread)
+void DumpImportCounts(int seconds)
+{
+    std::unordered_map<uint64_t, uint32_t> stats; std::unordered_map<uint64_t, const char*> names;
+    { std::lock_guard<std::mutex> lk(g_importStatsMutex); stats.swap(g_importStats); names = g_importNames; }
+    std::map<uint32_t, std::vector<std::pair<uint32_t, const char*>>> byThread;
+    for (auto& [k, c] : stats)
+    {
+        uint32_t tid = (uint32_t)(k >> 48);
+        uint64_t namePtr = k ^ ((uint64_t)tid << 48);
+        auto it = names.find(namePtr);
+        byThread[tid].push_back({ c, it != names.end() ? it->second : "?" });
+    }
+    Log("-- Xbox calls per thread in the last %d s:\n", seconds);
+    for (auto& [tid, v] : byThread)
+    {
+        std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.first > b.first; });
+        std::string line;
+        for (size_t i = 0; i < v.size() && i < 6; i++) line += " " + std::string(v[i].second) + " x" + std::to_string(v[i].first);
+        Log("--   thread %u:%s\n", tid, line.c_str());
+    }
+}
+
 void LogImport(const char* name, PPCContext& ctx, bool implemented)
 {
     static std::mutex m; static std::unordered_map<std::string, int> counts;
     int n;
     { std::lock_guard<std::mutex> lk(m); n = ++counts[name]; }
+    {   // per-thread call counts for the watchdog (what is each thread busy calling?)
+        extern uint32_t GuestThreadId();
+        std::lock_guard<std::mutex> lk(g_importStatsMutex);
+        g_importStats[((uint64_t)GuestThreadId() << 48) ^ (uint64_t)(uintptr_t)name]++;
+        g_importNames[(uint64_t)(uintptr_t)name] = name;
+    }
     if (n <= 3)
         Log("%s %s(r3=%08X r4=%08X r5=%08X r6=%08X)%s\n", implemented ? "  " : "??", name,
             ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, n == 3 ? "  [further calls not shown]" : "");
