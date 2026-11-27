@@ -385,3 +385,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   optimiser-fallback shaders (compile fine without the optimiser), nothing new broken.
 - Both the eye shader (4EA14A41) and eyebrow shader (448FC2F7) end with colour = (r1 + r0.yzw or r2) * (1 - fog) + fog * c6.
   Extended `--probe-shader HASH:rN` to show register N just before the colour output, to see which term is wrong.
+
+### 2026-11-27 - ROOT CAUSE of black eyes / white eyebrows (found by comparing our decoder with Xenia's)
+- Checked our ALU source/swizzle/negate/abs/relative decoding, scalar operand selection (a = W, b = X or Z, const-temp
+  ops 42-47), all vector and scalar opcode numbers, and the exec/cexec field layout against Xenia ucode.h: all match.
+- MISMATCH: control-flow opcodes 13/14 (kCondExecPredClean / ...End). Xenia: these are cexec on a BOOL CONSTANT (same
+  layout as 3/4). We emitted `if (p0 == cond)`, and since these shaders never set p0, every such block was skipped -
+  whole lighting / shadow sections of the character shaders (the "if (p0 == true)" blocks seen in 448FC2F7 / 4EA14A41).
+- Fix: 13/14 now use XeBool(boolAddr) like 3/4. Eye shader: 7 bool-conditional blocks, 0 predicate blocks.

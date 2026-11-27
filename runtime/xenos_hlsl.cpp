@@ -93,7 +93,9 @@ void Translator::EmitExec(const Cf& cf)
     // Conditions: cexec(e) on a bool constant, cexecp(e)/cexecpc(e) on the predicate.
     bool conditional = cf.op != 1 && cf.op != 2;
     bool endsProgram = cf.op == 2 || cf.op == 4 || cf.op == 6 || cf.op == 14;
-    if (cf.op == 3 || cf.op == 4)
+    // 13/14 (Xenia's kCondExecPredClean) are cexec on a BOOL CONSTANT, not on the predicate (see Xenia ucode.h);
+    // treating them as predicated skipped whole lighting / shadow sections in the character shaders.
+    if (cf.op == 3 || cf.op == 4 || cf.op == 13 || cf.op == 14)
         Line(Fmt("if (XeBool(%u) == %s) {", cf.boolAddr, cf.cond ? "true" : "false"));
     else if (conditional)
         Line(Fmt("if (p0 == %s) {", cf.cond ? "true" : "false"));
