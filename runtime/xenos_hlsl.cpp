@@ -47,7 +47,7 @@ private:
     void EmitExec(const Cf& cf);
     void EmitAlu(const uint32_t* i);
     void EmitVertexFetch(const uint32_t* i);
-    void EmitTextureFetch(const uint32_t* i);
+    void EmitTextureFetch(const uint32_t* i, bool weights = false);
     std::string AluSrc(const uint32_t* i, int n);                 // src n (1..3) as float4 expression
     std::string ConstIndex(uint32_t reg, bool addressed, bool a0rel);
     std::string ConstRead(uint32_t reg, bool addressed, bool a0rel);
@@ -109,6 +109,7 @@ void Translator::EmitExec(const Cf& cf)
             uint32_t fop = ins[0] & 0x1F;
             if (fop == 0) EmitVertexFetch(ins);
             else if (fop == 1) EmitTextureFetch(ins);
+            else if (fop == 19) EmitTextureFetch(ins, true);          // getWeights: bilinear lerp factors (shadow PCF)
             else Line(Fmt("// fetch opcode %u (texture LOD/gradient query) not translated", fop));
         }
         else EmitAlu(ins);
@@ -416,7 +417,7 @@ void Translator::EmitVertexFetch(const uint32_t* i)
     if (predicated) { indent_--; Line("}"); }
 }
 
-void Translator::EmitTextureFetch(const uint32_t* i)
+void Translator::EmitTextureFetch(const uint32_t* i, bool weights)
 {
     uint32_t w0 = i[0], w1 = i[1], w2 = i[2];
     uint32_t src = (w0 >> 5) & 0x3F, dst = (w0 >> 12) & 0x3F;
@@ -441,10 +442,24 @@ void Translator::EmitTextureFetch(const uint32_t* i)
     switch (dim)
     {
     case 0: case 1:
-        if (denorm) Line(Fmt("{ float tw, th; xe_tex%u.GetDimensions(tw, th); tc.xy /= float2(tw, th); }", slot));
+    {
+        // per-instruction texel offsets (word 2 bits 16-20 / 21-25, signed, in half texels), as Xenia
+        float ox = (float)(int32_t(w2 << 11) >> 27) * 0.5f, oy = (float)(int32_t(w2 << 6) >> 27) * 0.5f;
+        if (dim == 0) oy = 0.0f;
+        Line(Fmt("float tw, th; xe_tex%u.GetDimensions(tw, th);", slot));
+        if (weights)
+        {
+            // getWeights: fractional position between texel centres = the bilinear lerp factors (z, w = 0)
+            Line(Fmt("float2 u = %s + float2(%.1f, %.1f) - 0.5;", denorm ? "tc.xy" : "tc.xy * float2(tw, th)", ox, oy));
+            Line("float4 f = float4(frac(u), 0.0, 0.0);");
+            break;
+        }
+        if (denorm) Line(Fmt("tc.xy = (tc.xy + float2(%.1f, %.1f)) / float2(tw, th);", ox, oy));
+        else if (ox != 0.0f || oy != 0.0f) Line(Fmt("tc.xy += float2(%.1f, %.1f) / float2(tw, th);", ox, oy));
         Line(Fmt("float4 f = xe_tex%u.%s(xe_samp%u, tc.xy%s);", slot, sample, slot, lod));
         Line(Fmt("f = XeTexSign(f, %uu);", slot));
         break;
+    }
     case 2:
         Line(Fmt("float4 f = xe_tex3d%u.%s(xe_samp%u, tc%s);", slot, sample, slot, lod));
         Line(Fmt("f = XeTexSign(f, %uu);", slot));

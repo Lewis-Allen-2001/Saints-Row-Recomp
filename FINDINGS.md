@@ -374,3 +374,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   translate -> the floor flicker. To fix later.
 - Added `--probe-shader HASH:N` (output the Nth texture fetch's raw result) to check whether the eye / eyebrow
   textures themselves come out right.
+- Probe run: raw eye texture (4EA14A41 fetch 1) looks like a proper eye -> the texture is fine, the shader maths blacks
+  it out. Eyebrow shader's tex0 comes out yellow-green (looks like a mask / normal-type texture, not a colour map).
+- Translator: texture fetches now apply their per-instruction texel offsets (word 2 bits 16-20 / 21-25, half texels),
+  and fetch opcode 19 (getWeights) returns frac(coord * size + offset - 0.5) like Xenia. The shadow code's 4 taps now
+  land on 4 different texels and get real bilinear weights (expected: floor flicker gone, maybe eyes no longer shadowed).
+- Right-hand side of the screen: the game draws the screen in 2 tiles (EDRAM too small); a vertical seam and the right
+  tile looking washed out mean some pass is only reaching the left tile. To investigate after the face.
