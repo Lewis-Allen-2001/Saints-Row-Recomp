@@ -717,3 +717,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   context's number as (physical address / 64) & 0xFFFF without subtracting the array base (0x163D1000). So the
   hardware's array sits on a 4 MB boundary. Fix: allocate the context array 4 MB-aligned. Contexts are filled in
   sensibly (input/output pointers, valid bits, stereo/rate bits), so decoding should follow once kicks arrive.
+- Run 2026-11-27 23:33 (4 MB-aligned array): FIRST GAME SOUND - ambient sirens, birds, punch effects. 92 contexts
+  kicked, 12 produced sound, no FFmpeg errors. The context dumps show many sounds set up with loop_count 255
+  (loop forever, loop start/end in bits) - ambience and music - which we ignored, so they stop after one pass.
+- Next: loops (packet-accurate: after the packet holding loop_end, jump back to the packet holding loop_start,
+  count 255 = forever). Dump now lists kicked-but-silent contexts with: kicks, "no output buffer" passes, packets fed.

@@ -51,7 +51,7 @@ struct Context
     bool used = false, enabled = false, flushed = true, fedAny = false;
     int rate = 0, channels = 0;
     std::vector<int16_t> pending;                       // decoded, not yet written (host order, interleaved)
-    uint64_t kicks = 0, framesOut = 0;
+    uint64_t kicks = 0, framesOut = 0, packetsFed = 0, noOutput = 0, loops = 0;
 #ifdef SR_HAVE_FFMPEG
     AVCodecContext* av = nullptr;
     AVPacket* pkt = nullptr;
@@ -90,6 +90,10 @@ struct Data
     uint32_t InputPtr(int b) const { return d[5 + b]; }
     uint32_t OutPtr() const { return d[7]; }
     uint32_t OutRead() const { return Get(9, 0, 5); }
+    uint32_t LoopCount() const { return Get(0, 12, 8); }
+    void SetLoopCount(uint32_t v) { Set(0, 12, 8, v); }
+    uint32_t LoopStart() const { return Get(3, 0, 26); }   // bit offsets in the input buffer
+    uint32_t LoopEnd() const { return Get(4, 0, 26); }
 };
 
 void SwapInput(Data& x)
@@ -154,7 +158,7 @@ void Work(int id)
     Context& c = g_ctx[id];
     uint32_t addr = g_array + id * 64;
     Data x; x.Load(addr);
-    if (!x.OutValid() || !x.OutBlocks()) return;
+    if (!x.OutValid() || !x.OutBlocks()) { c.noOutput++; return; }
     int channels = x.Stereo() ? 2 : 1;
 #ifdef SR_HAVE_FFMPEG
     if (!OpenDecoder(c, id, kRates[x.RateIndex()], channels)) return;
@@ -216,7 +220,18 @@ void Work(int id)
             Drain(c);
         }
 #endif
-        if (idx + 1 >= packets) SwapInput(x);
+        c.packetsFed++;
+        // looping sound (XMASetLoopData): when the packet holding the loop end has been fed, go back to the packet
+        // holding the loop start. Count 255 = loop forever. (Packet-accurate only: the hardware loops on exact
+        // frames; FFmpeg resyncs on the packet jump, which may cost one frame.)
+        uint32_t ls = x.LoopStart(), le = x.LoopEnd(), lc = x.LoopCount();
+        if (lc && le > ls && le / kPacketBits == idx && ls / kPacketBits < packets)
+        {
+            if (lc != 255) x.SetLoopCount(lc - 1);
+            x.SetReadOffset(ls / kPacketBits * kPacketBits + kHeaderBits);
+            if (c.loops++ == 0) Log("   XMA: context %d loops (packets %u..%u, count %u)\n", id, ls / kPacketBits, idx, lc);
+        }
+        else if (idx + 1 >= packets) SwapInput(x);
         else x.SetReadOffset((idx + 1) * kPacketBits + kHeaderBits);
     }
     x.SetOutWrite(w / kBlockBytes);
@@ -265,7 +280,7 @@ void XmaThread()
             if (g_ctx[id].used && g_ctx[id].enabled) { g_ctx[id].enabled = false; Work(id); }
         // diagnostics: every 10 s, the non-zero decoder registers and the contexts in use (what the game wrote)
         static int s_tick = 0, s_dumps = 0;
-        if (++s_tick % 10000 == 0 && s_dumps++ < 12)
+        if (++s_tick % 10000 == 0 && s_dumps++ < 18)
         {
             std::string regs;
             for (uint32_t r = 0; r < 0x4000; r++)
@@ -275,13 +290,17 @@ void XmaThread()
                 if (regs.size() > 1200) { regs += " ..."; break; }
             }
             Log("-- XMA registers (non-zero):%s\n", regs.c_str());
-            int shown = 0;
+            int shown = 0, silent = 0, sounding = 0;
+            for (int id = 0; id < kContexts; id++)
+                if (g_ctx[id].used && g_ctx[id].kicks) (g_ctx[id].framesOut ? sounding : silent)++;
+            Log("-- XMA: %d kicked contexts in use produce sound, %d kicked ones have not yet\n", sounding, silent);
             for (int id = 0; id < kContexts && shown < 8; id++)
             {
-                if (!g_ctx[id].used) continue;
+                if (!g_ctx[id].used || !g_ctx[id].kicks || g_ctx[id].framesOut) continue;   // the silent ones
                 shown++;
-                char b[256]; int o = snprintf(b, sizeof b, "--   XMA context %d (kicks %llu, frames out %llu):", id,
-                                              (unsigned long long)g_ctx[id].kicks, (unsigned long long)g_ctx[id].framesOut);
+                char b[400]; int o = snprintf(b, sizeof b, "--   XMA context %d (kicks %llu, no output buffer %llu, packets fed %llu, frames out %llu):", id,
+                                              (unsigned long long)g_ctx[id].kicks, (unsigned long long)g_ctx[id].noOutput,
+                                              (unsigned long long)g_ctx[id].packetsFed, (unsigned long long)g_ctx[id].framesOut);
                 for (int k = 0; k < 10; k++) o += snprintf(b + o, sizeof b - o, " %08X", LD32(g_array + id * 64 + k * 4));
                 Log("%s\n", b);
             }
