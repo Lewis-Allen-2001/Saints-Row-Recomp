@@ -363,3 +363,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix 1 (this commit): depth resolves. Depth targets are now R32G8X24_TYPELESS (DSV D32_FLOAT_S8X24_UINT); a source-4
   resolve copies the depth plane to a full-size R32 scratch, then the rectangle into an R32_FLOAT image at the
   destination address. Cube maps next if the eyes are still wrong.
+- Depth resolves work (894 per 300 frames; slot 15 no longer missing). Eyes/eyebrows unchanged; user saw some flicker on
+  the floor behind the character (possibly shadow sampling). Only cube maps are still missing, and not in the head shaders.
+- Added `--highlight-shader h1,...` (pixel shader output painted magenta, green, blue, yellow, cyan, red in order) to find
+  which shader draws the eyes and eyebrows.

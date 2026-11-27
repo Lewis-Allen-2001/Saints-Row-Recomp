@@ -380,6 +380,16 @@ int main(int argc, char** argv)
         else if (a == "--no-workarounds") { g_noWorkarounds = true; Log("workarounds OFF: running the game exactly as recompiled\n"); }
         else if (a == "--autotest" && i + 1 < argc) autotestSeconds = atoi(argv[++i]);
         else if (a == "--dump-draws" && i + 1 < argc) { extern uint32_t g_dumpFrame; g_dumpFrame = (uint32_t)atoi(argv[++i]); Log("dumping the draws of frame %u\n", g_dumpFrame); }
+        else if (a == "--highlight-shader" && i + 1 < argc)
+        {
+            extern std::vector<uint64_t> g_highlightShaders;
+            std::string list = argv[++i];
+            for (size_t p = 0; p < list.size();)
+            {
+                size_t q = list.find(',', p); if (q == std::string::npos) q = list.size();
+                g_highlightShaders.push_back(strtoull(list.substr(p, q - p).c_str(), nullptr, 16)); p = q + 1;
+            }
+        }
         else if (a == "--skip-shader" && i + 1 < argc)
         {
             extern std::vector<uint64_t> g_skipShaders;

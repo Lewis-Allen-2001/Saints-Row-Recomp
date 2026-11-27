@@ -29,6 +29,7 @@
 void* GetGameWindowHandle();                                           // video.cpp
 bool DecodeTexture(const TexInfo& t, std::vector<uint32_t>& out);      // video.cpp
 
+std::vector<uint64_t> g_highlightShaders;   // --highlight-shader h1,h2: paint these pixel shaders solid colours
 std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
 uint32_t g_dumpFrame = 0;   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
 
@@ -316,6 +317,17 @@ Shader* GetShader(XeShaderCode code, bool pixel)
     if (!code.words) return nullptr;
     s.info = TranslateXenosShader(code.words->data(), (uint32_t)code.words->size(), pixel);
     if (!s.info.ok) { Log("!! renderer: shader %016llX: %s\n", (unsigned long long)code.hash, s.info.error.c_str()); return nullptr; }
+    if (pixel)
+        for (size_t i = 0; i < g_highlightShaders.size(); i++)
+            if (g_highlightShaders[i] == code.hash)
+            {
+                // --highlight-shader: paint this pixel shader's output a solid colour (keeps alpha), to find what it draws
+                static const char* kCol[6] = { "float3(1,0,1)", "float3(0,1,0)", "float3(0,0.4,1)", "float3(1,1,0)", "float3(0,1,1)", "float3(1,0,0)" };
+                size_t end = s.info.hlsl.rfind('}');
+                if (end != std::string::npos)
+                    s.info.hlsl.insert(end, std::string("    xe_color[0].rgb = ") + kCol[i % 6] + ";\n");
+                Log("highlighting pixel shader %016llX as colour %zu\n", (unsigned long long)code.hash, i + 1);
+            }
     ID3DBlob* err = nullptr;
     HRESULT hr = D3DCompile(s.info.hlsl.data(), s.info.hlsl.size(), "xenos", nullptr, nullptr, "main", pixel ? "ps_5_0" : "vs_5_0",
                             D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &s.blob, &err);
