@@ -247,7 +247,7 @@ bool Init()
         ss[i].AddressU = ss[i].AddressV = ss[i].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
         ss[i].MaxLOD = D3D12_FLOAT32_MAX; ss[i].ShaderRegister = i; ss[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     }
-    rp[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; rp[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; rp[6].Descriptor.ShaderRegister = 0;   // u0: --trace-shader
+    rp[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; rp[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; rp[6].Descriptor.ShaderRegister = 4;   // u4: --trace-shader (SM5: u0-u3 overlap the colour outputs)
     D3D12_ROOT_SIGNATURE_DESC rs{}; rs.NumParameters = 7; rs.pParameters = rp; rs.NumStaticSamplers = kStaticTextureSlots; rs.pStaticSamplers = ss;
     rs.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     ID3DBlob* rsBlob = nullptr; ID3DBlob* rsErr = nullptr;

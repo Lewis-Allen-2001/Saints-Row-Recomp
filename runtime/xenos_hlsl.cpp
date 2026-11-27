@@ -615,7 +615,7 @@ XenosTranslation Translator::Run()
 
     std::string h = kPrologue;
     if (opt_.trace && ps_)
-        h += "RWByteAddressBuffer xe_trace_buf : register(u0);\nstatic float2 xe_tpos;\n"
+        h += "RWByteAddressBuffer xe_trace_buf : register(u4);   // u0-u3 share slots with the 4 colour outputs in SM5\nstatic float2 xe_tpos;\n"
              "void XeTrace(uint id, float4 v) { if (xe_trace.w != 0u && all(uint2(xe_tpos) == xe_trace.xy)) {\n"
              "    uint o = xe_trace.z + id * 32u; xe_trace_buf.Store4(o, asuint(v)); xe_trace_buf.Store4(o + 16u, uint4(1u, 0u, 0u, 0u)); } }\n";
     if (usesRelConstBuffer_) h += ps_ ? "Buffer<float4> xe_cfloat : register(t41);   // same values as c[], for relative reads\n"
