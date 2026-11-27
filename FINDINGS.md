@@ -509,3 +509,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Added pixel probes (with --pixel-log; uses the second pixel): for each draw whose scissor contains the pixel, two
   1-pixel occlusion queries - depth/stencil off (does the geometry cover the pixel?) and the real tests without writes
   (does it pass?). Tells "not covering" from "rejected" for the missing building.
+- PROBES at the right-tile sky pixel (1044,193): the distant building draws (A18F7D66 / F18339A3, depth GEQUAL) DO cover
+  the pixel but are REJECTED by the depth test. Tile 2 starts with depth 0.0062639 at that pixel instead of the cleared
+  0. Tile 1 is cleared by a rect (8777, viewport 400+400) and reads 0.0; the clear before tile 2 is a mode-5 rect
+  (8777, window 0, viewport 640+640). Suspect: that clear's depth comes out 0.0063 on our side (viewport z mapping or
+  clipping of rect-list clears). --dump-draws now logs VTE, z scale/offset, clip control and the vertex data of rects.

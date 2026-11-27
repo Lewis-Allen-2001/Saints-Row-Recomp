@@ -1166,6 +1166,22 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
             (unsigned long long)g.draws, mode, draw.primType, draw.indexCount, (unsigned long long)vsCode.hash, (unsigned long long)psCode.hash,
             regs[0x2001] & 0x1FFF, regs[0x2002] & 0x1FFF, regs[0x2000], regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x2205], regs[0x2202],
             dwx, dwy, sx0, sy0, sx1, sy1, RegF(regs, 0x2110), RegF(regs, 0x210F));
+        if (draw.primType == 8)
+        {
+            // rectangle draws (clears, copies): the viewport z mapping and the first vertices, to see what depth they write
+            uint32_t f0 = regs[0x4800], f1 = regs[0x4801];
+            float v[12] = {};
+            if ((f0 & 3) == 3)
+            {
+                const uint8_t* vp = GPtr(PhysAddr(f0 & 0x1FFFFFFCu));
+                for (int k = 0; k < 12; k++) { uint32_t u; memcpy(&u, vp + 4 * k, 4); uint32_t e = f1 & 3;
+                    if (e == 1) u = ((u & 0x00FF00FFu) << 8) | ((u >> 8) & 0x00FF00FFu); else if (e == 2) u = _byteswap_ulong(u); else if (e == 3) u = (u << 16) | (u >> 16);
+                    memcpy(&v[k], &u, 4); }
+            }
+            Log("  [dump]   rect: VTE %08X zscale %g zoffset %g clip %08X depth info %08X; vertex data %g %g %g %g | %g %g %g %g | %g %g %g %g\n",
+                regs[0x2206], RegF(regs, 0x2113), RegF(regs, 0x2114), regs[0x2204], regs[0x2002],
+                v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11]);
+        }
     }
     if (mode == 6) { Resolve(regs); Skip(0); return; }
     if (mode == 0) { Skip(0); return; }
