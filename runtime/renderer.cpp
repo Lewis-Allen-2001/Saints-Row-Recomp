@@ -20,6 +20,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <utility>
 #include <set>
 #include "runtime.h"
 #include "renderer.h"
@@ -29,6 +30,7 @@
 void* GetGameWindowHandle();                                           // video.cpp
 bool DecodeTexture(const TexInfo& t, std::vector<uint32_t>& out);      // video.cpp
 
+std::vector<std::pair<uint64_t, uint32_t>> g_probeShaders;   // --probe-shader HASH:N[,HASH:N]
 std::vector<uint64_t> g_highlightShaders;   // --highlight-shader h1,h2: paint these pixel shaders solid colours
 std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
 uint32_t g_dumpFrame = 0;   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
@@ -317,6 +319,25 @@ Shader* GetShader(XeShaderCode code, bool pixel)
     if (!code.words) return nullptr;
     s.info = TranslateXenosShader(code.words->data(), (uint32_t)code.words->size(), pixel);
     if (!s.info.ok) { Log("!! renderer: shader %016llX: %s\n", (unsigned long long)code.hash, s.info.error.c_str()); return nullptr; }
+    if (pixel)
+        for (auto& pr : g_probeShaders)
+            if (pr.first == code.hash)
+            {
+                // --probe-shader HASH:N: output the raw result of the shader's Nth texture fetch (alpha forced to 1)
+                std::string& h = s.info.hlsl;
+                size_t pos = 0; uint32_t n = 0;
+                while ((pos = h.find("f = XeTexSign(f,", pos)) != std::string::npos)
+                {
+                    size_t eol = h.find('\n', pos);
+                    if (++n == pr.second && eol != std::string::npos)
+                    {
+                        h.insert(eol + 1, "      xe_color[0] = float4(f.rgb, 1.0); break;\n");
+                        Log("probing pixel shader %016llX texture fetch %u\n", (unsigned long long)code.hash, n);
+                        break;
+                    }
+                    pos = eol;
+                }
+            }
     if (pixel)
         for (size_t i = 0; i < g_highlightShaders.size(); i++)
             if (g_highlightShaders[i] == code.hash)

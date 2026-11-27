@@ -367,3 +367,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   the floor behind the character (possibly shadow sampling). Only cube maps are still missing, and not in the head shaders.
 - Added `--highlight-shader h1,...` (pixel shader output painted magenta, green, blue, yellow, cyan, red in order) to find
   which shader draws the eyes and eyebrows.
+- Highlight run 2: hair = PS 26A95CE7 (yellow), eyebrows = PS 448FC2F7 (cyan, with some white from another blended
+  layer on top), eyes AND shirt = PS 4EA14A41 (magenta; a 6-texture layered character shader), skin = some other shader.
+- Noticed while reading 448FC2F7: the shadow code (predicated on p0) samples the shadow map 4 times at the SAME
+  coordinate (the fetch instructions' x/y offsets are ignored) and uses fetch opcode 19 (getWeights), which we don't
+  translate -> the floor flicker. To fix later.
+- Added `--probe-shader HASH:N` (output the Nth texture fetch's raw result) to check whether the eye / eyebrow
+  textures themselves come out right.
