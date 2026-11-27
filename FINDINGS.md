@@ -645,3 +645,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   2027; then pass vs 7FA88DE1 / ps 78C752EB adds (blend ONE+ONE) the skin colour on top -> final skin (2026) or
   pale lilac (2027). The vertex shader of the clothing draw differs per frame (996A1B92 in 2026, 9B43C2D5 in 2027),
   same pixel shader. Next: trace ps 73D0D14B at a flickering pixel to see why it outputs black in some frames.
+- Run 2026-11-27 22:33 (trace + constants of ps 73D0D14B): traces only landed on frames where the sleeve was blue.
+  Pixel log at (349,418): frame 1918 one clothing draw -> blue; frames 1919-1921 the clothing is drawn TWICE and
+  both write black. Also: even the "good" frames end pale (blue + the skin colour added by the ONE+ONE pass), so the
+  added pass is suspect too. The constants c24-c39 of this shader often hold values that look like integers or
+  junk read as floats (1.4e-45, 9.2e-41, nan, (0 0 2 2)) - consistent with the GPU thread reading constant memory
+  (LOAD_ALU_CONSTANT) after the CPU has already rewritten it for a later frame.
+- Experiment: --gpu-sync makes each VdSwap wait until the GPU thread has processed everything submitted. If the
+  flicker / junk constants disappear with it, the cause is the GPU thread running too far behind the CPU.

@@ -678,6 +678,7 @@ IMPL(VdInitializeRingBuffer)          // (physical ptr, size_log2 in qwords)
 }
 IMPL(VdEnableRingBufferRPtrWriteBack) { ENTER(VdEnableRingBufferRPtrWriteBack); g_rptrWriteback = ctx.r3.u32; RET(0); }
 IMPL(VdSetGraphicsInterruptCallback)  { ENTER(VdSetGraphicsInterruptCallback); g_intCallback = ctx.r3.u32; g_intUser = ctx.r4.u32; RET(0); }
+bool g_gpuSync = false;   // --gpu-sync
 IMPL(VdSwap)   // (u32* buffer[64 dwords reserved for the swap packet], ...)
 {
     ENTER(VdSwap);
@@ -698,6 +699,14 @@ IMPL(VdSwap)   // (u32* buffer[64 dwords reserved for the swap packet], ...)
     }
     uint32_t f = ++g_swapCount;
     if (f == 1 || f % 300 == 0) Log(">> VdSwap: game presented frame %u\n", f);
+    if (g_gpuSync)
+    {   // --gpu-sync (experiment): don't let the game run ahead - wait until the GPU thread has run every command
+        // submitted so far, so it never reads constants / vertices the CPU has already rewritten for a later frame
+        auto t0 = std::chrono::steady_clock::now();
+        while (LD32(MMIO + REG_CP_RB_RPTR * 4) != LD32(MMIO + REG_CP_RB_WPTR * 4) &&
+               std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(200))
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
     // Present at TV rate: wait for the next 60 Hz slot (the real kernel syncs swaps to vblank).
     static std::mutex paceMutex; static auto nextSlot = std::chrono::steady_clock::now();
     {
