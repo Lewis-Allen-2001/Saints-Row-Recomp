@@ -561,3 +561,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Floor flicker: GONE after the depth-clear workaround (user saw none). Pixel log frames 960-963 at (1207,467) and
   (1107,507): identical final colour every frame (0.275 0.267 0.255 / 0.145 0.145 0.149). The flicker was most likely
   the right tile's floor fighting the left tile's leftover depth. Player Creation: no known rendering issue left.
+
+### 2026-11-27 night - Begin Game: stuck on the cutscene loading screen
+- After Begin Game the game loads cs_tss_intro.vpp (in-engine intro cutscene), misc2, morph_stream, then nothing more
+  is opened; the main loop keeps running (normal frame sleep) and frames keep presenting the loading screen. No errors.
+- Theory to CHECK (not fix yet): the cutscene waits on audio. XMA contexts are zeroed blocks and the XMA decoder
+  registers (0x7FEA0000) are plain memory - nothing consumes input or produces output, so audio-synced playback never
+  advances. Diagnostic: the watchdog dumps the XMA contexts and non-zero XMA registers every 20 s.
+- Input: keyboard and mouse added (keybinds.ini). test.ps1 defaults now 90 s, A at 10 and 14 s; --press takes a
+  button letter ("45Y").

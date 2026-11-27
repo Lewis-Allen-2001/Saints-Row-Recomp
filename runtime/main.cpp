@@ -446,7 +446,10 @@ int main(int argc, char** argv)
             for (size_t p = 0; p < list.size();)
             {
                 size_t q = list.find(',', p); if (q == std::string::npos) q = list.size();
-                g_autoPressSeconds.push_back(atof(list.substr(p, q - p).c_str())); p = q + 1;
+                std::string item = list.substr(p, q - p);   // "25" presses A; "25Y" presses Y (A B X Y S=Start)
+                extern std::vector<char> g_autoPressButtons;
+                char btn = 'A'; if (!item.empty() && isalpha((unsigned char)item.back())) btn = (char)toupper((unsigned char)item.back());
+                g_autoPressSeconds.push_back(atof(item.c_str())); g_autoPressButtons.push_back(btn); p = q + 1;
             }
         }
         else xexPath = argv[i];

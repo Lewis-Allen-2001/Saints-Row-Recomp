@@ -1,14 +1,14 @@
 # One-step test: build, run the game hands-free, and write a short summary.
-#   .\test.ps1                  build + 60 s run, pressing A at 10, 14, 18, 22 and 26 s
+#   .\test.ps1                  build + 90 s run, pressing A at 10 and 14 s (reaches Player Creation)
 #   .\test.ps1 -NoBuild         run again without building
 #   .\test.ps1 -NoPull          don't fetch Claude's latest changes from GitHub first
-#   .\test.ps1 -Seconds 90 -Press "10,14,20"     (-Press none = no button presses)
+#   .\test.ps1 -Seconds 90 -Press "10,14,45Y"    (A by default; add Y/B/X/S for another button; -Press none = none)
 #   .\test.ps1 -NoBuild -Extra "--no-workarounds"   pass extra options to the game
 #   .\test.ps1 -ShaderCheck      translate + compile every captured shader instead of running the game
 # The summary goes to test_summary.txt (and the full log stays in runtime\build\saintsrow_log.txt).
 param(
-  [int]$Seconds = 60,
-  [string]$Press = "10,14,18,22,26",
+  [int]$Seconds = 90,
+  [string]$Press = "10,14",
   [switch]$NoBuild,
   [switch]$NoPull,
   [string]$Extra = "",
@@ -64,7 +64,7 @@ if ($ShaderCheck) {
   exit 0
 }
 
-Write-Host "== Running the game for $Seconds s (A pressed at $Press s). Keep your hands off the keyboard." -ForegroundColor Cyan
+Write-Host "== Running the game for $Seconds s (buttons pressed at $Press s). Keep your hands off the keyboard." -ForegroundColor Cyan
 Set-Location "$PSScriptRoot\runtime\build"
 $t = Get-Date
 $p = Start-Process -FilePath "$PSScriptRoot\runtime\build\SaintsRowPC.exe" -WorkingDirectory "$PSScriptRoot\runtime\build" -ArgumentList (@("--skip-videos","--autotest",$Seconds) + $(if ($Press -ne "none") { @("--press",$Press) } else { @() }) + ($Extra -split ' ' | Where-Object { $_ })) -PassThru
@@ -97,8 +97,8 @@ $files = $log | Select-String 'open "([^"]+)"' | ForEach-Object { $_.Matches[0].
 $out.Add("Last files opened: $($files -join ', ')")
 $extraObjs = ($log | Select-String 'handing out extra object').Count
 $out.Add("Workaround: extra command-buffer objects handed out: $extraObjs (logged up to 20)")
-$presses = ($log | Select-String 'autotest: pressing A').Count
-$out.Add("A presses delivered to the game: $presses")
+$presses = ($log | Select-String 'autotest: pressing').Count
+$out.Add("Auto button presses delivered to the game: $presses")
 $out.Add("")
 
 $errs = $log | Where-Object { $_ -like '!!*' -and $_ -notlike '*0xE06D7363*' } | Select-Object -Unique

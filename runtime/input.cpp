@@ -242,20 +242,26 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
     return true;
 }
 
-// Automatic testing (--press): press A for 200 ms at each listed second after start-up.
+// Automatic testing (--press): press a button for 200 ms at each listed second after start-up ("25" = A, "25Y" = Y).
 std::vector<double> g_autoPressSeconds;
+std::vector<char> g_autoPressButtons;
 static const auto g_inputStart = std::chrono::steady_clock::now();
-static bool AutoPressA()
+static WORD AutoPress()
 {
     double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_inputStart).count();
-    for (double p : g_autoPressSeconds)
+    for (size_t i = 0; i < g_autoPressSeconds.size(); i++)
+    {
+        double p = g_autoPressSeconds[i];
         if (t >= p && t < p + 0.2)
         {
+            char c = i < g_autoPressButtons.size() ? g_autoPressButtons[i] : 'A';
+            WORD bit = c == 'B' ? B : c == 'X' ? X : c == 'Y' ? Y : c == 'S' ? START : A;
             static double s_logged = -1;
-            if (s_logged != p) { s_logged = p; Log("   autotest: pressing A at %.0f s\n", p); }
-            return true;
+            if (s_logged != p) { s_logged = p; Log("   autotest: pressing %c at %.0f s\n", c, p); }
+            return bit;
         }
-    return false;
+    }
+    return 0;
 }
 
 static std::atomic<uint32_t> g_packet{1};
@@ -277,7 +283,7 @@ IMPL(XamInputGetState)   // (userIndex, flags, XINPUT_STATE*) -> 0 or ERROR_DEVI
             if (k.sThumbRX) s.Gamepad.sThumbRX = k.sThumbRX; if (k.sThumbRY) s.Gamepad.sThumbRY = k.sThumbRY;
             if (k.bLeftTrigger) s.Gamepad.bLeftTrigger = k.bLeftTrigger; if (k.bRightTrigger) s.Gamepad.bRightTrigger = k.bRightTrigger;
         }
-        if (AutoPressA()) s.Gamepad.wButtons |= A;
+        s.Gamepad.wButtons |= AutoPress();
         connected = true;                         // player 1 always has at least the keyboard
     }
     if (!connected) RET(0x48F);

@@ -561,6 +561,7 @@ void StartWatchdog()
             }
             std::lock_guard<std::mutex> lk(g_tiMutex);
             Log("-- watchdog %ds: %zu guest threads\n", tick * 5, g_threads.size());
+            { extern void DumpXmaState(); if (tick % 4 == 0) DumpXmaState(); }   // every 20 s
             for (auto* t : g_threads)
             {
                 std::string where;
