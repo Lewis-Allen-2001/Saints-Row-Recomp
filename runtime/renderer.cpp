@@ -325,6 +325,19 @@ Shader* GetShader(XeShaderCode code, bool pixel)
             {
                 // --probe-shader HASH:N: output the raw result of the shader's Nth texture fetch (alpha forced to 1)
                 std::string& h = s.info.hlsl;
+                if (pr.second >= 1000)
+                {
+                    // HASH:rN -> just before the block that first writes the colour output, show register N
+                    size_t at = h.find("xe_color[0].", h.find("[loop] do"));
+                    size_t open = at == std::string::npos ? at : h.rfind("{\n", at);
+                    if (open != std::string::npos)
+                    {
+                        size_t ls = h.rfind('\n', open);
+                        h.insert(ls + 1, "      xe_color[0] = float4(r[" + std::to_string(pr.second - 1000) + "].xyz, 1.0); break;\n");
+                        Log("probing pixel shader %016llX register r%u before its output\n", (unsigned long long)code.hash, pr.second - 1000);
+                    }
+                    continue;
+                }
                 size_t pos = 0; uint32_t n = 0;
                 while ((pos = h.find("f = XeTexSign(f,", pos)) != std::string::npos)
                 {

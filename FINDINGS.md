@@ -381,3 +381,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   land on 4 different texels and get real bilinear weights (expected: floor flicker gone, maybe eyes no longer shadowed).
 - Right-hand side of the screen: the game draws the screen in 2 tiles (EDRAM too small); a vertical seam and the right
   tile looking washed out mean some pass is only reaching the left tile. To investigate after the face.
+- Fetch offsets + getWeights: no visible change (eyes still black, floor still flickers). Shader check: only the same 4
+  optimiser-fallback shaders (compile fine without the optimiser), nothing new broken.
+- Both the eye shader (4EA14A41) and eyebrow shader (448FC2F7) end with colour = (r1 + r0.yzw or r2) * (1 - fog) + fog * c6.
+  Extended `--probe-shader HASH:rN` to show register N just before the colour output, to see which term is wrong.

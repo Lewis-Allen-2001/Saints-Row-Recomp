@@ -390,7 +390,8 @@ int main(int argc, char** argv)
                 std::string item = list.substr(p, q - p);
                 size_t c = item.find(':');
                 if (c != std::string::npos)
-                    g_probeShaders.push_back({ strtoull(item.substr(0, c).c_str(), nullptr, 16), (uint32_t)atoi(item.c_str() + c + 1) });
+                    g_probeShaders.push_back({ strtoull(item.substr(0, c).c_str(), nullptr, 16),
+                                               item[c + 1] == 'r' ? 1000u + (uint32_t)atoi(item.c_str() + c + 2) : (uint32_t)atoi(item.c_str() + c + 1) });
                 p = q + 1;
             }
         }
