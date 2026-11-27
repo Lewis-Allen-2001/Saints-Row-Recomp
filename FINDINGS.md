@@ -331,3 +331,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   **Fix:** back to Xenia's rule (face 0 = counter-clockwise front). Expect: opaque character with features;
   the ghostly look should go with back faces culled. Also note the background changed with culling off
   (sky instead of alley) - check which one is right once culling is correct.
+
+## 2026-11-27 - ghostly character: depth is never cleared
+
+- Culling back on Xenia's rule: face, eyes and hair are present; sky background is what the game intends. The character still looks see-through.
+- Renderer stats: 3.66M draws use GEQUAL (reversed depth), 13.8k use ALWAYS, and resolve depth clears = 0. Our depth buffers are only cleared once, when created.
+- Suspect: the game clears depth with a full-screen ALWAYS draw, which lands on a different depth buffer (we key them by base + width + height), so the scene's depth buffer keeps old values.
+- Added `--dump-draws N` to log every draw and resolve in frame N, to confirm before changing anything.

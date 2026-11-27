@@ -28,6 +28,8 @@
 void* GetGameWindowHandle();                                           // video.cpp
 bool DecodeTexture(const TexInfo& t, std::vector<uint32_t>& out);      // video.cpp
 
+uint32_t g_dumpFrame = 0;   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
+
 namespace {
 
 constexpr UINT kWidth = 1280, kHeight = 720, kFrames = 2;
@@ -572,6 +574,9 @@ float Float20e4ToFloat(uint32_t v)
 void Resolve(const uint32_t* regs)
 {
     uint32_t copyCtl = regs[0x2318];
+    if (g_dumpFrame && g.frameNumber == g_dumpFrame)
+        Log("  [dump] resolve: copy control %08X colour base %X depth base %X surface %08X dest base %08X clear colour %08X depth %08X\n",
+            copyCtl, regs[0x2001] & 0x1FFF, regs[0x2002] & 0x1FFF, regs[0x2000], regs[0x2319], regs[0x231E], regs[0x231D]);
     {   // diagnostics: the first distinct resolve settings
         static uint64_t seen[16]; static int nSeen = 0;
         uint64_t sig = (uint64_t)copyCtl << 32 ^ regs[0x231D] ^ ((uint64_t)regs[0x2002] << 7) ^ ((uint64_t)regs[0x231B] << 17);
@@ -725,6 +730,10 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
 
     // EDRAM mode (RB_MODECONTROL): 4 = colour + depth, 5 = depth only, 6 = copy (resolve). Resolves are not done yet.
     uint32_t mode = regs[0x2208] & 7;
+    if (g_dumpFrame && g.frameNumber == g_dumpFrame && mode != 6)
+        Log("  [dump] draw %llu: mode %u prim %u n %u vs %016llX ps %016llX colour %X depth %X surf %08X blend %08X depthctl %08X mask %X cull %X colorctl %08X\n",
+            (unsigned long long)g.draws, mode, draw.primType, draw.indexCount, (unsigned long long)vsCode.hash, (unsigned long long)psCode.hash,
+            regs[0x2001] & 0x1FFF, regs[0x2002] & 0x1FFF, regs[0x2000], regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x2205], regs[0x2202]);
     if (mode == 6) { Resolve(regs); Skip(0); return; }
     if (mode == 0) { Skip(0); return; }
     Shader* vs = GetShader(vsCode, false);
