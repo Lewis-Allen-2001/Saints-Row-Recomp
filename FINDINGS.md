@@ -722,3 +722,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   (loop forever, loop start/end in bits) - ambience and music - which we ignored, so they stop after one pass.
 - Next: loops (packet-accurate: after the packet holding loop_end, jump back to the packet holding loop_start,
   count 255 = forever). Dump now lists kicked-but-silent contexts with: kicks, "no output buffer" passes, packets fed.
+- Run 2026-11-27 23:39 (loops): sound messy and choppy; no menu music, no cutscene voices. "loops" never logged.
+  Cause found in our model: a kick only got ONE decode pass (context then switched off, as Xenia's "old" decoder).
+  The hardware keeps a kicked context decoding until the game locks it, topping up the output ring as the game
+  consumes it - streaming music/voices depend on that, and one pass per kick leaves gaps (choppy) or starves them.
+- Fix: kicked contexts stay enabled and are worked every 1 ms until a Lock write (as Xenia's "new" decoder).

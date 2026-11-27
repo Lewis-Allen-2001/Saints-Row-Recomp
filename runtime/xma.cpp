@@ -277,7 +277,8 @@ void XmaThread()
             }
         }
         for (int id = 0; id < kContexts; id++)
-            if (g_ctx[id].used && g_ctx[id].enabled) { g_ctx[id].enabled = false; Work(id); }
+            if (g_ctx[id].used && g_ctx[id].enabled) Work(id);   // stays on until the game locks it (hardware keeps
+                                                                   // decoding as the game frees output space)
         // diagnostics: every 10 s, the non-zero decoder registers and the contexts in use (what the game wrote)
         static int s_tick = 0, s_dumps = 0;
         if (++s_tick % 10000 == 0 && s_dumps++ < 18)

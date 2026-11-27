@@ -88,3 +88,11 @@ Next: confirm/implement memexport (likely face morphs), then into the game world
 5. Descriptor use: city peaks at ~334k of 450k per frame - share tables between draws before it runs out again.
 6. Controls: smooth mouse look; check the default key layout against the game's actions.
 7. Parked: cutscene sleeve flicker (see above).
+
+## Sound status (2026-11-27 end of session)
+- Done: XAudio2 output of the game's mix; XMA decoder emulation (4 MB-aligned context array, kick/lock/clear polling,
+  FFmpeg XMA2 per 2 KB packet, packet-accurate loops); FFmpeg auto-download in build_exe.ps1.
+- Heard: ambience (sirens, birds) and punch effects. Missing/choppy: menu music, cutscene voices.
+- Last change (untested at end of session): contexts stay enabled until locked. Next if still choppy: check
+  output-ring accounting against the game's read offset, sample rates (many contexts say 24 kHz), and whether
+  music/voices use streaming contexts (1 packet per buffer) that need different refill handling.
