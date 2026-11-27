@@ -345,3 +345,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - In the colour pass the character pieces (VS F859F799.., 2559737E.., 1897F171..) are drawn opaque (blend 0x00010001), GEQUAL + write.
 - They are followed by ~250 alpha-blended draws (blend 0x07060706: src alpha / inv src alpha) using PS A2BA2FBD8FD79FDC and F18339A3307F1D3E (+ C91C1229.., 87262D79.., F1E340DB..).
 - Next suspect: those blended draws cover the character because they are not depth-rejected. Added `--skip-shader h1,h2` to hide them and see what they are.
+- `--skip-shader A2BA2FBD8FD79FDC,F18339A3307F1D3E`: no change, so those blended draws are not the cause.
+- Real cause (likely): STENCIL. Our renderer ignored stencil completely. The game draws the character with stencil enabled
+  (RB_DEPTHCONTROL bit 0 set, e.g. 0x00708767 / 0xE0700263), then draws full-screen quads (additive 0x01010101, 0x01060106)
+  for fog / glow / sky haze that should be masked off the character by a stencil test. Without stencil they wash over him.
+- Fix: depth targets are now D32_FLOAT_S8X24_UINT; PSOs set stencil enable/funcs/ops from RB_DEPTHCONTROL (layout and op
+  enum from Xenia registers.h / xenos.h), read/write masks from RB_STENCILREFMASK (0x210D), ref per draw; resolve clears
+  also clear stencil (RB_DEPTH_CLEAR low 8 bits).

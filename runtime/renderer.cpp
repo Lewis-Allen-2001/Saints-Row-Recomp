@@ -366,11 +366,12 @@ D3D12_BLEND_OP XeBlendOp(uint32_t o)
 }
 
 ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t psHash, D3D12_PRIMITIVE_TOPOLOGY_TYPE topo,
-                            bool rect, uint32_t blend, uint32_t depthCtl, uint32_t colorMask, uint32_t cull)
+                            bool rect, uint32_t blend, uint32_t depthCtl, uint32_t colorMask, uint32_t cull, uint32_t stencilMasks)
 {
     uint64_t key = vsHash * 0x100000001B3ull ^ psHash ^ ((uint64_t)topo << 56) ^ ((uint64_t)rect << 60)
                  ^ ((uint64_t)blend * 0x9E3779B1ull) ^ ((uint64_t)depthCtl << 32) ^ ((uint64_t)(colorMask & 0xF) << 52)
-                 ^ ((uint64_t)(cull & 7) << 61) ^ ((uint64_t)(cull & 7) * 0xC2B2AE3D27D4EB4Full);
+                 ^ ((uint64_t)(cull & 7) << 61) ^ ((uint64_t)(cull & 7) * 0xC2B2AE3D27D4EB4Full)
+                 ^ ((uint64_t)stencilMasks * 0xFF51AFD7ED558CCDull);
     auto it = g.psos.find(key);
     if (it != g.psos.end()) return it->second;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
@@ -403,10 +404,25 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     d.DepthStencilState.DepthEnable = zEnable;
     d.DepthStencilState.DepthWriteMask = zWrite ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
     d.DepthStencilState.DepthFunc = kCmp[(depthCtl >> 4) & 7];
+    // Stencil (RB_DEPTHCONTROL bit 0, funcs/ops as Xenia; masks from RB_STENCILREFMASK). The game marks the character
+    // in stencil and its full-screen fog/glow passes test it, so without stencil those passes wash over the character.
+    static const D3D12_STENCIL_OP kOp[8] = { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_ZERO, D3D12_STENCIL_OP_REPLACE,
+        D3D12_STENCIL_OP_INCR_SAT, D3D12_STENCIL_OP_DECR_SAT, D3D12_STENCIL_OP_INVERT, D3D12_STENCIL_OP_INCR, D3D12_STENCIL_OP_DECR };
+    if (depthCtl & 1)
+    {
+        auto& ds = d.DepthStencilState;
+        ds.StencilEnable = TRUE;
+        ds.StencilReadMask = (UINT8)((stencilMasks >> 8) & 0xFF);
+        ds.StencilWriteMask = (UINT8)((stencilMasks >> 16) & 0xFF);
+        ds.FrontFace = { kOp[(depthCtl >> 11) & 7], kOp[(depthCtl >> 17) & 7], kOp[(depthCtl >> 14) & 7], kCmp[(depthCtl >> 8) & 7] };
+        ds.BackFace = ((depthCtl >> 7) & 1)
+            ? D3D12_DEPTH_STENCILOP_DESC{ kOp[(depthCtl >> 23) & 7], kOp[(depthCtl >> 29) & 7], kOp[(depthCtl >> 26) & 7], kCmp[(depthCtl >> 20) & 7] }
+            : ds.FrontFace;
+    }
     d.PrimitiveTopologyType = topo;
     d.NumRenderTargets = 1;
     d.RTVFormats[0] = kColorFormat;
-    d.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+    d.DSVFormat = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
     d.SampleDesc.Count = 1;
     ID3D12PipelineState* pso = nullptr;
     HRESULT hr = g.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso));
@@ -520,12 +536,12 @@ State::DepthTarget* GetDepthTarget(uint32_t base, UINT w, UINT h, float clear)
     D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC rd{};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = w; rd.Height = h; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
-    rd.Format = DXGI_FORMAT_D32_FLOAT; rd.SampleDesc.Count = 1; rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-    D3D12_CLEAR_VALUE cv{}; cv.Format = DXGI_FORMAT_D32_FLOAT; cv.DepthStencil.Depth = clear;
+    rd.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; rd.SampleDesc.Count = 1; rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    D3D12_CLEAR_VALUE cv{}; cv.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; cv.DepthStencil.Depth = clear;
     if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv, IID_PPV_ARGS(&t.res))))
     { t.res = nullptr; return nullptr; }
     g.dev->CreateDepthStencilView(t.res, nullptr, t.dsv);
-    g.list->ClearDepthStencilView(t.dsv, D3D12_CLEAR_FLAG_DEPTH, clear, 0, 0, nullptr);
+    g.list->ClearDepthStencilView(t.dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, clear, 0, 0, nullptr);
     t.w = w; t.h = h;
     return &t;
 }
@@ -711,7 +727,7 @@ void Resolve(const uint32_t* regs)
         float d = floatDepth ? Float20e4ToFloat(raw) : (float)raw / (float)0xFFFFFF;
         if (d < 0.0f) d = 0.0f; if (d > 1.0f) d = 1.0f;
         if (State::DepthTarget* dt = GetDepthTarget(regs[0x2002] & 0x1FFF, ct ? ct->w : tw, ct ? ct->h : th, d))
-            g.list->ClearDepthStencilView(dt->dsv, D3D12_CLEAR_FLAG_DEPTH, d, 0, 0, nullptr);
+            g.list->ClearDepthStencilView(dt->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, d, (UINT8)(regs[0x231D] & 0xFF), 0, nullptr);
         g.depthClears++; g.lastDepthClear = d;
     }
 }
@@ -890,7 +906,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     if ((regs[0x2200] >> 1) & 1) g.depthFuncDraws[(regs[0x2200] >> 4) & 7]++;
     uint32_t cull = g_noCull ? 0 : (regs[0x2205] & 7);
     if ((cull & 3) == 3 && topoType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE && !rect) { Skip(2); return; }   // both faces culled
-    ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask, cull);
+    ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask, cull, regs[0x210D]);
     if (!pso) { Skip(6); return; }
     ID3D12DescriptorHeap* heaps[] = { g.srvHeap };
     g.list->SetDescriptorHeaps(1, heaps);
@@ -913,6 +929,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     g.list->RSSetScissorRects(1, &sc);
     float bf[4] = { RegF(regs, 0x2105), RegF(regs, 0x2106), RegF(regs, 0x2107), RegF(regs, 0x2108) };
     g.list->OMSetBlendFactor(bf);
+    g.list->OMSetStencilRef(regs[0x210D] & 0xFF);
     g.list->IASetPrimitiveTopology(topo);
     D3D12_INDEX_BUFFER_VIEW ibv{ fr.gpu + ibOff, (UINT)(idx.size() * 4), DXGI_FORMAT_R32_UINT };
     g.list->IASetIndexBuffer(&ibv);
