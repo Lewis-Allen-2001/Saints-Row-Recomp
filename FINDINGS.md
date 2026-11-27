@@ -415,3 +415,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix: colour targets now use a host format per guest format: 8_8_8_8 / 8_8_8_8_GAMMA -> R8G8B8A8_UNORM, 2_10_10_10 ->
   R10G10B10A2_UNORM, others stay RGBA16F. Targets are keyed by (base, pitch, format); PSOs and resolve copies follow
   the target's format.
+- UNORM targets (log shows host format 28 = R8G8B8A8_UNORM for all scene targets): eyebrows still white. Kept (correct).
+- Read the skin light-pass shader C5F13631 (the one that wrote 1,1,1): it normalises vectors with rsq() then
+  multiplies. Xenos multiplication is the D3D9 legacy kind: 0 * anything (inf, NaN) = +0 (Xenia ucode.h notes this
+  causes "white specular on characters" when missed). Our HLSL used IEEE multiply, so a zero vector (rsq(0) = inf)
+  gave NaN / inf -> clamped to white.
+- Fix: XeMul / XeMul4 / XeDp4 helpers; mul, mad, dp4, dp3, dp2add, dst and the scalar muls (muls, muls_prev,
+  muls_prev2, mulsc) use them.

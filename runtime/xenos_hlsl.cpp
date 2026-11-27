@@ -242,7 +242,7 @@ void Translator::EmitAlu(const uint32_t* i)
     switch (vOp)
     {
     case 0: v = "s1 + s2"; break;
-    case 1: v = "s1 * s2"; break;
+    case 1: v = "XeMul4(s1, s2)"; break;
     case 2: v = "max(s1, s2)"; break;
     case 3: v = "min(s1, s2)"; break;
     case 4: v = "float4(s1 == s2)"; break;
@@ -252,13 +252,13 @@ void Translator::EmitAlu(const uint32_t* i)
     case 8: v = "frac(s1)"; break;
     case 9: v = "trunc(s1)"; break;
     case 10: v = "floor(s1)"; break;
-    case 11: v = "s1 * s2 + s3"; break;
+    case 11: v = "XeMul4(s1, s2) + s3"; break;
     case 12: v = "(s1 == 0.0) ? s2 : s3"; break;
     case 13: v = "(s1 >= 0.0) ? s2 : s3"; break;
     case 14: v = "(s1 > 0.0) ? s2 : s3"; break;
-    case 15: v = "dot(s1, s2).xxxx"; break;
-    case 16: v = "dot(s1.xyz, s2.xyz).xxxx"; break;
-    case 17: v = "(s1.x * s2.x + s1.y * s2.y + s3.x).xxxx"; break;
+    case 15: v = "XeDp4(s1, s2).xxxx"; break;
+    case 16: v = "XeDp4(float4(s1.xyz, 0.0), float4(s2.xyz, 0.0)).xxxx"; break;
+    case 17: v = "(XeMul(s1.x, s2.x) + XeMul(s1.y, s2.y) + s3.x).xxxx"; break;
     case 18: v = "XeCube(s1, s2)"; break;
     case 19: v = "max(max(s1.x, s1.y), max(s1.z, s1.w)).xxxx"; break;
     case 20: case 21: case 22: case 23:
@@ -276,7 +276,7 @@ void Translator::EmitAlu(const uint32_t* i)
         v = "vk ? float4(1.0, 1.0, 1.0, 1.0) : float4(0.0, 0.0, 0.0, 0.0)";
         break;
     }
-    case 28: v = "float4(1.0, s1.y * s2.y, s1.z, s2.w)"; break;
+    case 28: v = "float4(1.0, XeMul(s1.y, s2.y), s1.z, s2.w)"; break;
     case 29: v = "max(s1, s2)"; break;
     default: v = "float4(0.0, 0.0, 0.0, 0.0)"; Line(Fmt("// unknown vector opcode %u", vOp)); break;
     }
@@ -290,9 +290,9 @@ void Translator::EmitAlu(const uint32_t* i)
     {
     case 0: s = "sa + sb"; break;
     case 1: s = "sa + ps"; break;
-    case 2: s = "sa * sb"; break;
-    case 3: s = "sa * ps"; break;
-    case 4: s = "(ps == -3.402823466e+38 || !isfinite(ps) || !isfinite(sb) || sb <= 0.0) ? -3.402823466e+38 : sa * ps"; break;
+    case 2: s = "XeMul(sa, sb)"; break;
+    case 3: s = "XeMul(sa, ps)"; break;
+    case 4: s = "(ps == -3.402823466e+38 || !isfinite(ps) || !isfinite(sb) || sb <= 0.0) ? -3.402823466e+38 : XeMul(sa, ps)"; break;
     case 5: s = "max(sa, sb)"; break;
     case 6: s = "min(sa, sb)"; break;
     case 7: s = "(sa == 0.0) ? 1.0 : 0.0"; break;
@@ -335,7 +335,7 @@ void Translator::EmitAlu(const uint32_t* i)
         break;
     }
     case 40: s = "sqrt(sa)"; break;
-    case 42: case 43: s = "sa * sb"; break;
+    case 42: case 43: s = "XeMul(sa, sb)"; break;
     case 44: case 45: s = "sa + sb"; break;
     case 46: case 47: s = "sa - sb"; break;
     case 48: s = "sin(sa)"; break;
@@ -486,6 +486,13 @@ void Translator::EmitTextureFetch(const uint32_t* i, bool weights)
 // Shared HLSL: constant buffers and helpers.
 const char* kPrologue = R"(// Generated from Xbox 360 shader microcode by the Saints Row PC runtime (xenos_hlsl.cpp).
 cbuffer XeFloatConsts : register(b0) { float4 c[256]; };
+// Xenos multiplication follows the Direct3D 9 "legacy" rule: 0 * anything (inf, NaN) = +0, in mul, mad, dp and the
+// scalar muls (see Xenia ucode.h). Games rely on it when normalising zero vectors (rsq(0) = inf, then * 0); plain
+// IEEE multiplication gives NaN / inf there -> white specular on the characters.
+float XeMul(float a, float b) { return (a == 0.0 || b == 0.0) ? 0.0 : a * b; }
+float4 XeMul4(float4 a, float4 b) { float4 m = a * b; return float4((a.x == 0.0 || b.x == 0.0) ? 0.0 : m.x, (a.y == 0.0 || b.y == 0.0) ? 0.0 : m.y,
+                                                                    (a.z == 0.0 || b.z == 0.0) ? 0.0 : m.z, (a.w == 0.0 || b.w == 0.0) ? 0.0 : m.w); }
+float XeDp4(float4 a, float4 b) { float4 m = XeMul4(a, b); return m.x + m.y + m.z + m.w; }
 cbuffer XeBoolLoopConsts : register(b1) { uint4 xe_bool[2]; uint4 xe_loop[8]; };
 cbuffer XeFetchConsts : register(b2) { uint4 xe_fetch[48]; };
 cbuffer XeSystem : register(b3) { float4 xe_ndc_scale; float4 xe_ndc_offset; uint4 xe_flags; float4 xe_alpha_ref; uint4 xe_tex_sign[2]; };
