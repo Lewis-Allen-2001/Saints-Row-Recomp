@@ -1155,9 +1155,13 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     // EDRAM mode (RB_MODECONTROL): 4 = colour + depth, 5 = depth only, 6 = copy (resolve). Resolves are not done yet.
     uint32_t mode = regs[0x2208] & 7;
     if (g_dumpFrame && g.frameNumber == g_dumpFrame && mode != 6)
-        Log("  [dump] draw %llu: mode %u prim %u n %u vs %016llX ps %016llX colour %X depth %X surf %08X blend %08X depthctl %08X mask %X cull %X colorctl %08X\n",
+    {
+        int dwx = 0, dwy = 0, sx0, sy0, sx1, sy1; WindowOffset(regs, dwx, dwy); Scissor(regs, sx0, sy0, sx1, sy1);
+        Log("  [dump] draw %llu: mode %u prim %u n %u vs %016llX ps %016llX colour %X depth %X surf %08X blend %08X depthctl %08X mask %X cull %X colorctl %08X window %d,%d scissor %d,%d-%d,%d vport x %g+%g\n",
             (unsigned long long)g.draws, mode, draw.primType, draw.indexCount, (unsigned long long)vsCode.hash, (unsigned long long)psCode.hash,
-            regs[0x2001] & 0x1FFF, regs[0x2002] & 0x1FFF, regs[0x2000], regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x2205], regs[0x2202]);
+            regs[0x2001] & 0x1FFF, regs[0x2002] & 0x1FFF, regs[0x2000], regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x2205], regs[0x2202],
+            dwx, dwy, sx0, sy0, sx1, sy1, RegF(regs, 0x2110), RegF(regs, 0x210F));
+    }
     if (mode == 6) { Resolve(regs); Skip(0); return; }
     if (mode == 0) { Skip(0); return; }
     for (uint64_t h : g_skipShaders) if (h == vsCode.hash || h == psCode.hash) { Skip(1); return; }

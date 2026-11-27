@@ -499,3 +499,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   that read both tiles back meet with a half-texel error at the tile edge.
 - Sampler tables still overflow (>64 distinct per frame); next: smaller tables keyed only on used slots, or a
   per-draw ring (to do).
+- RESULT: half-pixel offset removed the seam. Remaining: on the right tile (screen x >= 800) the alley buildings are
+  missing - the brick building on the left ends exactly at the tile boundary. Checked against Xenia: tile predication
+  (SET_BIN_MASK/SELECT, predicated packets), EVENT_WRITE_EXT and _ZPD handling all match. Next: --dump-draws now logs
+  each draw's window offset, scissor and viewport, to compare the two tiles' draw lists.
