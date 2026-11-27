@@ -685,3 +685,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   car, and started the first mission. 300 s, no crash, 8400 frames. Busiest frame: 333,565 of 450,000 descriptors,
   89 of 256 MB upload. Still logged: sampler-table limit (64/frame), one invalid function pointer 0x8241CD70
   (from 0x8241C040, skipped). Visible: hard/jagged alpha-tested hair edges (spiky hair in the mission cutscene).
+
+### 2026-11-27 night - sound, step 1
+- XAudioSubmitRenderDriverFrame (r3 driver, r4 samples) now plays the frame through XAudio2: 256 samples x 6
+  channels big-endian float, channel after channel (layout as Xenia's sequential_6_BE conversion - to be confirmed
+  by ear), mixed to stereo, at most ~128 ms queued (older frames dropped). Logs the first non-silent frame.
+  XMA (the compressed music / voice / most effects) is still not decoded: expect only uncompressed sounds for now.

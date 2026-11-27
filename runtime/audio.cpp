@@ -1,6 +1,7 @@
-// Minimal XAudio render driver: keeps the audio clock running (the game's audio callback is
-// called every 256 samples at 48 kHz = 5.33 ms) so audio-synced code like Bink video advances.
-// Submitted sound is discarded for now.
+// XAudio render driver: keeps the audio clock running (the game's audio callback is called every 256 samples at
+// 48 kHz = 5.33 ms) and plays the frames the game submits through XAudio2 on the PC.
+// A submitted frame is 256 samples x 6 channels of big-endian floats, one channel after another (FL FR FC LFE BL BR),
+// as Xenia's sequential_6_BE conversion. We mix it down to stereo. (XMA-compressed sound is not decoded yet.)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <atomic>
@@ -9,6 +10,8 @@
 #include <thread>
 #include <string>
 #include <algorithm>
+#include <xaudio2.h>
+#include <cmath>
 #include "runtime.h"
 
 #define IMPL(name) PPC_FUNC(__imp__##name)
@@ -97,11 +100,53 @@ IMPL(XAudioUnregisterRenderDriverClient)
     Log("   audio driver unregistered by the game - callbacks stopped\n");
     RET(0);
 }
+// ---- PC output (XAudio2, 48 kHz stereo float) ----
+static IXAudio2* g_xa = nullptr;
+static IXAudio2SourceVoice* g_voice = nullptr;
+static bool g_xaTried = false;
+static constexpr int kRing = 64, kFrameSamples = 256;
+static float g_ring[kRing][kFrameSamples * 2];
+static int g_ringNext = 0;
+static void StartOutput()
+{
+    g_xaTried = true;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IXAudio2MasteringVoice* master = nullptr;
+    if (FAILED(XAudio2Create(&g_xa, 0, XAUDIO2_DEFAULT_PROCESSOR)) || FAILED(g_xa->CreateMasteringVoice(&master)))
+    { Log("!! audio: XAudio2 could not start - no sound\n"); g_xa = nullptr; return; }
+    WAVEFORMATEX wf{}; wf.wFormatTag = WAVE_FORMAT_IEEE_FLOAT; wf.nChannels = 2; wf.nSamplesPerSec = 48000;
+    wf.wBitsPerSample = 32; wf.nBlockAlign = 8; wf.nAvgBytesPerSec = 48000 * 8;
+    if (FAILED(g_xa->CreateSourceVoice(&g_voice, &wf)) || FAILED(g_voice->Start()))
+    { Log("!! audio: could not create the output voice - no sound\n"); g_voice = nullptr; return; }
+    Log("   audio: playing the game's sound through XAudio2 (48 kHz, 6 channels mixed to stereo)\n");
+}
+static void PlayFrame(uint32_t samples)
+{
+    if (!g_xaTried) StartOutput();
+    if (!g_voice || !samples) return;
+    XAUDIO2_VOICE_STATE st; g_voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+    if (st.BuffersQueued >= 24) return;                     // more than ~128 ms queued: drop this frame (keeps latency low)
+    float* out = g_ring[g_ringNext]; g_ringNext = (g_ringNext + 1) % kRing;
+    auto ch = [&](int c, int i) { uint32_t b = LD32(samples + (c * kFrameSamples + i) * 4); float f; memcpy(&f, &b, 4); return std::isfinite(f) ? f : 0.0f; };
+    float peak = 0;
+    for (int i = 0; i < kFrameSamples; i++)
+    {
+        float c = ch(2, i) * 0.7071f;
+        float l = ch(0, i) + c + ch(4, i) * 0.7071f, r = ch(1, i) + c + ch(5, i) * 0.7071f;
+        out[i * 2] = std::clamp(l, -1.0f, 1.0f); out[i * 2 + 1] = std::clamp(r, -1.0f, 1.0f);
+        peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+    }
+    static bool s_heard = false;
+    if (!s_heard && peak > 0.001f) { s_heard = true; Log(">> audio: first non-silent frame (peak %.3f)\n", peak); }
+    XAUDIO2_BUFFER b{}; b.AudioBytes = kFrameSamples * 2 * 4; b.pAudioData = (const BYTE*)out;
+    g_voice->SubmitSourceBuffer(&b);
+}
 IMPL(XAudioSubmitRenderDriverFrame)      // (driver, float* samples[256 x 6 channels])
 {
     ENTER(XAudioSubmitRenderDriverFrame);
     uint64_t n = ++g_audioFrames;
     if (n == 1 || n % 2000 == 0) Log(">> audio: %llu frames submitted\n", (unsigned long long)n);
+    PlayFrame(ctx.r4.u32);
     RET(0);
 }
 IMPL(XAudioGetVoiceCategoryVolumeChangeMask) { ENTER(XAudioGetVoiceCategoryVolumeChangeMask); if (ctx.r4.u32) ST32(ctx.r4.u32, 0); RET(0); }
