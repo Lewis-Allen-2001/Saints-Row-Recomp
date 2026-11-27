@@ -46,7 +46,7 @@ namespace {
 
 constexpr UINT kWidth = 1280, kHeight = 720, kFrames = 2;
 constexpr UINT64 kUploadSize = 256ull << 20;               // per frame in flight (cutscenes needed > 96 MB)
-constexpr UINT kDescriptorsPerFrame = 200000;
+constexpr UINT kDescriptorsPerFrame = 450000;   // 42 per draw: ~10700 draws a frame (the city draws ~5600); 2 frames < the 1M heap limit
 constexpr UINT kTableSize = 42;                            // t0 .. t41
 constexpr UINT kStaticTextureSlots = 32;
 constexpr UINT kSamplerTable = 16;          // samplers per table (s0..s15); each frame gets half the 2048-sampler heap
@@ -81,7 +81,7 @@ struct Texture { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{
 struct State
 {
     bool disabled = false, failed = false, ready = false;
-    UINT64 peakUpload = 0; double shaderCompileMs = 0, psoMs = 0; uint32_t shaderCompiles = 0, shaderCacheHits = 0;   // load-time costs
+    UINT64 peakUpload = 0; UINT peakDesc = 0; double shaderCompileMs = 0, psoMs = 0; uint32_t shaderCompiles = 0, shaderCacheHits = 0;   // load-time costs
     ID3D12Device* dev = nullptr;
     ID3D12CommandQueue* queue = nullptr;
     IDXGISwapChain3* swap = nullptr;
@@ -1728,6 +1728,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         g.fence->SetEventOnCompletion(nf.fenceValue, g.fenceEvent);
         WaitForSingleObject(g.fenceEvent, 2000);
     }
+    if (g.frames[(g.frame + kFrames - 1) % kFrames].descUsed > g.peakDesc) g.peakDesc = g.frames[(g.frame + kFrames - 1) % kFrames].descUsed;
     if (g.frames[(g.frame + kFrames - 1) % kFrames].used > g.peakUpload) g.peakUpload = g.frames[(g.frame + kFrames - 1) % kFrames].used;
     nf.used = 0; nf.descUsed = 0; nf.vertexCopies.clear(); nf.vertexRanges.clear(); g.samplerTables[g.frame].clear();
     for (ID3D12Resource* r : nf.tempUploads) r->Release();
@@ -1803,8 +1804,8 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
             g.skipReasons[0], g.skipReasons[1], g.skipReasons[2], g.skipReasons[3], g.skipReasons[4], g.skipReasons[5], g.skipReasons[6],
             g.shaders.size(), g.psos.size(), g.textures.size());
     if (g.frameNumber % 300 == 0)
-        Log(">> renderer time: %u shaders compiled in %.1f s total, %u loaded from the shader cache; pipelines created in %.1f s total; most upload space one frame used %.0f MB of %.0f\n",
-            g.shaderCompiles, g.shaderCompileMs / 1000, g.shaderCacheHits, g.psoMs / 1000, g.peakUpload / 1048576.0, kUploadSize / 1048576.0);
+        Log(">> renderer time: %u shaders compiled in %.1f s total, %u loaded from the shader cache; pipelines created in %.1f s total; most upload space one frame used %.0f MB of %.0f, most descriptors %u of %u\n",
+            g.shaderCompiles, g.shaderCompileMs / 1000, g.shaderCacheHits, g.psoMs / 1000, g.peakUpload / 1048576.0, kUploadSize / 1048576.0, g.peakDesc, kDescriptorsPerFrame);
     if (g.frameNumber == 1 || g.frameNumber % 300 == 0)
         Log(">> renderer targets: %zu colour, %zu depth, %zu resolved images, %llu copies done (%llu of depth); frames shown from the front buffer %llu, fallback %llu\n",
             g.colorTargets.size(), g.depthTargets.size(), g.resolved.size(), (unsigned long long)g.resolvesDone, (unsigned long long)g.depthResolves,
