@@ -681,3 +681,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix: 450000 descriptors per frame (~10700 draws; 2 frames stay under the 1M shader-visible heap limit). The
   "renderer time:" line now prints the most descriptors one frame used.
 - Also seen once: "game called an invalid function pointer 0x8241CD70 (return address 0x8241C040) - skipped".
+- Run 2026-11-27 23:01 (450000 descriptors): MILESTONE - in the game world. The user walked around, stole and drove a
+  car, and started the first mission. 300 s, no crash, 8400 frames. Busiest frame: 333,565 of 450,000 descriptors,
+  89 of 256 MB upload. Still logged: sampler-table limit (64/frame), one invalid function pointer 0x8241CD70
+  (from 0x8241C040, skipped). Visible: hard/jagged alpha-tested hair edges (spiky hair in the mission cutscene).

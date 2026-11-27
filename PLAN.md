@@ -79,3 +79,12 @@ Next: confirm/implement memexport (likely face morphs), then into the game world
   CPU/GPU timing race (both --gpu-sync and --gpu-lag made it worse). Next lead when resumed: log which textures that
   shader samples in a black frame vs a good frame (resolved image or memory, address, size) - the clothing textures
   are composited at run time.
+
+## Next (after reaching gameplay, 2026-11-27)
+1. Sound: XAudio frames are discarded today - output them (PCM) and decode XMA.
+2. Hair / eyebrow edges: implement alpha-to-coverage (RB_COLORCONTROL alpha-to-mask) instead of hard alpha test.
+3. Sampler tables: more than 64 different per frame in cutscenes/city - allow more (smaller tables or a bigger heap).
+4. Invalid function pointer 0x8241CD70 called from 0x8241C040: find what it should be.
+5. Descriptor use: city peaks at ~334k of 450k per frame - share tables between draws before it runs out again.
+6. Controls: smooth mouse look; check the default key layout against the game's actions.
+7. Parked: cutscene sleeve flicker (see above).
