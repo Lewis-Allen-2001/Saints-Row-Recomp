@@ -447,3 +447,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   a resolved image, per slot) to see where that texture comes from.
 - Pixel log now also records the DEPTH at the pixel after every draw (depth plane -> full-size R32 scratch -> 1 texel to
   readback), so we can see whether the skin light pass should have been rejected by depth at the brow.
+- Pixel log with depth + texture log (frame 960, brow pixel) - corrects the earlier reading:
+  - C5F13631 is NOT a skin pass: its textures are exactly the eyebrow's (slot 0 11A28000 / 11A3F000 DXT1, slot 1
+    01E38000, slot 2 005A2000 CTX1). It is the EYEBROW's per-light pass (VS 16889B5C). Depth at the pixel stays at the
+    brow's 0.1217187 throughout, so depth/stencil behave; the texture is not a runtime-built one either.
+  - Per light: C5F13631 writes that light's lighting of the brow (light 1: 0,0,0; light 2: 0.337 0.259 0.157;
+    light 3: 1,1,1 saturated), then 78C752EB adds the running total (a resolved copy). Light 3 alone saturates.
+- So the bug is in what C5F13631 computes for light 3 at the brow (shader maths or that light's constants).
+  Probe registers are now divided by 16 so values above 1 survive the 8-bit target, and with --pixel-log +
+  --log-textures the pixel shader constants of each of that shader's draws are logged.

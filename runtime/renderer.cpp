@@ -352,8 +352,8 @@ Shader* GetShader(XeShaderCode code, bool pixel)
                     if (open != std::string::npos)
                     {
                         size_t ls = h.rfind('\n', open);
-                        h.insert(ls + 1, "      xe_color[0] = float4(r[" + std::to_string(pr.second - 1000) + "].xyz, 1.0); break;\n");
-                        Log("probing pixel shader %016llX register r%u before its output\n", (unsigned long long)code.hash, pr.second - 1000);
+                        h.insert(ls + 1, "      xe_color[0] = float4(r[" + std::to_string(pr.second - 1000) + "].xyz * (1.0 / 16.0), 1.0); break;\n");
+                        Log("probing pixel shader %016llX register r%u (divided by 16) before its output\n", (unsigned long long)code.hash, pr.second - 1000);
                     }
                     continue;
                 }
@@ -1211,6 +1211,21 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     g.list->IASetIndexBuffer(&ibv);
     g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
     if (g_pixFrame && g.frameNumber == g_pixFrame) PixelLogCopy(regs, ct, dt, vsCode.hash, psCode.hash, false);
+    if (g_pixFrame && g.frameNumber == g_pixFrame)
+        for (uint64_t h : g_logTexShaders)
+            if (h == psCode.hash)
+            {
+                // with --pixel-log + --log-textures: the pixel shader's float constants for each of its draws in that frame
+                Log(">> ps %016llX draw #%llu constants:", (unsigned long long)h, (unsigned long long)g.draws);
+                for (uint32_t c = 0; c < 256; c++)
+                {
+                    float v[4] = { RegF(regs, 0x4400 + c * 4), RegF(regs, 0x4401 + c * 4), RegF(regs, 0x4402 + c * 4), RegF(regs, 0x4403 + c * 4) };
+                    if (c > 40 && c < 248) continue;
+                    if (v[0] == 0 && v[1] == 0 && v[2] == 0 && v[3] == 0) continue;
+                    Log(" c%u=(%g %g %g %g)", c, v[0], v[1], v[2], v[3]);
+                }
+                Log(" bool0=%08X\n", regs[0x4900]);
+            }
     g.drawn++;
 }
 
