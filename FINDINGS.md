@@ -422,3 +422,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   gave NaN / inf -> clamped to white.
 - Fix: XeMul / XeMul4 / XeDp4 helpers; mul, mad, dp4, dp3, dp2add, dst and the scalar muls (muls, muls_prev,
   muls_prev2, mulsc) use them.
+- Legacy multiply: no visible change to the brows (kept; matches Xenia). Checked CTX1 decode against Xenia
+  (endpoints and weight order): it matches.
+- Next: pixel log + probe of the skin light shader C5F13631 at r1 (the diffuse term, before specular and fog) to see
+  which term reaches 1.0.
