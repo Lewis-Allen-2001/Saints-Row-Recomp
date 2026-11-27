@@ -582,3 +582,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   Fix run: XMA dump removed from the watchdog (its question is answered). If speed returns, the dump was the cause.
 - Cutscene look: hair and eyebrow edges are hard and jagged (alpha test). The 360 likely uses alpha-to-coverage for
   these; check RB_COLORCONTROL alpha-to-mask later.
+- Run 2026-11-27 21:26 (XMA dump removed): still slow, same GPU stalls (20-80 s, 125-185 s). CORRECTION: the dump was
+  NOT the cause. The stalls line up with "new vertex/pixel shader" lines: every new shader is compiled with FXC on the
+  GPU thread, and the game waits on the GPU meanwhile.
+- Fix: compiled shaders are cached on disk (runtime\build\shadercache\<HLSL hash>.dxbc), so each is compiled once ever.
+  Also logged: any shader compile or pipeline creation over 250 ms, and every 300 frames the total compile / pipeline
+  time ("renderer time:"). The first run after this fills the cache; the second run shows the gain.

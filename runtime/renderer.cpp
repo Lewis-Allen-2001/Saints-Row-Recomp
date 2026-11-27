@@ -22,6 +22,7 @@
 #include <vector>
 #include <utility>
 #include <set>
+#include <chrono>
 #include "runtime.h"
 #include "renderer.h"
 #include "video.h"
@@ -78,6 +79,7 @@ struct Texture { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{
 struct State
 {
     bool disabled = false, failed = false, ready = false;
+    double shaderCompileMs = 0, psoMs = 0; uint32_t shaderCompiles = 0, shaderCacheHits = 0;   // load-time costs
     ID3D12Device* dev = nullptr;
     ID3D12CommandQueue* queue = nullptr;
     IDXGISwapChain3* swap = nullptr;
@@ -415,6 +417,31 @@ Shader* GetShader(XeShaderCode code, bool pixel)
                     s.info.hlsl.insert(end, std::string("    xe_color[0].rgb = ") + kCol[i % 6] + ";\n");
                 Log("highlighting pixel shader %016llX as colour %zu\n", (unsigned long long)code.hash, i + 1);
             }
+    // compiled-shader cache on disk (shadercache\<hash of the HLSL>.dxbc next to the exe): FXC can take seconds on
+    // big translated shaders, and every compile stalls the GPU thread (the game then waits on the GPU)
+    uint64_t ckey = 1469598103934665603ull;
+    for (char ch : s.info.hlsl) { ckey ^= (uint8_t)ch; ckey *= 1099511628211ull; }
+    ckey ^= pixel ? 0x5053ull : 0x5653ull; ckey *= 1099511628211ull;
+    static std::string cacheDir;
+    if (cacheDir.empty())
+    {
+        char exe[MAX_PATH]; GetModuleFileNameA(nullptr, exe, MAX_PATH);
+        cacheDir = exe; cacheDir = cacheDir.substr(0, cacheDir.find_last_of("\\/") + 1) + "shadercache";
+        CreateDirectoryA(cacheDir.c_str(), nullptr);
+    }
+    char cachePath[MAX_PATH + 64]; snprintf(cachePath, sizeof cachePath, "%s\\%016llx.dxbc", cacheDir.c_str(), (unsigned long long)ckey);
+    if (HANDLE f = CreateFileA(cachePath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); f != INVALID_HANDLE_VALUE)
+    {
+        DWORD size = GetFileSize(f, nullptr), got = 0;
+        if (size && size != INVALID_FILE_SIZE && SUCCEEDED(D3DCreateBlob(size, &s.blob)) &&
+            ReadFile(f, s.blob->GetBufferPointer(), size, &got, nullptr) && got == size)
+        {
+            CloseHandle(f); g.shaderCacheHits++; s.ok = true; return &s;
+        }
+        if (s.blob) { s.blob->Release(); s.blob = nullptr; }
+        CloseHandle(f);
+    }
+    auto t0 = std::chrono::steady_clock::now();
     ID3DBlob* err = nullptr;
     HRESULT hr = D3DCompile(s.info.hlsl.data(), s.info.hlsl.size(), "xenos", nullptr, nullptr, "main", pixel ? "ps_5_0" : "vs_5_0",
                             D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &s.blob, &err);
@@ -430,6 +457,13 @@ Shader* GetShader(XeShaderCode code, bool pixel)
         Log("!! renderer: shader %016llX does not compile: %s\n", (unsigned long long)code.hash, err ? (const char*)err->GetBufferPointer() : "?");
         if (err) err->Release();
         return nullptr;
+    }
+    {
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        g.shaderCompileMs += ms; g.shaderCompiles++;
+        if (ms > 250) Log(">> renderer: compiling %s shader %016llX took %.0f ms\n", pixel ? "pixel" : "vertex", (unsigned long long)code.hash, ms);
+        HANDLE f = CreateFileA(cachePath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (f != INVALID_HANDLE_VALUE) { DWORD w = 0; WriteFile(f, s.blob->GetBufferPointer(), (DWORD)s.blob->GetBufferSize(), &w, nullptr); CloseHandle(f); }
     }
     s.ok = true;
     return &s;
@@ -527,7 +561,13 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     d.DSVFormat = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
     d.SampleDesc.Count = 1;
     ID3D12PipelineState* pso = nullptr;
+    auto tp = std::chrono::steady_clock::now();
     HRESULT hr = g.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso));
+    {
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp).count();
+        g.psoMs += ms;
+        if (ms > 250) Log(">> renderer: creating a pipeline took %.0f ms\n", ms);
+    }
     if (FAILED(hr))
     {
         static int s_logs = 0;
@@ -1735,6 +1775,9 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
             g.frameNumber, (unsigned long long)g.draws, (unsigned long long)g.drawn, (unsigned long long)g.skipped,
             g.skipReasons[0], g.skipReasons[1], g.skipReasons[2], g.skipReasons[3], g.skipReasons[4], g.skipReasons[5], g.skipReasons[6],
             g.shaders.size(), g.psos.size(), g.textures.size());
+    if (g.frameNumber % 300 == 0)
+        Log(">> renderer time: %u shaders compiled in %.1f s total, %u loaded from the shader cache; pipelines created in %.1f s total\n",
+            g.shaderCompiles, g.shaderCompileMs / 1000, g.shaderCacheHits, g.psoMs / 1000);
     if (g.frameNumber == 1 || g.frameNumber % 300 == 0)
         Log(">> renderer targets: %zu colour, %zu depth, %zu resolved images, %llu copies done (%llu of depth); frames shown from the front buffer %llu, fallback %llu\n",
             g.colorTargets.size(), g.depthTargets.size(), g.resolved.size(), (unsigned long long)g.resolvesDone, (unsigned long long)g.depthResolves,

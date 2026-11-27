@@ -30,3 +30,4 @@ test_summary.txt
 # captured game shaders (game data, stays local)
 shaders/
 *.bin
+shadercache/
