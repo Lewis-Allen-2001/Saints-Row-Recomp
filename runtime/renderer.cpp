@@ -873,7 +873,6 @@ float Float20e4ToFloat(uint32_t v)
 // colour / depth clears to the source surface.
 // F9 in the game window: pixel-log the screen pixel under the mouse for the next 6 frames (set from the window thread)
 static std::atomic<int> g_pixRequestX{-1}, g_pixRequestY{-1};
-void RequestPixelLog(int x, int y) { g_pixRequestY = y; g_pixRequestX = x; }
 static bool PixLogFrame() { return g_pixFrame && g.frameNumber >= g_pixFrame && g.frameNumber < g_pixFrame + g_pixFrames; }
 
 void Resolve(const uint32_t* regs)
@@ -1193,6 +1192,8 @@ bool TraceReady()
 }
 
 } // namespace
+
+void RequestPixelLog(int x, int y) { g_pixRequestY = y; g_pixRequestX = x; }   // F9 (video.cpp)
 
 bool g_noDepthBias = false;   // --no-depth-bias (diagnostics)
 bool g_noCull = false;   // --no-cull: draw both faces (diagnostics)
