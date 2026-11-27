@@ -456,3 +456,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - So the bug is in what C5F13631 computes for light 3 at the brow (shader maths or that light's constants).
   Probe registers are now divided by 16 so values above 1 survive the 8-bit target, and with --pixel-log +
   --log-textures the pixel shader constants of each of that shader's draws are logged.
+- Constants + scaled probe (r1/16) for the eyebrow light pass C5F13631: each light is drawn twice (first with c34 =
+  (60,0,0,0), second with c34/c35 = light data); only the second touches the pixel. Light colours (c2) are sane
+  (~0.5-0.7). At the probe point r1 = (1.0, 0, 0) for all three lights = fog factor 1 in x, diffuse y/z ~0. So the white
+  comes from r0 (diffuse + specular sum); specular uses pow(x, 13) (c31.x = 13), which explodes if x > 1. c27..c32 hold
+  scalars in .x with junk in .yzw (game uploads scalars from a float array) - only .x is read, harmless.
+- Next: probe r0 (/16).
