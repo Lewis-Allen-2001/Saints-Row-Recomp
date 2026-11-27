@@ -712,3 +712,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   So the game signals the chip some other way (earlier dumps showed 0x01000000 at 0x69C, 0x6C4, 0x6DC...).
   Diagnostic 1: every 10 s, log all non-zero XMA registers and the first 8 contexts in use.
   ("1 warning generated" in the build = a harmless strcpy deprecation warning.)
+- Run 2026-11-27 23:27 (XMA register dump): the game writes its kick / lock / clear masks to registers 0xDF2 / 0xE32 /
+  0xE42 - exactly Xenia's 0x650 / 0x690 / 0x6A0 plus 0x7A2. 0x7A2 * 32 = 62528 = 0x3D1000 / 64: the game computes a
+  context's number as (physical address / 64) & 0xFFFF without subtracting the array base (0x163D1000). So the
+  hardware's array sits on a 4 MB boundary. Fix: allocate the context array 4 MB-aligned. Contexts are filled in
+  sensibly (input/output pointers, valid bits, stereo/rate bits), so decoding should follow once kicks arrive.

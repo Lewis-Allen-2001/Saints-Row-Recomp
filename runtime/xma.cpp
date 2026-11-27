@@ -296,7 +296,10 @@ IMPL(XMACreateContext)   // (u32* contextOut) -> 0
     std::lock_guard<std::mutex> lk(g_xmaMutex);
     if (!g_array)
     {
-        g_array = AllocPhysical(kContexts * 64, 256);
+        // The game turns a context pointer into its number as (physical address / 64) & 0xFFFF - it does not
+        // subtract the array base - so the array must start on a 4 MB boundary (64 bytes x 65536), as the real
+        // kernel's is. (With it at 0x163D1000 the game kicked "context 62528+n" at register 0xDF2 instead of 0x650.)
+        g_array = AllocPhysical(kContexts * 64, 0x400000);
         ST32(RegAddr(kRegContextArray), g_array & 0x1FFFFFFFu);   // physical address of the array
 #ifdef SR_HAVE_FFMPEG
         av_log_set_level(AV_LOG_ERROR);
