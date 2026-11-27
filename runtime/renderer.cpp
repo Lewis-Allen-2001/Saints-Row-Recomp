@@ -36,7 +36,7 @@ uint64_t g_traceShader = 0;   // --trace-shader HASH (with --pixel-log)
 std::vector<uint64_t> g_logTexShaders;   // --log-textures h1,h2
 std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
 uint32_t g_dumpFrame = 0;
-uint32_t g_pixFrame = 0; int g_pixX = 0, g_pixY = 0;   // --pixel-log FRAME,X,Y: every draw's effect on one screen pixel   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
+uint32_t g_pixFrame = 0; int g_pixX = 0, g_pixY = 0, g_pixX2 = -1, g_pixY2 = -1;   // second pixel optional   // --pixel-log FRAME,X,Y: every draw's effect on one screen pixel   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
 
 namespace {
 
@@ -93,6 +93,8 @@ struct State
     uint64_t depthResolves = 0, resolvesDone = 0, presentsFront = 0, presentsFallback = 0;
     ID3D12RootSignature* blitRoot = nullptr;
     ID3D12PipelineState* blitPso = nullptr;
+    ID3D12DescriptorHeap* samplerHeap = nullptr; UINT samplerInc = 0, samplerTablesUsed = 0;
+    std::unordered_map<uint64_t, UINT> samplerTables;      // hash of 32 sampler states -> first descriptor of its table
     ID3D12DescriptorHeap* srvHeap = nullptr;               // shader visible, kFrames * kDescriptorsPerFrame
     ID3D12DescriptorHeap* cpuSrvHeap = nullptr;            // non-visible: textures + null views
     UINT srvInc = 0, cpuSrvUsed = 0;
@@ -128,7 +130,7 @@ struct State
     uint64_t depthFuncDraws[8] = {};
     uint64_t depthClears = 0; float lastDepthClear = 1.0f;
     // --pixel-log: after each draw of the chosen frame, the chosen pixel of its target is copied to a readback buffer
-    struct PixEntry { uint64_t draw, vs, ps; uint32_t colorBase, surf, blend, depthCtl, mask, stencil; int tx, ty; bool resolve; uint32_t dest; DXGI_FORMAT fmt; bool hasDepth = false; };
+    struct PixEntry { uint64_t draw, vs, ps; uint32_t colorBase, surf, blend, depthCtl, mask, stencil; int tx, ty; bool resolve; uint32_t dest; DXGI_FORMAT fmt; bool hasDepth = false; int pix = 0; };
     ID3D12Resource* pixReadback = nullptr;
     // --trace-shader: every result of one pixel shader at the pixel-log pixel, per draw (u0)
     ID3D12Resource* traceBuf = nullptr; ID3D12Resource* traceZero = nullptr; ID3D12Resource* traceReadback = nullptr;
@@ -230,7 +232,7 @@ bool Init()
     nv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER; nv.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; nv.Buffer.NumElements = 1; g.nullBuffer = CpuSrv(); g.dev->CreateShaderResourceView(nullptr, &nv, g.nullBuffer);
 
     // root signature: b0 VS floats, b0 PS floats, b1 bool/loop, b2 fetch, b3 system, table t0..t41, 32 static samplers
-    D3D12_ROOT_PARAMETER rp[7] = {};
+    D3D12_ROOT_PARAMETER rp[8] = {};
     for (int i = 0; i < 5; i++) { rp[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; rp[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL; }
     rp[0].Descriptor.ShaderRegister = 0; rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
     rp[1].Descriptor.ShaderRegister = 0; rp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -240,15 +242,17 @@ bool Init()
     D3D12_DESCRIPTOR_RANGE range{}; range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; range.NumDescriptors = kTableSize; range.BaseShaderRegister = 0;
     rp[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; rp[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     rp[5].DescriptorTable.NumDescriptorRanges = 1; rp[5].DescriptorTable.pDescriptorRanges = &range;
-    D3D12_STATIC_SAMPLER_DESC ss[kStaticTextureSlots] = {};
-    for (UINT i = 0; i < kStaticTextureSlots; i++)
+    // s0..s31: a sampler table built from each texture's fetch constant (filters, clamp modes, LOD range)
+    D3D12_DESCRIPTOR_RANGE srange{}; srange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER; srange.NumDescriptors = kStaticTextureSlots; srange.BaseShaderRegister = 0;
+    rp[7].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; rp[7].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    rp[7].DescriptorTable.NumDescriptorRanges = 1; rp[7].DescriptorTable.pDescriptorRanges = &srange;
     {
-        ss[i].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-        ss[i].AddressU = ss[i].AddressV = ss[i].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
-        ss[i].MaxLOD = D3D12_FLOAT32_MAX; ss[i].ShaderRegister = i; ss[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+        D3D12_DESCRIPTOR_HEAP_DESC sh{}; sh.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER; sh.NumDescriptors = 2048; sh.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        if (FAILED(hr = g.dev->CreateDescriptorHeap(&sh, IID_PPV_ARGS(&g.samplerHeap)))) { Fail("sampler heap", hr); return false; }
+        g.samplerInc = g.dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
     }
     rp[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; rp[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; rp[6].Descriptor.ShaderRegister = 4;   // u4: --trace-shader (SM5: u0-u3 overlap the colour outputs)
-    D3D12_ROOT_SIGNATURE_DESC rs{}; rs.NumParameters = 7; rs.pParameters = rp; rs.NumStaticSamplers = kStaticTextureSlots; rs.pStaticSamplers = ss;
+    D3D12_ROOT_SIGNATURE_DESC rs{}; rs.NumParameters = 8; rs.pParameters = rp; rs.NumStaticSamplers = 0; rs.pStaticSamplers = nullptr;
     rs.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     ID3DBlob* rsBlob = nullptr; ID3DBlob* rsErr = nullptr;
     if (FAILED(hr = D3D12SerializeRootSignature(&rs, D3D_ROOT_SIGNATURE_VERSION_1, &rsBlob, &rsErr)))
@@ -520,6 +524,82 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     return pso;
 }
 
+// Xenia texture_util: the level at which mips start sharing one 32x32 tile, and a packed level's offset (in texels)
+uint32_t Log2Ceil(uint32_t v) { uint32_t l = 0; while ((1u << l) < v) l++; return l; }
+uint32_t PackedMipLevel(uint32_t w, uint32_t h) { uint32_t l = Log2Ceil(w < h ? w : h); return l > 4 ? l - 4 : 0; }
+bool PackedMipOffset(uint32_t w, uint32_t h, uint32_t mip, uint32_t& x, uint32_t& y)
+{
+    uint32_t lw = Log2Ceil(w), lh = Log2Ceil(h), ls = lw < lh ? lw : lh;
+    x = y = 0;
+    if (ls > 4 + mip) return false;
+    uint32_t base = ls > 4 ? ls - 4 : 0, pm = mip - base;
+    bool wide = lw > (lh > 1 ? lh : 1);
+    if (pm < 3) { if (wide) y = 16 >> pm; else x = 16 >> pm; }
+    else if (wide) x = (1u << (lw - base)) >> (pm - 2);
+    else y = (1u << (lh - base)) >> (pm - 2);
+    return true;
+}
+
+// Sampler state of a fetch constant, as one key: clamp x/y/z (dword 0 bits 10-18), mag/min/mip filter (dword 3 bits
+// 19-24), anisotropy (dword 3 bits 25-27), LOD min/max (dword 4 bits 2-9), LOD bias (dword 4 bits 12-21, 5 fraction
+// bits), border colour (dword 5 bits 0-1). Enums as Xenia xenos.h (ClampMode, TextureFilter, AnisoFilter, BorderColor).
+uint64_t SamplerKey(const uint32_t* f)
+{
+    return (uint64_t)((f[0] >> 10) & 0x1FF) | (uint64_t)((f[3] >> 19) & 0x1FF) << 9 | (uint64_t)((f[4] >> 2) & 0xFF) << 18
+         | (uint64_t)((f[4] >> 12) & 0x3FF) << 26 | (uint64_t)(f[5] & 3) << 36 | 1ull << 40;
+}
+D3D12_SAMPLER_DESC SamplerFromKey(uint64_t k)
+{
+    D3D12_SAMPLER_DESC d{};
+    if (!(k >> 40))   // unused slot: plain linear repeat
+    {
+        d.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR; d.AddressU = d.AddressV = d.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        d.MaxLOD = D3D12_FLOAT32_MAX; return d;
+    }
+    static const D3D12_TEXTURE_ADDRESS_MODE kAddr[8] = { D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_MIRROR,
+        D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+        D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE, D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE };
+    d.AddressU = kAddr[k & 7]; d.AddressV = kAddr[(k >> 3) & 7]; d.AddressW = kAddr[(k >> 6) & 7];
+    uint32_t mag = (k >> 9) & 3, min = (k >> 11) & 3, mip = (k >> 13) & 3, aniso = (k >> 15) & 7;
+    bool magL = mag == 1, minL = min == 1, mipL = mip == 1;
+    d.Filter = D3D12_ENCODE_BASIC_FILTER(minL ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT,
+                                         magL ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT,
+                                         mipL ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT, D3D12_FILTER_REDUCTION_TYPE_STANDARD);
+    if (aniso >= 2 && aniso <= 5) { d.Filter = D3D12_FILTER_ANISOTROPIC; d.MaxAnisotropy = 1u << (aniso - 1); }
+    uint32_t minLevel = (k >> 18) & 0xF, maxLevel = (k >> 22) & 0xF;
+    int32_t bias = (int32_t)(((k >> 26) & 0x3FF) << 22) >> 22;
+    d.MinLOD = (float)minLevel; d.MaxLOD = mip == 2 ? (float)minLevel : (float)maxLevel;   // 2 = base map only
+    d.MipLODBias = bias / 32.0f;
+    float bc = ((k >> 36) & 3) == 1 ? 1.0f : 0.0f;
+    d.BorderColor[0] = d.BorderColor[1] = d.BorderColor[2] = bc; d.BorderColor[3] = bc;
+    d.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+    return d;
+}
+// GPU handle of a 32-sampler table for these states (tables are created once and reused; 64 fit in the heap)
+D3D12_GPU_DESCRIPTOR_HANDLE SamplerTable(const uint64_t keys[32])
+{
+    uint64_t h = 1469598103934665603ull;
+    for (int i = 0; i < 32; i++) { h ^= keys[i]; h *= 1099511628211ull; }
+    auto it = g.samplerTables.find(h);
+    UINT first;
+    if (it != g.samplerTables.end()) first = it->second;
+    else if ((g.samplerTablesUsed + 1) * 32 <= 2048)
+    {
+        first = g.samplerTablesUsed++ * 32;
+        D3D12_CPU_DESCRIPTOR_HANDLE c = g.samplerHeap->GetCPUDescriptorHandleForHeapStart(); c.ptr += (SIZE_T)first * g.samplerInc;
+        for (int i = 0; i < 32; i++) { D3D12_SAMPLER_DESC d = SamplerFromKey(keys[i]); g.dev->CreateSampler(&d, c); c.ptr += g.samplerInc; }
+        g.samplerTables[h] = first;
+    }
+    else
+    {
+        static bool s_warned = false;
+        if (!s_warned) { s_warned = true; Log("!! renderer: more than 64 different sampler tables - later ones reuse the first\n"); }
+        first = 0;
+    }
+    D3D12_GPU_DESCRIPTOR_HANDLE gh = g.samplerHeap->GetGPUDescriptorHandleForHeapStart(); gh.ptr += (UINT64)first * g.samplerInc;
+    return gh;
+}
+
 // Texture for a fetch slot (decoded + uploaded once, then cached).
 D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint32_t dim, bool* fromResolve = nullptr)
 {
@@ -533,65 +613,110 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint
     t.format = f[1] & 0x3F; t.endian = (f[1] >> 6) & 3; t.address = f[1] & 0xFFFFF000u;
     t.width = (f[2] & 0x1FFF) + 1; t.height = ((f[2] >> 13) & 0x1FFF) + 1;
     if (!t.address || t.width > 4096 || t.height > 4096) return fallback;
-    // Packed mips (fetch dword 5 bit 11): a level whose shorter side is <= 16 texels lives inside a shared 32x32 tile,
-    // at texel offset 16 along x (y for wide textures) for the first packed level, as Xenia's GetPackedMipOffset.
-    // A 16x16 eyebrow normal map read from (0, 0) came out all zero -> non-unit normal -> pow(N.H, 13) blew up white.
-    if ((f[5] >> 11) & 1)
-    {
-        auto log2c = [](uint32_t v) { uint32_t l = 0; while ((1u << l) < v) l++; return l; };
-        uint32_t lw = log2c(t.width), lh = log2c(t.height);
-        if ((lw < lh ? lw : lh) <= 4)
-        {
-            bool wide = lw > (lh > 1 ? lh : 1);
-            if (wide) t.offY = 16; else t.offX = 16;
-        }
-    }
+    // Mip chain layout as Xenia's GetGuestTextureLayout / GetPackedMipOffset (texture_util.cc):
+    // - packed mips (dword 5 bit 11): once the shorter side is <= 16 texels, that level and all smaller ones share one
+    //   32x32 tile, each at its own offset (the base level too, if it is that small);
+    // - levels >= 1 start at the mip address (dword 5 bits 12-31), each level's size taken from the power-of-two
+    //   rounded base, pitch and height aligned to 32 blocks, every level aligned to 4 KB.
+    bool packedMips = ((f[5] >> 11) & 1) != 0;
+    uint32_t packedLevel = packedMips ? PackedMipLevel(t.width, t.height) : 99;
+    if (packedLevel == 0) PackedMipOffset(t.width, t.height, 0, t.offX, t.offY);
     {
         auto rit = g.resolved.find(t.address & 0x1FFFF000u);             // an image the GPU copied there (resolve)
         if (rit != g.resolved.end() && rit->second.res) { if (fromResolve) *fromResolve = true; return rit->second.srv; }
     }
-    uint64_t key = (uint64_t)t.address << 32 ^ (uint64_t)t.format << 26 ^ (uint64_t)t.width << 13 ^ t.height ^ (uint64_t)t.pitch << 40 ^ (uint64_t)(t.offX | t.offY) << 58;
+    uint64_t key = (uint64_t)t.address << 32 ^ (uint64_t)t.format << 26 ^ (uint64_t)t.width << 13 ^ t.height ^ (uint64_t)t.pitch << 40 ^ (uint64_t)(t.offX | t.offY) << 58 ^ (uint64_t)f[5] * 0x9E3779B97F4A7C15ull ^ (uint64_t)((f[4] >> 6) & 0xF) << 61;
     auto it = g.textures.find(key);
     if (it != g.textures.end()) { it->second.lastUsed = g.frameNumber; return it->second.srv; }
 
-    std::vector<uint32_t> pixels;
-    if (!DecodeTexture(t, pixels)) { g.textures[key] = Texture{ nullptr, g.nullSrv2D, g.frameNumber }; return g.nullSrv2D; }
+    uint32_t mipAddress = f[5] & 0xFFFFF000u;
+    uint32_t maxLevel = (f[4] >> 6) & 0xF, maxDim = t.width > t.height ? t.width : t.height, dimLevels = 0;
+    while ((2u << dimLevels) <= maxDim) dimLevels++;
+    if (maxLevel > dimLevels) maxLevel = dimLevels;
+    if (!mipAddress) maxLevel = 0;
+    std::vector<std::vector<uint32_t>> levels(1);
+    if (!DecodeTexture(t, levels[0])) { g.textures[key] = Texture{ nullptr, g.nullSrv2D, g.frameNumber }; return g.nullSrv2D; }
+    {
+        bool block = t.format == 18 || t.format == 19 || t.format == 20 || t.format == 60;
+        uint32_t bw = block ? 4 : 1, bpb = t.format == 2 ? 1 : t.format == 4 ? 2 : (t.format == 18 || t.format == 60) ? 8 : (t.format == 19 || t.format == 20) ? 16 : 4;
+        auto np2 = [](uint32_t v) { uint32_t p = 1; while (p < v) p <<= 1; return p; };
+        auto align = [](uint32_t v, uint32_t a) { return (v + a - 1) / a * a; };
+        auto levelPitchTexels = [&](uint32_t l) {
+            uint32_t w = np2(t.width) >> l; if (!w) w = 1;
+            uint32_t rowAlign = t.tiled ? 32 : (256 / bpb > 32 ? 256 / bpb : 32);
+            return align(align(w, bw) / bw, rowAlign) * bw; };
+        auto levelBytes = [&](uint32_t l) {
+            uint32_t h = np2(t.height) >> l; if (!h) h = 1;
+            return align(levelPitchTexels(l) / bw * bpb * align(align(h, bw) / bw, 32), 4096); };
+        for (uint32_t l = 1; l <= maxLevel; l++)
+        {
+            TexInfo m = t;
+            m.width = t.width >> l ? t.width >> l : 1; m.height = t.height >> l ? t.height >> l : 1;
+            m.offX = m.offY = 0;
+            uint32_t storeLevel = l < packedLevel ? l : (packedLevel ? packedLevel : 1);
+            uint32_t levelOffset = 0;
+            for (uint32_t k = 1; k < storeLevel; k++) levelOffset += levelBytes(k);
+            m.address = mipAddress + levelOffset;
+            m.pitch = levelPitchTexels(packedLevel == 0 ? 0 : storeLevel);   // a level-0 mip tail uses level-0 sizes (Xenia)
+            if (l >= packedLevel) PackedMipOffset(t.width, t.height, l, m.offX, m.offY);
+            std::vector<uint32_t> px;
+            if (!DecodeTexture(m, px)) break;
+            levels.push_back(std::move(px));
+        }
+    }
+    // (decoded above: levels[0] = base, then each mip level)
     D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC rd{};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = t.width; rd.Height = t.height; rd.DepthOrArraySize = 1;
-    rd.MipLevels = 1; rd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; rd.SampleDesc.Count = 1;
+    rd.MipLevels = (UINT16)levels.size(); rd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; rd.SampleDesc.Count = 1;
     Texture tex;
     if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&tex.res))))
         return fallback;
     // the texture's swizzle (fetch dword 3, bits 1-12): 3 bits per output channel, 0-3 = source channel, 4 = 0, 5 = 1
     uint32_t swz = (f[3] >> 1) & 0xFFF;
     if (swz != 0x688)
-        for (uint32_t& px : pixels)
-        {
-            uint8_t srcc[4] = { (uint8_t)(px >> 16), (uint8_t)(px >> 8), (uint8_t)px, (uint8_t)(px >> 24) };   // R G B A
-            uint8_t o[4];
-            for (int c = 0; c < 4; c++) { uint32_t sel = (swz >> (3 * c)) & 7; o[c] = sel < 4 ? srcc[sel] : sel == 5 ? 255 : 0; }
-            px = (uint32_t)o[3] << 24 | (uint32_t)o[0] << 16 | (uint32_t)o[1] << 8 | o[2];
-        }
-    // upload through a temporary buffer of its own (released when this frame's buffers are reused)
-    UINT64 rowPitch = AlignUp((UINT64)t.width * 4, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+        for (auto& pixels : levels)
+            for (uint32_t& px : pixels)
+            {
+                uint8_t srcc[4] = { (uint8_t)(px >> 16), (uint8_t)(px >> 8), (uint8_t)px, (uint8_t)(px >> 24) };   // R G B A
+                uint8_t o[4];
+                for (int c = 0; c < 4; c++) { uint32_t sel = (swz >> (3 * c)) & 7; o[c] = sel < 4 ? srcc[sel] : sel == 5 ? 255 : 0; }
+                px = (uint32_t)o[3] << 24 | (uint32_t)o[0] << 16 | (uint32_t)o[1] << 8 | o[2];
+            }
+    // upload all levels through one temporary buffer of its own (released when this frame's buffers are reused)
+    std::vector<UINT64> offsets(levels.size()), pitches(levels.size());
+    UINT64 total = 0;
+    for (size_t l = 0; l < levels.size(); l++)
+    {
+        UINT lw = t.width >> l ? t.width >> l : 1, lh = t.height >> l ? t.height >> l : 1;
+        pitches[l] = AlignUp((UINT64)lw * 4, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+        offsets[l] = total; total = AlignUp(total + pitches[l] * lh, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+    }
     D3D12_HEAP_PROPERTIES up{}; up.Type = D3D12_HEAP_TYPE_UPLOAD;
-    D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = rowPitch * t.height; bd.Height = 1;
+    D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = total; bd.Height = 1;
     bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     ID3D12Resource* tmp = nullptr;
     if (FAILED(g.dev->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&tmp))))
     { tex.res->Release(); return fallback; }
     uint8_t* dst = nullptr; D3D12_RANGE none{ 0, 0 };
     tmp->Map(0, &none, (void**)&dst);
-    for (uint32_t y = 0; y < t.height; y++) memcpy(dst + y * rowPitch, &pixels[(size_t)y * t.width], (size_t)t.width * 4);
+    for (size_t l = 0; l < levels.size(); l++)
+    {
+        UINT lw = t.width >> l ? t.width >> l : 1, lh = t.height >> l ? t.height >> l : 1;
+        for (UINT y = 0; y < lh; y++) memcpy(dst + offsets[l] + y * pitches[l], &levels[l][(size_t)y * lw], (size_t)lw * 4);
+    }
     tmp->Unmap(0, nullptr);
     g.frames[g.frame].tempUploads.push_back(tmp);
-    D3D12_TEXTURE_COPY_LOCATION src{}, dstLoc{};
-    src.pResource = tmp; src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    src.PlacedFootprint.Offset = 0;
-    src.PlacedFootprint.Footprint = { DXGI_FORMAT_B8G8R8A8_UNORM, t.width, t.height, 1, (UINT)rowPitch };
-    dstLoc.pResource = tex.res; dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstLoc.SubresourceIndex = 0;
-    g.list->CopyTextureRegion(&dstLoc, 0, 0, 0, &src, nullptr);
+    for (size_t l = 0; l < levels.size(); l++)
+    {
+        UINT lw = t.width >> l ? t.width >> l : 1, lh = t.height >> l ? t.height >> l : 1;
+        D3D12_TEXTURE_COPY_LOCATION src{}, dstLoc{};
+        src.pResource = tmp; src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint.Offset = offsets[l];
+        src.PlacedFootprint.Footprint = { DXGI_FORMAT_B8G8R8A8_UNORM, lw, lh, 1, (UINT)pitches[l] };
+        dstLoc.pResource = tex.res; dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dstLoc.SubresourceIndex = (UINT)l;
+        g.list->CopyTextureRegion(&dstLoc, 0, 0, 0, &src, nullptr);
+    }
     D3D12_RESOURCE_BARRIER b = Transition(tex.res, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     g.list->ResourceBarrier(1, &b);
     tex.srv = CpuSrv();
@@ -901,7 +1026,7 @@ void Resolve(const uint32_t* regs)
 }
 
 // --pixel-log: copy the screen pixel (g_pixX, g_pixY), as it lands in this target (window offset applied), to the readback buffer
-void PixelLogCopy(const uint32_t* regs, State::ColorTarget* ct, State::DepthTarget* dt, uint64_t vs, uint64_t ps, bool resolve)
+void PixelLogCopyOne(const uint32_t* regs, State::ColorTarget* ct, State::DepthTarget* dt, uint64_t vs, uint64_t ps, bool resolve, int pixIndex, int sx, int sy)
 {
     if (!ct || !ct->res || g.pix.size() >= 8192) return;
     if (!g.pixReadback)
@@ -914,8 +1039,9 @@ void PixelLogCopy(const uint32_t* regs, State::ColorTarget* ct, State::DepthTarg
     }
     int wx = 0, wy = 0;
     if ((regs[0x2205] >> 16) & 1) WindowOffset(regs, wx, wy);
-    int tx = g_pixX + wx, ty = g_pixY + wy;
+    int tx = sx + wx, ty = sy + wy;
     State::PixEntry e{ g.draws, vs, ps, regs[0x2001] & 0x1FFF, regs[0x2000], regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x210D], tx, ty, resolve, regs[0x2319], ct->fmt };
+    e.pix = pixIndex;
     if (tx < 0 || ty < 0 || tx >= (int)ct->w || ty >= (int)ct->h) { e.tx = -1; g.pix.push_back(e); return; }
     D3D12_RESOURCE_BARRIER b = Transition(ct->res, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
     g.list->ResourceBarrier(1, &b);
@@ -964,6 +1090,11 @@ void PixelLogCopy(const uint32_t* regs, State::ColorTarget* ct, State::DepthTarg
         }
     }
     g.pix.push_back(e);
+}
+void PixelLogCopy(const uint32_t* regs, State::ColorTarget* ct, State::DepthTarget* dt, uint64_t vs, uint64_t ps, bool resolve)
+{
+    PixelLogCopyOne(regs, ct, dt, vs, ps, resolve, 0, g_pixX, g_pixY);
+    if (g_pixX2 >= 0) PixelLogCopyOne(regs, ct, dt, vs, ps, resolve, 1, g_pixX2, g_pixY2);
 }
 float HalfToFloat(uint16_t h)
 {
@@ -1147,12 +1278,14 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         v.Buffer.FirstElement = cPs / 16; g.dev->CreateShaderResourceView(fr.upload, &v, at(41));
     }
     uint32_t texSign[8] = {};
+    uint64_t samplerKeys[32] = {};
     for (UINT slot = 0; slot < 32; slot++)
     {
         uint32_t used = (vs->info.textureMask | ps->info.textureMask) & (1u << slot);
         uint32_t dim = (ps->info.textureMask & (1u << slot)) ? ps->info.textureDim[slot] : vs->info.textureDim[slot];
         bool fromResolve = false;
         D3D12_CPU_DESCRIPTOR_HANDLE s = used ? GetTexture(regs, slot, dim, &fromResolve) : g.nullSrv2D;
+        if (used) samplerKeys[slot] = SamplerKey(&regs[0x4800 + slot * 6]);
         if (used && !g_logTexShaders.empty())
         {
             // --log-textures: what each texture slot of the chosen shaders points at (once per address)
@@ -1246,9 +1379,12 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     }
     ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt, depthBias, slopeBias);
     if (!pso) { Skip(6); return; }
-    ID3D12DescriptorHeap* heaps[] = { g.srvHeap };
-    g.list->SetDescriptorHeaps(1, heaps);
+    if (g.samplerTablesUsed == 0) { uint64_t none[32] = {}; SamplerTable(none); }   // table 0: defaults (the fallback)
+    D3D12_GPU_DESCRIPTOR_HANDLE samplers = SamplerTable(samplerKeys);
+    ID3D12DescriptorHeap* heaps[] = { g.srvHeap, g.samplerHeap };
+    g.list->SetDescriptorHeaps(2, heaps);
     g.list->SetGraphicsRootSignature(g.root);
+    g.list->SetGraphicsRootDescriptorTable(7, samplers);
     g.list->SetGraphicsRootConstantBufferView(0, fr.gpu + cVs);
     g.list->SetGraphicsRootConstantBufferView(1, fr.gpu + cPs);
     g.list->SetGraphicsRootConstantBufferView(2, fr.gpu + cBool);
@@ -1361,11 +1497,15 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         uint8_t* p = nullptr; D3D12_RANGE all{ 0, 2 * 8192 * 512 };
         if (SUCCEEDED(g.pixReadback->Map(0, &all, (void**)&p)))
         {
-            Log(">> pixel log: frame %u, screen pixel (%d, %d), %zu draws / resolves; showing the ones that changed it\n", g_pixFrame, g_pixX, g_pixY, g.pix.size());
+            for (int pixIndex = 0; pixIndex < (g_pixX2 >= 0 ? 2 : 1); pixIndex++)
+            {
+            Log(">> pixel log: frame %u, screen pixel (%d, %d), %zu draws / resolves; showing the ones that changed it\n", g_pixFrame,
+                pixIndex ? g_pixX2 : g_pixX, pixIndex ? g_pixY2 : g_pixY, g.pix.size());
             std::unordered_map<uint64_t, uint64_t> last;   // (target base, surface) -> last value
             for (size_t k = 0; k < g.pix.size(); k++)
             {
                 auto& e = g.pix[k];
+                if (!e.resolve && e.pix != pixIndex) continue;
                 if (e.resolve)
                 {
                     Log("   #%llu resolve: copy control %08X colour base %X surface %08X dest %08X\n", (unsigned long long)e.draw, e.blend, e.colorBase, e.surf, e.dest);
@@ -1389,6 +1529,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
                 Log("   #%llu vs %016llX ps %016llX target %X surf %08X fmt %d at (%d,%d) blend %08X depthctl %08X mask %X stencil %08X -> %.3f %.3f %.3f %.3f depth %.7f\n",
                     (unsigned long long)e.draw, (unsigned long long)e.vs, (unsigned long long)e.ps, e.colorBase, e.surf, (int)e.fmt, e.tx, e.ty,
                     e.blend, e.depthCtl, e.mask, e.stencil, v[0], v[1], v[2], v[3], depth);
+            }
             }
             D3D12_RANGE none{ 0, 0 };
             g.pixReadback->Unmap(0, &none);

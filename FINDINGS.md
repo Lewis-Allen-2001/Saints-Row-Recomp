@@ -479,3 +479,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix: GetTexture applies that offset (TexInfo.offX/offY; decoder offsets in elements, /4 for block formats).
   Affects every small texture with packed mips (normal maps, masks, detail textures) across the game.
 - RESULT: packed-mip fix -> eyebrows correct (brown, shaded). Player Creation face is now complete.
+
+### 2026-11-27 - batch 1 (mips, samplers, seam data)
+- Mip levels: textures now upload their whole mip chain, laid out as Xenia's GetGuestTextureLayout (mips from the mip
+  address, power-of-two level sizes, 32-block pitch/height alignment, 4 KB per level, packed tail with
+  GetPackedMipOffset; a level-0 tail uses level-0 sizes). Expected: no more shimmer / flicker on distant surfaces.
+- Samplers: the 32 static linear+wrap samplers are replaced by a sampler table built from each fetch constant (clamp
+  x/y/z, mag/min/mip filter, anisotropy, LOD min/max/bias, border colour), enums as Xenia. Tables are cached (64 max).
+- Seam: --pixel-log now takes a second pixel (FRAME,X,Y,X2,Y2) so the two tiles can be compared draw by draw.

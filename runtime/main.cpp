@@ -382,9 +382,10 @@ int main(int argc, char** argv)
         else if (a == "--dump-draws" && i + 1 < argc) { extern uint32_t g_dumpFrame; g_dumpFrame = (uint32_t)atoi(argv[++i]); Log("dumping the draws of frame %u\n", g_dumpFrame); }
         else if (a == "--pixel-log" && i + 1 < argc)
         {
-            extern uint32_t g_pixFrame; extern int g_pixX, g_pixY;
-            unsigned f = 0; int x = 0, y = 0;
-            if (sscanf(argv[++i], "%u,%d,%d", &f, &x, &y) == 3) { g_pixFrame = f; g_pixX = x; g_pixY = y; Log("pixel log: frame %u pixel (%d, %d)\n", f, x, y); }
+            extern uint32_t g_pixFrame; extern int g_pixX, g_pixY, g_pixX2, g_pixY2;
+            unsigned f = 0; int x = 0, y = 0, x2 = -1, y2 = -1;
+            int n = sscanf(argv[++i], "%u,%d,%d,%d,%d", &f, &x, &y, &x2, &y2);
+            if (n >= 3) { g_pixFrame = f; g_pixX = x; g_pixY = y; if (n == 5) { g_pixX2 = x2; g_pixY2 = y2; } Log("pixel log: frame %u pixel (%d, %d)%s\n", f, x, y, n == 5 ? " and a second pixel" : ""); }
         }
         else if (a == "--probe-shader" && i + 1 < argc)
         {
