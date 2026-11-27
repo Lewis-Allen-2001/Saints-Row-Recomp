@@ -558,3 +558,6 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   whole screen draws. Next on Player Creation: floor flicker (right side, behind the character).
 - Added `--pixel-frames N` (with --pixel-log): log the pixel's colour/depth history for N consecutive frames in one
   run (probes and trace still only for the first frame), so a flicker shows up as a frame-to-frame difference.
+- Floor flicker: GONE after the depth-clear workaround (user saw none). Pixel log frames 960-963 at (1207,467) and
+  (1107,507): identical final colour every frame (0.275 0.267 0.255 / 0.145 0.145 0.149). The flicker was most likely
+  the right tile's floor fighting the left tile's leftover depth. Player Creation: no known rendering issue left.
