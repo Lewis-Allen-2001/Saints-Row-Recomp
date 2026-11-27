@@ -65,13 +65,13 @@ struct State
     ID3D12DescriptorHeap* dsvHeap = nullptr;
     UINT rtvInc = 0, dsvInc = 0, rtvUsed = 2, dsvUsed = 0;
     struct ColorTarget { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv{}; UINT w = 0, h = 0; };
-    struct DepthTarget { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE dsv{}; UINT w = 0, h = 0; };
-    struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0, bpp = 4; };
+    struct DepthTarget { ID3D12Resource* res = nullptr; ID3D12Resource* scratch = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE dsv{}; UINT w = 0, h = 0; };
+    struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0, bpp = 4; bool depth = false; };
     std::unordered_map<uint64_t, ColorTarget> colorTargets;   // (EDRAM base, pitch)
     std::unordered_map<uint64_t, DepthTarget> depthTargets;   // (EDRAM base, width, height)
     std::unordered_map<uint32_t, Resolved> resolved;          // guest physical address -> copied image
     ColorTarget* lastTarget = nullptr;
-    uint64_t resolvesDone = 0, presentsFront = 0, presentsFallback = 0;
+    uint64_t depthResolves = 0, resolvesDone = 0, presentsFront = 0, presentsFallback = 0;
     ID3D12RootSignature* blitRoot = nullptr;
     ID3D12PipelineState* blitPso = nullptr;
     ID3D12DescriptorHeap* srvHeap = nullptr;               // shader visible, kFrames * kDescriptorsPerFrame
@@ -537,11 +537,12 @@ State::DepthTarget* GetDepthTarget(uint32_t base, UINT w, UINT h, float clear)
     D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC rd{};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = w; rd.Height = h; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
-    rd.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; rd.SampleDesc.Count = 1; rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    rd.Format = DXGI_FORMAT_R32G8X24_TYPELESS; rd.SampleDesc.Count = 1; rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
     D3D12_CLEAR_VALUE cv{}; cv.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; cv.DepthStencil.Depth = clear;
     if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv, IID_PPV_ARGS(&t.res))))
     { t.res = nullptr; return nullptr; }
-    g.dev->CreateDepthStencilView(t.res, nullptr, t.dsv);
+    D3D12_DEPTH_STENCIL_VIEW_DESC dv{}; dv.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT; dv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+    g.dev->CreateDepthStencilView(t.res, &dv, t.dsv);
     g.list->ClearDepthStencilView(t.dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, clear, 0, 0, nullptr);
     t.w = w; t.h = h;
     return &t;
@@ -676,7 +677,7 @@ void Resolve(const uint32_t* regs)
     {
         auto& r = g.resolved[dest];
         r.bpp = bpp;
-        if (!r.res || r.w < dw || r.h < dh)
+        if (!r.res || r.w < dw || r.h < dh || r.depth)
         {
             if (r.res) g.frames[g.frame].tempUploads.push_back(r.res);    // freed once the GPU is done with this frame
             D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -689,7 +690,7 @@ void Resolve(const uint32_t* regs)
             { g.resolved.erase(dest); return; }
             if (!r.srv.ptr) r.srv = CpuSrv();
             g.dev->CreateShaderResourceView(r.res, nullptr, r.srv);
-            r.w = dw; r.h = dh;
+            r.w = dw; r.h = dh; r.depth = false;
         }
         D3D12_RESOURCE_BARRIER b[2] = {
             Transition(ct->res, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE),
@@ -713,6 +714,75 @@ void Resolve(const uint32_t* regs)
             Transition(r.res, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) };
         g.list->ResourceBarrier(2, b2);
         g.resolvesDone++;
+    }
+    // depth resolve (source 4): e.g. the shadow map, later sampled as k_24_8_FLOAT. Depth planes can only be copied
+    // whole, so copy into a full-size R32 scratch first, then the rectangle into the destination image (R32_FLOAT).
+    if (src == 4 && command < 2 && dest && dw && dh && rx1 > rx0 && ry1 > ry0)
+    {
+        State::ColorTarget* sizeRef = GetColorTarget(regs[0x2001] & 0x1FFF, pitch, tw, th);   // the size draws used
+        State::DepthTarget* dt = sizeRef ? GetDepthTarget(regs[0x2002] & 0x1FFF, sizeRef->w, sizeRef->h, 0.0f) : nullptr;
+        if (dt)
+        {
+            if (rx1 > (int)dt->w) rx1 = (int)dt->w;
+            if (ry1 > (int)dt->h) ry1 = (int)dt->h;
+            if (!dt->scratch)
+            {
+                D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
+                D3D12_RESOURCE_DESC rd{};
+                rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = dt->w; rd.Height = dt->h; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+                rd.Format = DXGI_FORMAT_R32_TYPELESS; rd.SampleDesc.Count = 1;
+                if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&dt->scratch))))
+                    dt->scratch = nullptr;
+            }
+            auto& r = g.resolved[dest];
+            r.bpp = 4;
+            if (dt->scratch && (!r.res || r.w < dw || r.h < dh || !r.depth))
+            {
+                if (r.res) g.frames[g.frame].tempUploads.push_back(r.res);
+                D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
+                D3D12_RESOURCE_DESC rd{};
+                rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = dw; rd.Height = dh; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+                rd.Format = DXGI_FORMAT_R32_FLOAT; rd.SampleDesc.Count = 1;
+                r.res = nullptr;
+                if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                                                          nullptr, IID_PPV_ARGS(&r.res))))
+                { g.resolved.erase(dest); return; }
+                if (!r.srv.ptr) r.srv = CpuSrv();
+                g.dev->CreateShaderResourceView(r.res, nullptr, r.srv);
+                r.w = dw; r.h = dh; r.depth = true;
+            }
+            if (dt->scratch && r.res)
+            {
+                D3D12_RESOURCE_BARRIER b[1] = { Transition(dt->res, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE) };
+                g.list->ResourceBarrier(1, b);
+                D3D12_TEXTURE_COPY_LOCATION from{}, to{};
+                from.pResource = dt->res; from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; from.SubresourceIndex = 0;   // depth plane
+                to.pResource = dt->scratch; to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                g.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+                D3D12_RESOURCE_BARRIER b2[3] = {
+                    Transition(dt->res, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+                    Transition(dt->scratch, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                    Transition(r.res, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST) };
+                g.list->ResourceBarrier(3, b2);
+                int tx = dx + rx0, ty = dy + ry0;
+                UINT cw = (UINT)(rx1 - rx0), ch = (UINT)(ry1 - ry0);
+                if (tx + (int)cw > (int)r.w) cw = tx < (int)r.w ? r.w - tx : 0;
+                if (ty + (int)ch > (int)r.h) ch = ty < (int)r.h ? r.h - ty : 0;
+                if (cw && ch)
+                {
+                    D3D12_TEXTURE_COPY_LOCATION s2{}, d2{};
+                    s2.pResource = dt->scratch; s2.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    d2.pResource = r.res; d2.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    D3D12_BOX box{ (UINT)rx0, (UINT)ry0, 0, (UINT)rx0 + cw, (UINT)ry0 + ch, 1 };
+                    g.list->CopyTextureRegion(&d2, (UINT)tx, (UINT)ty, 0, &s2, &box);
+                }
+                D3D12_RESOURCE_BARRIER b3[2] = {
+                    Transition(dt->scratch, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+                    Transition(r.res, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) };
+                g.list->ResourceBarrier(2, b3);
+                g.resolvesDone++; g.depthResolves++;
+            }
+        }
     }
     // clears
     if (ct && (copyCtl & (1u << 8)))
@@ -1033,8 +1103,8 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
             g.skipReasons[0], g.skipReasons[1], g.skipReasons[2], g.skipReasons[3], g.skipReasons[4], g.skipReasons[5], g.skipReasons[6],
             g.shaders.size(), g.psos.size(), g.textures.size());
     if (g.frameNumber == 1 || g.frameNumber % 300 == 0)
-        Log(">> renderer targets: %zu colour, %zu depth, %zu resolved images, %llu copies done; frames shown from the front buffer %llu, fallback %llu\n",
-            g.colorTargets.size(), g.depthTargets.size(), g.resolved.size(), (unsigned long long)g.resolvesDone,
+        Log(">> renderer targets: %zu colour, %zu depth, %zu resolved images, %llu copies done (%llu of depth); frames shown from the front buffer %llu, fallback %llu\n",
+            g.colorTargets.size(), g.depthTargets.size(), g.resolved.size(), (unsigned long long)g.resolvesDone, (unsigned long long)g.depthResolves,
             (unsigned long long)g.presentsFront, (unsigned long long)g.presentsFallback);
     if (g.frameNumber % 300 == 0)
         Log(">> renderer depth: z-tested draws by function never %llu less %llu equal %llu lequal %llu greater %llu notequal %llu gequal %llu always %llu; resolve depth clears %llu (last value %.3f)\n",

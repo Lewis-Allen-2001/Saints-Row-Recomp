@@ -356,3 +356,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Left: eyebrows draw white, eyes are black, and a thin vertical line runs down the middle of the frame (likely the
   tiled-rendering tile boundary). Our decoder only knows formats 2, 4, 6, 18-20, 60, and 3D/cube textures are not done;
   anything else gets a black stand-in. Added a log line per missing texture kind (shader, slot, format, dimension).
+- Missing-texture log: almost every scene shader (character head included) samples slot 15 = format 23 (k_24_8_FLOAT)
+  960x960 = the shadow map. It is made by a resolve with source 4 (depth) from surface 0x0F0003C0 (pitch 960), which we
+  skipped (we only copied colour). Also missing: cube maps (dimension 3; DXT1 768x128 and 565 128x128) for reflections.
+  Slot 14 format 0 fetch type 0 is simply unset by the game.
+- Fix 1 (this commit): depth resolves. Depth targets are now R32G8X24_TYPELESS (DSV D32_FLOAT_S8X24_UINT); a source-4
+  resolve copies the depth plane to a full-size R32 scratch, then the rectangle into an R32_FLOAT image at the
+  destination address. Cube maps next if the eyes are still wrong.
