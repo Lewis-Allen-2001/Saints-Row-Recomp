@@ -20,6 +20,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <set>
 #include "runtime.h"
 #include "renderer.h"
 #include "video.h"
@@ -883,6 +884,17 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         uint32_t dim = (ps->info.textureMask & (1u << slot)) ? ps->info.textureDim[slot] : vs->info.textureDim[slot];
         bool fromResolve = false;
         D3D12_CPU_DESCRIPTOR_HANDLE s = used ? GetTexture(regs, slot, dim, &fromResolve) : g.nullSrv2D;
+        if (used && (s.ptr == g.nullSrv2D.ptr || s.ptr == g.nullSrv3D.ptr || s.ptr == g.nullSrvCube.ptr))
+        {
+            // diagnostics: which textures a draw wanted but got a blank (black) stand-in for, once per kind
+            static std::set<uint64_t> s_missing;
+            const uint32_t* f = &regs[0x4800 + slot * 6];
+            uint64_t k = (uint64_t)(f[1] & 0x3F) << 40 ^ (uint64_t)dim << 48 ^ psCode.hash;
+            if (s_missing.size() < 60 && s_missing.insert(k).second)
+                Log(">> renderer: no texture for vs %016llX ps %016llX slot %u: format %u, dimension %u (0 1D, 1 2D, 2 3D, 3 cube), fetch type %u, %ux%u\n",
+                    (unsigned long long)vsCode.hash, (unsigned long long)psCode.hash, slot, f[1] & 0x3F, dim, f[0] & 3,
+                    (f[2] & 0x1FFF) + 1, ((f[2] >> 13) & 0x1FFF) + 1);
+        }
         g.dev->CopyDescriptorsSimple(1, at(1 + slot), s, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         if (used)
         {

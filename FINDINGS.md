@@ -352,3 +352,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Fix: depth targets are now D32_FLOAT_S8X24_UINT; PSOs set stencil enable/funcs/ops from RB_DEPTHCONTROL (layout and op
   enum from Xenia registers.h / xenos.h), read/write masks from RB_STENCILREFMASK (0x210D), ref per draw; resolve clears
   also clear stencil (RB_DEPTH_CLEAR low 8 bits).
+- RESULT: stencil fixed it. Character is solid, alley background, correct skin and hair. Commit 1b1caec.
+- Left: eyebrows draw white, eyes are black, and a thin vertical line runs down the middle of the frame (likely the
+  tiled-rendering tile boundary). Our decoder only knows formats 2, 4, 6, 18-20, 60, and 3D/cube textures are not done;
+  anything else gets a black stand-in. Added a log line per missing texture kind (shader, slot, format, dimension).
