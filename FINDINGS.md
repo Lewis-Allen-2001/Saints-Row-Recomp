@@ -519,3 +519,14 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - FIX (Xenia d3d12_command_processor.cc + dxbc translator epilogue): vertex shader epilogue now does w = 1/w unless
   vtx_w0_fmt, xy *= w if vtx_xy_fmt, z *= w if vtx_z_fmt, before the viewport mapping (flags in xe_flags.z).
   Expected: the clear before the right tile writes the right depth, so the far buildings pass there.
+- VTE W0/XY/Z fix: shader check fine (same 4 fallback shaders), but the right tile still lacks the far buildings.
+  Kept (matches Xenia). The right-tile depth at the start of tile 2 is still the open question.
+
+### Where we stopped (2026-11-27, end of session)
+- Player Creation renders correctly on the left tile: face, eyes, eyebrows, hair, skin, lighting, shadows, haze.
+- Open: (1) right tile (screen x >= 800) loses distant buildings - their draws cover the pixel but fail GEQUAL against
+  a stale depth (~0.0063) that the inter-tile clear should have reset to 0; next step: pixel-log the TARGET pixel of
+  the clear (screen x = 244 in tile-1 coordinates, i.e. --pixel-log 895,244,193) to see what the clear rect writes
+  there, then compare with Xenia's handling of rect-list clears / depth-only (mode 5) draws.
+  (2) floor flicker (mips ruled out) - pixel-log a floor pixel on two consecutive frames.
+  (3) audit list in PLAN.md (cube/3D textures, more formats, two-sided stencil ref).
