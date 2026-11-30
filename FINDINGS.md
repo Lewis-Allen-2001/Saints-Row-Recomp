@@ -1056,3 +1056,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   viewport / VTE mapping for these draws). PARKED (budget used). Next step if resumed: read back the transformed
   positions of one of these draws (e.g. CC84C997) and translate its vertex shader to look for an unsupported
   instruction or fetch format.
+- Effects, option 1 (user budget 5 runs) - read first (no run): translated the effect vertex shaders locally
+  (/tmp/xlate driver around xenos_hlsl.cpp). The zero-coverage effects (CC84C997, 41F6E444, 2FFE0249, 4B3528FF,
+  3C982A2B) are camera-facing particle quads: position = float3 at fetch offset 0, colour = 8_8_8_8 normalised
+  (swizzle zyxw), size = float, and an 8_8_8_8 UNNORMALISED (integer) dword holding uv + corner (r1 = byte * c255.y +
+  c255.x; corner offset = r1.wz * size along camera axes c11 / c12 / c13). The working effects (AC5F5CA5, 73ECCC8F)
+  use 2_10_10_10 and 16_16 instead - so 8_8_8_8 (colour alpha or the corner bytes) is the common factor. Note: the
+  coverage pass runs the real pixel shader, which applies alpha test (GREATER 0.012) - so "covers 0" can ALSO mean
+  every pixel was discarded for alpha 0 (e.g. vertex alpha read from the wrong byte), not only off-screen.
+  Run 1 (diagnostic): the first 2 draws of each of those vertex shaders log raw vertex dwords (endian-swapped),
+  indices, fetch constant, alpha test state and VS constants c4-7, c10-14, c255.

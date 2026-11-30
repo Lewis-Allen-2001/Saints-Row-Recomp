@@ -1663,6 +1663,44 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         }
     }
     else for (uint32_t i = 0; i < n; i++) src[i] = i;
+    {   // effects vertex diagnostic (2026-11-30): raw vertex data of the effect draws that cover no pixels, and one
+        // working effect for comparison - first 2 draws of each vertex shader
+        static std::map<uint64_t, int> s_vd;
+        const uint64_t want[] = { 0xCC84C997BC86BA01ull, 0x4B3528FF73AEF15Dull, 0x41F6E4441A5AFDA9ull, 0x2FFE0249BCF75CC3ull,
+                                  0x3C982A2BCB29339Dull, 0xAC5F5CA5A741BE41ull, 0x73ECCC8FC767E9FEull };
+        bool hit = false; for (uint64_t h : want) hit |= h == vsCode.hash;
+        if (hit && s_vd[vsCode.hash]++ < 2)
+        {
+            const uint32_t* fc = &regs[0x4800 + 31 * 6 + 4];   // vertex fetch slot 95 (group 31, third pair)
+            uint32_t base = fc[0] & 0x1FFFFFFCu, endian = fc[1] & 3, stride = 8;
+            if (vsCode.hash == 0xCC84C997BC86BA01ull || vsCode.hash == 0x41F6E4441A5AFDA9ull || vsCode.hash == 0x2FFE0249BCF75CC3ull ||
+                vsCode.hash == 0x3C982A2BCB29339Dull || vsCode.hash == 0x73ECCC8FC767E9FEull) stride = 6;
+            else if (vsCode.hash == 0x4B3528FF73AEF15Dull) stride = 7;
+            Log(">> effect vertices vs %016llX (frame %u draw %llu): prim %u count %u, fetch %08X %08X (base %08X endian %u), alpha test %u func %u ref %.3f, vte %08X\n",
+                (unsigned long long)vsCode.hash, g.frameNumber, (unsigned long long)g.draws, draw.primType, n, fc[0], fc[1], base, endian,
+                (regs[0x2202] >> 3) & 1, regs[0x2202] & 7, RegF(regs, 0x210E), regs[0x2206]);
+            const int cs[] = { 4, 5, 6, 7, 10, 11, 12, 13, 14, 255 };
+            std::string cl; char b[96];
+            for (int c : cs) { snprintf(b, sizeof b, " c%d(%.3g %.3g %.3g %.3g)", c, RegF(regs, 0x4000 + c * 4), RegF(regs, 0x4001 + c * 4), RegF(regs, 0x4002 + c * 4), RegF(regs, 0x4003 + c * 4)); cl += b; }
+            Log(">>   vs constants:%s\n", cl.c_str());
+            std::string il; for (uint32_t i = 0; i < n && i < 12; i++) { snprintf(b, sizeof b, " %u", src[i]); il += b; }
+            Log(">>   indices:%s\n", il.c_str());
+            const uint8_t* vp = GPtr(PhysAddr(base));
+            for (uint32_t k = 0; k < 6 && k < n; k++)
+            {
+                uint32_t vi = src[k];
+                std::string line;
+                for (uint32_t d = 0; d < stride; d++)
+                {
+                    uint32_t w; memcpy(&w, vp + (vi * stride + d) * 4, 4);
+                    if (endian == 1) w = ((w & 0x00FF00FFu) << 8) | ((w >> 8) & 0x00FF00FFu); else if (endian == 2) w = _byteswap_ulong(w); else if (endian == 3) w = (w << 16) | (w >> 16);
+                    float f; memcpy(&f, &w, 4);
+                    snprintf(b, sizeof b, " %08X(%.4g)", w, (double)f); line += b;
+                }
+                Log(">>   vertex %u:%s\n", vi, line.c_str());
+            }
+        }
+    }
     std::vector<uint32_t> idx;
     if (fan) { for (uint32_t i = 2; i < n; i++) { idx.push_back(src[0]); idx.push_back(src[i - 1]); idx.push_back(src[i]); } }
     else if (quads) { for (uint32_t i = 0; i + 3 < n; i += 4) { uint32_t q[6] = { 0, 1, 2, 0, 2, 3 }; for (uint32_t k : q) idx.push_back(src[i + k]); } }
