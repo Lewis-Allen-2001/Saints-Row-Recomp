@@ -917,3 +917,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   a regenerated ppc/ already has them). The proper long-term fix is listing them in recomp/functions_fix.toml.
 - Run 2026-11-30 14:55 (switch-case fix): OK, 90 s, exit 0, 2700 frames; no "invalid function pointer" line any more
   (function table 33269). Only "!!" line is the C++ exception ExTerminateThread uses to end a thread (expected).
+- Depth-clear workaround replacement (budget: 2 diagnostic runs + 1 fix). Read first: the pipeline cache key was an
+  XOR of shifted fields - depthCtl << 32 overlaps colorMask << 52, topo << 56, rect << 60, cull << 61 - so two
+  states could share a key and the clear rect could get a pipeline with depth writes off. THEORY, unchecked.
+  Run 1 (fix + diagnostic batched): pipelines now keyed by the full state (exact compare); the old key is still
+  computed and any collision is logged ("OLD PIPELINE KEY COLLISION"); the workaround is OFF by default
+  (--depth-clear-workaround brings it back); each clear rect (first 12) logs mode, masks, alpha test, colour /
+  depth target pointers + sizes, window, scissor, pso; the 3 draws after it log their depth target.

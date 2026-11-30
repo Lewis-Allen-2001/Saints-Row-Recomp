@@ -44,7 +44,9 @@ uint64_t g_traceShader = 0;   // --trace-shader HASH (with --pixel-log)
 std::vector<uint64_t> g_logTexShaders;   // --log-textures h1,h2
 std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
 uint32_t g_dumpFrame = 0;
-uint32_t g_pixFrames = 1;   // --pixel-frames N: pixel-log N consecutive frames (colour/depth only)
+uint32_t g_pixFrames = 1;
+bool g_depthClearWorkaround = false;
+static int g_logNextDraws = 0;         // diagnostics: the depth target of the draws after a logged clear rect   // --depth-clear-workaround: the 2026-11-27 extra ClearDepthStencilView after clear rects   // --pixel-frames N: pixel-log N consecutive frames (colour/depth only)
 uint32_t g_pixFrame = 0; int g_pixX = 0, g_pixY = 0, g_pixX2 = -1, g_pixY2 = -1;   // second pixel optional   // --pixel-log FRAME,X,Y: every draw's effect on one screen pixel   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
 
 bool g_asyncShaders = true;   // --sync-shaders turns background shader compiling off (main.cpp)
@@ -140,7 +142,19 @@ struct State
     UINT frame = 0;
     uint32_t frameNumber = 0;
     std::unordered_map<uint64_t, Shader> shaders;           // hash (+1 for pixel) -> compiled shader
-    std::unordered_map<uint64_t, ID3D12PipelineState*> psos;
+    // pipelines by their full state. (Until 2026-11-30 the key was an XOR of shifted fields, where e.g. depthCtl << 32
+    // overlapped colorMask << 52, topo << 56 and rect << 60 - two different states could share a key and get each
+    // other's pipeline. Now the whole state is compared.)
+    struct PsoState
+    {
+        uint64_t vs, ps; uint32_t topo, rect, blend, depthCtl, colorMask, cull, stencil, rtFmt; int32_t bias; uint32_t slope;
+        bool operator==(const PsoState& o) const { return memcmp(this, &o, sizeof *this) == 0; }
+    };
+    struct PsoStateHash { size_t operator()(const PsoState& k) const { uint64_t h = 1469598103934665603ull; const uint8_t* b = (const uint8_t*)&k;
+        for (size_t i = 0; i < sizeof k; i++) { h ^= b[i]; h *= 1099511628211ull; } return (size_t)h; } };
+    std::unordered_map<PsoState, ID3D12PipelineState*, PsoStateHash> psos;
+    std::unordered_map<uint64_t, PsoState> oldKeys;   // diagnostics: would the old key have mixed two states up?
+    uint64_t psoOldKeyCollisions = 0;
     std::unordered_map<uint64_t, Texture> textures;
     D3D12_CPU_DESCRIPTOR_HANDLE nullSrv2D{}, nullSrv3D{}, nullSrvCube{}, nullBuffer{};
     // statistics for the window title
@@ -577,8 +591,23 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
                  ^ ((uint64_t)(cull & 7) << 61) ^ ((uint64_t)(cull & 7) * 0xC2B2AE3D27D4EB4Full)
                  ^ ((uint64_t)stencilMasks * 0xFF51AFD7ED558CCDull) ^ ((uint64_t)rtFmt * 0x9FB21C651E98DF25ull)
                  ^ ((uint64_t)(uint32_t)depthBias * 0xD6E8FEB86659FD93ull) ^ ((uint64_t)FloatBits(slopeBias) * 0xA0761D6478BD642Full);
-    auto it = g.psos.find(key);
+    State::PsoState st{};
+    st.vs = vsHash; st.ps = psHash; st.topo = (uint32_t)topo; st.rect = rect; st.blend = blend; st.depthCtl = depthCtl;
+    st.colorMask = colorMask & 0xF; st.cull = cull & 7; st.stencil = stencilMasks; st.rtFmt = (uint32_t)rtFmt; st.bias = depthBias;
+    st.slope = FloatBits(slopeBias);
+    auto it = g.psos.find(st);
     if (it != g.psos.end()) return it->second;
+    {
+        auto [ok, inserted] = g.oldKeys.try_emplace(key, st);
+        if (!inserted && !(ok->second == st) && g.psoOldKeyCollisions++ < 10)
+        {
+            const State::PsoState& a = ok->second;
+            Log(">> renderer: OLD PIPELINE KEY COLLISION %016llX: vs %016llX ps %016llX rect %u | depthctl %08X vs %08X, colour mask %X vs %X, "
+                "blend %08X vs %08X, topo %u vs %u, cull %u vs %u, stencil %08X vs %08X - the old cache would have reused the wrong pipeline\n",
+                (unsigned long long)key, (unsigned long long)vsHash, (unsigned long long)psHash, (unsigned)rect, a.depthCtl, st.depthCtl,
+                a.colorMask, st.colorMask, a.blend, st.blend, a.topo, st.topo, a.cull, st.cull, a.stencil, st.stencil);
+        }
+    }
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
     d.pRootSignature = g.root;
     d.VS = { vs->blob->GetBufferPointer(), vs->blob->GetBufferSize() };
@@ -635,6 +664,7 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     // only built from scratch once per machine and driver (first-time builds took ~20 s over one mission)
     uint64_t dkey = key;
     auto mix = [&](const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; for (size_t i = 0; i < n; i++) { dkey ^= b[i]; dkey *= 1099511628211ull; } };
+    mix(&st, sizeof st);   // the full state, so two states never share a cache file
     mix(d.VS.pShaderBytecode, d.VS.BytecodeLength); mix(d.PS.pShaderBytecode, d.PS.BytecodeLength);
     if (d.GS.pShaderBytecode) mix(d.GS.pShaderBytecode, d.GS.BytecodeLength);
     static std::string psoDir;
@@ -685,7 +715,7 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
                                (unsigned long long)vsHash, (unsigned long long)psHash, (unsigned long)hr);
         pso = nullptr;
     }
-    g.psos[key] = pso;
+    g.psos[st] = pso;
     return pso;
 }
 
@@ -1712,12 +1742,35 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         }
     }
     g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
+    if (g_logNextDraws > 0 && !rect)
+    {
+        g_logNextDraws--;
+        int wx = 0, wy = 0; WindowOffset(regs, wx, wy);
+        Log(">>   next draw %llu: mode %u depthctl %08X depth target %p %ux%u base %u window %d,%d vs %016llX\n", (unsigned long long)g.draws, mode,
+            regs[0x2200], (void*)dt, dt->w, dt->h, regs[0x2002] & 0x1FFF, wx, wy, (unsigned long long)vsCode.hash);
+    }
     // Depth clears drawn as a rectangle (depth ALWAYS + write): the pixel log showed the clear between the two screen
     // tiles writing colour but leaving depth untouched on our side, so the right tile kept the left tile's depths and
     // its far buildings failed the depth test. Until the root cause is found, also apply such a rectangle's depth with
     // a real depth clear over its scissor: z comes from the rectangle's vertices (x, y, z floats at the start of each
     // vertex in fetch slot 0, as the game's clear shader reads them), mapped like the vertex epilogue does.
     if (rect && ((regs[0x2200] >> 1) & 1) && ((regs[0x2200] >> 2) & 1) && ((regs[0x2200] >> 4) & 7) == 7 && vsCode.hash == 0x1443297898A19A6Dull)
+    {
+        static int s_diag = 0;
+        if (s_diag < 12)
+        {
+            g_logNextDraws = 3;   // diagnostics (2026-11-30): everything that decides whether this rectangle can write depth
+            s_diag++;
+            int wx = 0, wy = 0, sx0, sy0, sx1, sy1; WindowOffset(regs, wx, wy); Scissor(regs, sx0, sy0, sx1, sy1);
+            uint32_t cc = regs[0x2202];
+            Log(">> renderer: clear rect (frame %u, draw %llu): mode %u colour mask %X depthctl %08X alpha test %s func %u a2m %u | "
+                "colour target %p %ux%u depth target %p %ux%u base %u float24 %u | window %d,%d scissor %d,%d-%d,%d | ps %016llX pso %p | %s\n",
+                g.frameNumber, (unsigned long long)g.draws, mode, colorMask, regs[0x2200], (cc >> 3) & 1 ? "on" : "off", cc & 7, (cc >> 4) & 1,
+                (void*)ct, ct->w, ct->h, (void*)dt, dt->w, dt->h, regs[0x2002] & 0x1FFF, (regs[0x2002] >> 16) & 1, wx, wy, sx0, sy0, sx1, sy1,
+                (unsigned long long)psCode.hash, (void*)pso, g_depthClearWorkaround ? "workaround ON" : "workaround off");
+        }
+    }
+    if (g_depthClearWorkaround && rect && ((regs[0x2200] >> 1) & 1) && ((regs[0x2200] >> 2) & 1) && ((regs[0x2200] >> 4) & 7) == 7 && vsCode.hash == 0x1443297898A19A6Dull)
     {
         uint32_t f0 = regs[0x4800], f1 = regs[0x4801];
         if ((f0 & 3) == 3)
