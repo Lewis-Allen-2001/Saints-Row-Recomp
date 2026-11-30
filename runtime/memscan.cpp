@@ -271,3 +271,230 @@ void CameraNudge(float delta)
         Log(">> camera nudge %08X: %.4f -> wrote %.4f; 100 ms later %.4f, 1 s later %.4f\n", a, before, want, after100, after1s);
     }).detach();
 }
+
+// ---- heading search (F11 snapshots, F7 write test) ----
+// 0x83B92CC8 follows the camera heading (radians) but is only a copy: writing it does nothing. The real heading may
+// be an angle or, more likely, a rotation (cos / sin of the heading, possibly scaled). Each F11 press records all of
+// memory together with the copy's value ("ref"). Words that changed between press 1 and 2 become candidates; from
+// press 4 on, a candidate survives if its values fit the ref values as
+//   an angle:  v = +-ref + c (radians, wrapping)  or  +-ref*57.3 + c (degrees, wrapping), or
+//   a rotation: v = P*cos(ref) + Q*sin(ref)   (least squares, max error 0.5% of the size)
+// F7 then writes "heading + 0.5 rad" into the candidates and watches whether the copy follows (the game turned the
+// camera): first all of them at once, then halves, by 64-byte blocks so matrices stay together, down to the block
+// that does it. The copy jumping by ~0.5 means that block holds the real heading.
+namespace {
+constexpr uint32_t kHeadingCopy = 0x83B92CC8;
+struct HCand { uint32_t addr; float v[8]; int model; float p, q; };   // model: 0 none yet, 1 rot, 2 rad+, 3 rad-, 4 deg+, 5 deg-
+struct Heading { int snaps = 0; float ref[8]; std::vector<Range> ranges; std::vector<uint32_t> first; std::vector<HCand> cands; } g_head;
+float RefNow() { uint32_t v = LD32(kHeadingCopy); float f; memcpy(&f, &v, 4); return f; }
+float Wrap(float x, float period) { x = std::fmod(x, period); if (x > period / 2) x -= period; if (x < -period / 2) x += period; return x; }
+
+int FitModel(HCand& c, int n, const float* ref)
+{
+    // angle models
+    const float units[2] = { 1.0f, 57.29578f };
+    for (int u = 0; u < 2; u++)
+        for (int s = 0; s < 2; s++)
+        {
+            float period = u ? 360.0f : 6.2831853f, tol = u ? 0.6f : 0.01f, sg = s ? -1.0f : 1.0f;
+            float c0 = c.v[0] - sg * units[u] * ref[0];
+            bool ok = true;
+            for (int k = 1; k < n && ok; k++) ok = std::fabs(Wrap(c.v[k] - sg * units[u] * ref[k] - c0, period)) < tol;
+            if (ok) { c.p = c0; return 2 + u * 2 + s; }
+        }
+    // rotation model
+    double cc = 0, ss = 0, cs = 0, vc = 0, vs = 0;
+    for (int k = 0; k < n; k++) { double C = std::cos(ref[k]), S = std::sin(ref[k]); cc += C * C; ss += S * S; cs += C * S; vc += c.v[k] * C; vs += c.v[k] * S; }
+    double det = cc * ss - cs * cs;
+    if (std::fabs(det) < 1e-6) return 0;
+    double P = (vc * ss - vs * cs) / det, Q = (vs * cc - vc * cs) / det, amp = std::sqrt(P * P + Q * Q);
+    if (amp < 0.2 || amp > 400) return 0;
+    for (int k = 0; k < n; k++) if (std::fabs(P * std::cos(ref[k]) + Q * std::sin(ref[k]) - c.v[k]) > 0.005 * amp) return 0;
+    c.p = (float)P; c.q = (float)Q; return 1;
+}
+
+void HeadingSnapshot()
+{
+    std::lock_guard<std::mutex> lk(g_scanMutex);
+    Heading& h = g_head;
+    if (h.snaps >= 8) { Log(">> heading search: already 8 presses - press F7 for the write test\n"); return; }
+    float ref = RefNow();
+    if (h.snaps > 0 && std::fabs(Wrap(ref - h.ref[h.snaps - 1], 6.2831853f)) < 0.2f)
+    { Log(">> heading search: the heading copy hardly moved (%.3f) - turn further (about a quarter turn) and press F11 again\n", ref); return; }
+    h.ref[h.snaps++] = ref;
+    if (h.snaps == 1)
+    {
+        h.ranges = CommittedRanges();
+        size_t words = 0; for (auto& r : h.ranges) words += r.size / 4;
+        h.first.resize(words);
+        size_t k = 0;
+        for (auto& r : h.ranges) { memcpy(&h.first[k], g_base + r.addr, r.size & ~3u); k += r.size / 4; }
+        Log(">> heading search: press 1 saved (heading copy %.3f). Turn RIGHT about a quarter turn, F11 again.\n", ref);
+        return;
+    }
+    if (h.snaps == 2)
+    {
+        size_t k = 0; h.cands.clear();
+        for (auto& r : h.ranges)
+        {
+            const uint32_t* now = (const uint32_t*)(g_base + r.addr);
+            for (uint32_t i = 0; i < r.size / 4; i++, k++)
+            {
+                if (now[i] == h.first[k]) continue;
+                float a = F(h.first[k]), b = F(now[i]);
+                if (!std::isfinite(a) || !std::isfinite(b) || std::fabs(a) > 400 || std::fabs(b) > 400) continue;
+                HCand c{ r.addr + i * 4, {}, 0, 0, 0 }; c.v[0] = a; c.v[1] = b;
+                if (h.cands.size() < 20000000) h.cands.push_back(c);
+            }
+        }
+        std::vector<uint32_t>().swap(h.first);
+        Log(">> heading search: press 2 (heading copy %.3f) - %zu changed values. Turn RIGHT again, F11 again.\n", ref, h.cands.size());
+        return;
+    }
+    int n = h.snaps;
+    std::vector<HCand> keep; keep.reserve(h.cands.size());
+    int counts[6] = {};
+    for (auto& c : h.cands)
+    {
+        float v = F(*(const uint32_t*)(g_base + c.addr));
+        if (!std::isfinite(v) || std::fabs(v) > 400) continue;
+        c.v[n - 1] = v;
+        int m = FitModel(c, n, h.ref);
+        if (n >= 4 && !m) continue;     // from press 4 on every survivor must fit a model
+        if (c.addr == kHeadingCopy) continue;   // the copy itself is the yardstick
+        c.model = m; counts[m]++;
+        keep.push_back(c);
+    }
+    h.cands.swap(keep);
+    Log(">> heading search: press %d (heading copy %.3f) - %zu candidates (rotation %d, radians %d, degrees %d)%s\n", n, ref,
+        h.cands.size(), counts[1], counts[2] + counts[3], counts[4] + counts[5], n >= 4 ? " - press F7 for the write test, or F11 once more" : "");
+    if (n >= 4)
+    {
+        char exe[MAX_PATH]; GetModuleFileNameA(nullptr, exe, MAX_PATH);
+        std::string path = exe; path = path.substr(0, path.find_last_of("\\/") + 1) + "heading_candidates.txt";
+        if (FILE* f = fopen(path.c_str(), "w"))
+        {
+            fprintf(f, "refs:"); for (int k = 0; k < n; k++) fprintf(f, " %.4f", h.ref[k]); fprintf(f, "\n");
+            for (auto& c : h.cands)
+            {
+                fprintf(f, "%08X m%d p%.4f q%.4f:", c.addr, c.model, c.p, c.q);
+                for (int k = 0; k < n; k++) fprintf(f, " %.4f", c.v[k]);
+                fprintf(f, "\n");
+            }
+            fclose(f);
+        }
+        int shown = 0;
+        for (auto& c : h.cands)
+        {
+            if (shown++ >= 40) break;
+            Log(">>   %08X model %d p %.4f q %.4f now %.4f\n", c.addr, c.model, c.p, c.q, c.v[n - 1]);
+        }
+    }
+}
+
+// the value candidate c should hold if the heading were ref + d
+float Predict(const HCand& c, float cur, float ref, float d)
+{
+    switch (c.model)
+    {
+    case 1: return c.p * std::cos(ref + d) + c.q * std::sin(ref + d);
+    case 2: return Wrap(cur + d, 6.2831853f);
+    case 3: return Wrap(cur - d, 6.2831853f);
+    case 4: case 5:
+    {
+        float v = Wrap(cur + (c.model == 4 ? d : -d) * 57.29578f, 360.0f);
+        if (v < 0 && cur >= 0 && c.v[0] >= 0) v += 360.0f;     // keep the 0..360 range if the game uses it
+        return v;
+    }
+    }
+    return cur;
+}
+
+float Rd(uint32_t a) { uint32_t raw = LD32(a); float f; memcpy(&f, &raw, 4); return f; }
+bool Near(float a, float b) { return std::fabs(a - b) <= 0.02f * std::max(1.0f, std::fabs(b)); }
+
+// write "heading + 0.5" into all candidates in these blocks. It worked if the heading copy followed, or if the
+// candidates we did NOT write moved to their "+0.5" values by themselves (the game recomputed them from the source)
+bool TryBlocks(const std::vector<std::vector<int>>& blocks, size_t from, size_t to, const char* what)
+{
+    const float d = 0.5f;
+    auto& cands = g_head.cands;
+    float ref = RefNow();
+    std::vector<float> target(cands.size());
+    std::vector<char> inSet(cands.size(), 0);
+    for (size_t i = 0; i < cands.size(); i++) target[i] = Predict(cands[i], Rd(cands[i].addr), ref, d);
+    int written = 0;
+    for (size_t b = from; b < to; b++)
+        for (int i : blocks[b]) { uint32_t w; memcpy(&w, &target[i], 4); ST32(cands[i].addr, w); inSet[i] = 1; written++; }
+    Sleep(250);
+    float after = RefNow(), moved = Wrap(after - ref, 6.2831853f);
+    int outside = 0, followed = 0, kept = 0;
+    for (size_t i = 0; i < cands.size(); i++)
+    {
+        bool at = Near(Rd(cands[i].addr), target[i]);
+        if (inSet[i]) kept += at; else { outside++; followed += at; }
+    }
+    bool hit = std::fabs(moved) > 0.25f || (outside > 0 && followed >= 3 && followed * 10 >= outside * 3);
+    Log(">> heading write test %s: %zu blocks, %d written (%d kept); %d of %d others followed; heading copy %.3f -> %.3f - %s\n",
+        what, to - from, written, kept, followed, outside, ref, after, hit ? "TURNED" : "no");
+    return hit;
+}
+
+void HeadingWriteTest()
+{
+    std::lock_guard<std::mutex> lk(g_scanMutex);
+    Heading& h = g_head;
+    if (h.snaps < 4 || h.cands.empty()) { Log(">> heading write test: needs 4+ F11 presses with candidates first\n"); return; }
+    if (h.cands.size() > 50000) { Log(">> heading write test: %zu candidates is too many to write safely - press F11 again first\n", h.cands.size()); return; }
+    std::vector<std::vector<int>> blocks;
+    uint32_t lastBlock = 0xFFFFFFFF;
+    for (int i = 0; i < (int)h.cands.size(); i++)
+    {
+        uint32_t b = h.cands[i].addr & ~63u;
+        if (b != lastBlock) { blocks.emplace_back(); lastBlock = b; }
+        blocks.back().push_back(i);
+    }
+    Log(">> heading write test: %zu candidates in %zu blocks. Don't touch the mouse for ~10 s.\n", h.cands.size(), blocks.size());
+    size_t from = 0, to = blocks.size();
+    if (!TryBlocks(blocks, from, to, "all"))
+    {
+        Log(">> heading write test: writing everything did not turn the camera - the heading is not among the candidates\n");
+        return;
+    }
+    while (to - from > 1)
+    {
+        size_t mid = from + (to - from) / 2;
+        if (TryBlocks(blocks, from, mid, "first half")) to = mid;
+        else if (TryBlocks(blocks, mid, to, "second half")) from = mid;
+        else { Log(">> heading write test: only both halves together turn it - stopping with %zu blocks\n", to - from); break; }
+    }
+    Log(">> heading write test: RESULT - %zu block(s):\n", to - from);
+    for (size_t b = from; b < to && b < from + 8; b++)
+        for (int i : blocks[b])
+        {
+            const HCand& c = h.cands[i];
+            uint32_t raw = LD32(c.addr); float cur; memcpy(&cur, &raw, 4);
+            Log(">>   %08X model %d p %.4f q %.4f now %.4f\n", c.addr, c.model, c.p, c.q, cur);
+        }
+    if (to - from == 1 && blocks[from].size() > 1)   // which single values inside the block are needed?
+        for (int i : blocks[from])
+        {
+            std::vector<std::vector<int>> one{ { i } };
+            char what[32]; snprintf(what, sizeof what, "only %08X", h.cands[i].addr);
+            TryBlocks(one, 0, 1, what);
+        }
+}
+} // namespace
+
+void HeadingSearchSnapshot()   // F11 (video.cpp)
+{
+    bool expected = false;
+    if (!g_busy.compare_exchange_strong(expected, true)) return;
+    std::thread([] { HeadingSnapshot(); g_busy = false; }).detach();
+}
+void HeadingSearchWriteTest()  // F7 (video.cpp)
+{
+    bool expected = false;
+    if (!g_busy.compare_exchange_strong(expected, true)) return;
+    std::thread([] { HeadingWriteTest(); g_busy = false; }).detach();
+}

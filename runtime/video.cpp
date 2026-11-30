@@ -280,14 +280,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if ((wp == VK_F7 || wp == VK_F6) && !(lp & (1 << 30)))    // F7 / F6: camera pitch write test (memscan.cpp)
         {
-            extern void CameraNudge(float delta);
-            CameraNudge(wp == VK_F7 ? 0.1f : -0.1f);
+            extern void HeadingSearchWriteTest();
+            if (wp == VK_F7) HeadingSearchWriteTest();   // F7: heading write test (memscan.cpp)
             return 0;
         }
         if ((wp == VK_F11 || wp == VK_F8) && !(lp & (1 << 30)))   // F11 / F8: camera angle search (memscan.cpp)
         {
             extern void CameraSearchSnapshot(int which);
-            CameraSearchSnapshot(wp == VK_F8 ? 1 : 0);
+            extern void HeadingSearchSnapshot();
+            if (wp == VK_F11) HeadingSearchSnapshot(); else CameraSearchSnapshot(1);   // F11: heading search
             return 0;
         }
         if (wp == VK_F10 && !(lp & (1 << 30)))  // F10: memory search snapshot (memscan.cpp, diagnostics)

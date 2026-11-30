@@ -865,3 +865,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   writes to 0x83B92CC8 were kept (628 kept / 39 overwritten) but the camera ignored them and the value sat at -0.785
   (-pi/4) at both reports - it is an output copy, not the source. Per rule 3 (fix failed): no third guess. Yaw put
   back on the stick (left/right works again as before); pitch stays raw. Options for yaw are in PLAN.md.
+- Heading search (yaw problem, budget 2-3 runs; this is diagnostic 1): F11 records memory + the heading copy at each
+  press; survivors must fit the copy as an angle (rad / deg, +-) or a rotation P*cos + Q*sin. F7 writes "+0.5 rad"
+  into them and bisects by 64-byte blocks; success = copy follows, or unwritten candidates follow (recomputed from
+  the source). Output: log + heading_candidates.txt.
