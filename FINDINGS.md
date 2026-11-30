@@ -874,3 +874,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   stop while the 519 MB snapshot was copied, so memory and the copy disagreed (step 1 was 2.81 rad). Diagnostic 2:
   wait for the copy to be still 300 ms, reject a press if it moves during the snapshot, looser fits (3%, rad 0.035),
   rotation fit gets an orbit offset from press 5, a press that leaves 0 candidates is dropped instead of wiping them.
+- Run 2026-11-30 13:01 (heading search 2): the settle wait worked - 2.48M -> 146 candidates fitting the copy over 7
+  presses (145 rotation, 1 radians), but writing all 146 at once did not turn the camera and the game overwrote every
+  one (0 kept): all outputs. The source is not a plain angle / rotation we can see. Search parked (budget used).
+- FIX (yaw feedback loop): the mouse moves a target heading 1:1 (same 0.0025 rad/count x sensitivity as pitch); each
+  poll the right stick X is set from the gap between target and the copy 0x83B92CC8 (full stick at 0.35 rad, 80 ms
+  velocity damping, lag capped at 1.5 rad, follows camera resets, gives up if the copy doesn't move under stick).
+  The log every 10 s: average / max lag, % full stick, fastest turn rate - the tuning data for the next run.

@@ -292,15 +292,66 @@ static bool Turn(Axis& ax, float delta)
     else { ax.last = cur; ax.written = true; }
     return true;
 }
+// Yaw: the real heading could not be found (two heading searches, 2026-11-30), but 0x83B92CC8 reliably follows it.
+// So the mouse moves a target heading 1:1 and the right stick X is steered each poll to close the gap between the
+// target and where the camera actually faces (a feedback loop). The game's own turn speed limit still applies, so a
+// very fast flick catches up over a few frames instead of instantly.
+struct YawLoop
+{
+    bool active = false;
+    float target = 0, lastCopy = 0, vel = 0;      // vel: measured camera turn rate (rad/s), smoothed
+    float stuckTime = 0;                          // stick held but the copy not moving (aiming, cutscene, menu)
+    // stats for the log
+    int polls = 0, saturated = 0; float errSum = 0, errMax = 0, velMax = 0;
+};
+static YawLoop s_yaw;
+static float WrapPi(float x) { while (x > kPi) x -= 2 * kPi; while (x < -kPi) x += 2 * kPi; return x; }
+// returns the stick X value to send
+static SHORT YawStep(float dx, float dt)
+{
+    YawLoop& y = s_yaw;
+    float copy = Read(kYaw);
+    if (!std::isfinite(copy) || std::fabs(copy) > 3.2f) { y.active = false; return 0; }
+    if (!y.active) { y.active = true; y.target = copy; y.lastCopy = copy; y.vel = 0; y.stuckTime = 0; }
+    float step = WrapPi(copy - y.lastCopy);
+    y.lastCopy = copy;
+    if (std::fabs(step) > 0.6f) { y.target = copy; y.vel = 0; }        // camera was reset (cutscene, respawn): follow it
+    float v = step / dt;
+    y.vel += (v - y.vel) * std::min(1.0f, dt / 0.05f);
+    y.target = WrapPi(y.target + dx);
+    float err = WrapPi(y.target - copy);
+    const float maxLag = 1.5f;                                        // never more than ~85 degrees behind
+    if (err > maxLag) { y.target = WrapPi(copy + maxLag); err = maxLag; }
+    if (err < -maxLag) { y.target = WrapPi(copy - maxLag); err = -maxLag; }
+    // damping: aim at where the camera will be ~80 ms from now, so it does not overshoot while easing to a stop
+    float e = err - y.vel * 0.08f;
+    SHORT out = 0;
+    if (std::fabs(e) > 0.004f)
+    {
+        const float dead = 0.27f, full = 0.35f;                       // full stick when 0.35 rad (20 degrees) behind
+        float m = std::min(1.0f, dead + (1.0f - dead) * std::fabs(e) / full);
+        out = (SHORT)(std::copysign(m, e) * 32767.0f);
+        if (m >= 1.0f) y.saturated++;
+    }
+    // stick pushed but the copy not moving for 0.4 s: the copy is not this camera right now - stop chasing
+    if (out && std::fabs(step) < 1e-5f) y.stuckTime += dt; else y.stuckTime = 0;
+    if (y.stuckTime > 0.4f) { y.target = copy; y.stuckTime = 0; out = 0; }
+    y.polls++; y.errSum += std::fabs(err); y.errMax = std::max(y.errMax, std::fabs(err)); y.velMax = std::max(y.velMax, std::fabs(y.vel));
+    return out;
+}
+
 static void Report()
 {
     static auto s_last = std::chrono::steady_clock::now();
     auto now = std::chrono::steady_clock::now();
     if (now - s_last < std::chrono::seconds(10)) return;
     s_last = now;
-    Log("   input: raw camera - yaw %.3f (writes %d, kept %d, overwritten %d%s), pitch %.3f (writes %d, kept %d, overwritten %d%s)\n",
-        Read(kYaw), s_axis[0].writes, s_axis[0].kept, s_axis[0].lost, s_axis[0].failed ? ", OFF" : "",
+    YawLoop& y = s_yaw;
+    Log("   input: raw camera - yaw loop: %d polls, lag avg %.3f max %.3f rad, full stick %d%%, fastest turn %.2f rad/s; "
+        "pitch %.3f (writes %d, kept %d, overwritten %d%s)\n",
+        y.polls, y.polls ? y.errSum / y.polls : 0.0f, y.errMax, y.polls ? y.saturated * 100 / y.polls : 0, y.velMax,
         Read(kPitch), s_axis[1].writes, s_axis[1].kept, s_axis[1].lost, s_axis[1].failed ? ", OFF" : "");
+    y.polls = y.saturated = 0; y.errSum = y.errMax = y.velMax = 0;
 }
 } // namespace rawcam
 
@@ -368,13 +419,14 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
     if (mouseLook && mode == MODE_FOOT && g_set.rawCamera)
     {
         float k = rawcam::kRadPerCount * g_set.sensitivity;
-        rawX = rawcam::Turn(rawcam::s_axis[0], dx * k);
+        g.sThumbRX = rawcam::YawStep(dx * k, dt) ?: g.sThumbRX;    // keys bound to the right stick still work when idle
+        rawX = true;
         rawY = rawcam::Turn(rawcam::s_axis[1], (g_set.invertY ? -dy : dy) * k);   // mouse up = look up unless inverted
         rawcam::Report();
         if (rawX && rawY) { dx = 0; dy = 0; }
         else { if (rawX) dx = 0; if (rawY) dy = 0; }
     }
-    else { for (auto& a : rawcam::s_axis) a.written = false; }
+    else { for (auto& a : rawcam::s_axis) a.written = false; rawcam::s_yaw.active = false; }
     if (mode == MODE_DRIVE)
     {   // for the next step: do the on-foot angles still move in a vehicle? (every 10 s)
         static auto s_lastDrive = std::chrono::steady_clock::time_point{};
