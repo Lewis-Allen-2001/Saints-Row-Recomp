@@ -188,7 +188,7 @@ struct State
     // effects diagnostic (2026-11-30 run 2): on the F9 frame, every see-through draw (depth writes off, blended) into a
     // full-size target gets an occlusion query around the real draw: 0 samples = nothing survived depth/stencil
     struct EffDraw { uint64_t draw, vs, ps; uint32_t blend, depthCtl, colorCtl; float alphaRef; uint32_t prim, count; std::string tex; uint32_t surf = 0; };
-    std::vector<EffDraw> eff; ID3D12QueryHeap* effHeap = nullptr; ID3D12Resource* effReadback = nullptr; bool effCopyPending = false;
+    std::vector<EffDraw> eff; ID3D12QueryHeap* effHeap = nullptr; ID3D12Resource* effReadback = nullptr; bool effCopyPending = false; uint32_t effFrame = 0;
     std::vector<PixEntry> pix;
 } g;
 
@@ -1244,6 +1244,9 @@ float Float20e4ToFloat(uint32_t v)
 // colour / depth clears to the source surface.
 // F9 in the game window: pixel-log the screen pixel under the mouse for the next 6 frames (set from the window thread)
 static std::atomic<int> g_pixRequestX{-1}, g_pixRequestY{-1};
+// effects census frames: the F9 frame, plus automatically every 200 frames from 2400 to 4400 (the intro's car fire and
+// explosion fall in there) - two runs lost their F9 presses, so this one needs no key
+static bool EffCensusFrame() { return (g_pixFrame && g.frameNumber == g_pixFrame) || (g.frameNumber >= 2400 && g.frameNumber <= 4400 && g.frameNumber % 200 == 0); }
 static bool PixLogFrame() { return g_pixFrame && g.frameNumber >= g_pixFrame && g.frameNumber < g_pixFrame + g_pixFrames; }
 
 void Resolve(const uint32_t* regs)
@@ -1783,7 +1786,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         bool fromResolve = false;
         D3D12_CPU_DESCRIPTOR_HANDLE s = used ? GetTexture(regs, slot, dim, &fromResolve) : g.nullSrv2D;
         if (used) samplerKeys[slot] = SamplerKey(&regs[0x4800 + slot * 6]);
-        if (used && g_pixFrame && g.frameNumber == g_pixFrame)
+        if (used && EffCensusFrame())
         {
             char tb[48]; const uint32_t* f = &regs[0x4800 + slot * 6];
             snprintf(tb, sizeof tb, " t%u:%08X%s%ux%u", slot, f[1] & 0x1FFFF000u, fromResolve ? "(R)" : dim == 3 ? "(cube)" : "", (f[2] & 0x1FFF) + 1, ((f[2] >> 13) & 0x1FFF) + 1);
@@ -2027,7 +2030,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         bool alphaTest = (regs[0x2202] >> 3) & 1;
         bool seeThrough = colorMask && (((dc >> 2) & 1) == 0 || bl != 0x00010001 || alphaTest);
         (void)pitch;
-        if (g_pixFrame && g.frameNumber == g_pixFrame && seeThrough && g.eff.size() < 2000)
+        if (EffCensusFrame() && seeThrough && g.eff.size() < 2000)
         {
             if (!g.effHeap)
             {
@@ -2261,7 +2264,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         g.pix.clear();
     }
     if (g_pixFrame && g.frameNumber == g_pixFrame && !g.probes.empty()) g.probeCopyPending = true;
-    if (g_pixFrame && g.frameNumber == g_pixFrame && !g.eff.empty()) g.effCopyPending = true;
+    if (EffCensusFrame() && !g.eff.empty()) { g.effCopyPending = true; g.effFrame = g.frameNumber; }
     if (g_pixFrame && g.frameNumber == g_pixFrame && g.traceBuf && !g.traceDraws.empty())
     {
         // copy the trace out (the frame's list is already submitted: use the next frame's list after the wait below)
@@ -2325,7 +2328,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         uint64_t* q = nullptr; D3D12_RANGE all{ 0, g.eff.size() * 8 };
         if (SUCCEEDED(g.effReadback->Map(0, &all, (void**)&q)))
         {
-            Log(">> see-through draws on frame %u (depth writes off, OR blended, OR alpha-tested; any target): %zu - samples that survived depth/stencil\n", g_pixFrame, g.eff.size());
+            Log(">> see-through draws on frame %u (depth writes off, OR blended, OR alpha-tested; any target): %zu - samples that survived depth/stencil\n", g.effFrame, g.eff.size());
             for (size_t k = 0; k < g.eff.size(); k++)
             {
                 auto& e = g.eff[k];

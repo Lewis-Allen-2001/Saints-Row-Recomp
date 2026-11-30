@@ -1028,3 +1028,6 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   tiny untextured draws (FD454B65 / 048BD108). No fire / smoke draws exist to be hidden; no file failed to open.
   Theory: the game's effects system never submits them (CPU side). Run 3 (user's choice, broader): occlusion count
   every draw that skips depth writes OR blends OR alpha-tests, into ANY target, on the F9 frame.
+- Run 2026-11-30 22:28 (effects run 3): no F9 press reached the game (second time) - no census data, not counted.
+  The census now also runs automatically every 200 frames from 2400 to 4400 (intro fire / explosion), no key needed.
+  User's last budgeted run for effects.
