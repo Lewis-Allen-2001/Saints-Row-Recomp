@@ -565,6 +565,12 @@ void PatchTunablesScan()
             Log(">> camera tunables at %08X (7.5 at %08X):", base, r.addr + i * 4);
             for (uint32_t j = lo; j < hi; j++) { uint32_t v = __builtin_bswap32(w[j]); float f; memcpy(&f, &v, 4); Log(" %g", (double)f); }
             Log("\n");
+            // fast_pan_input_threshold (0.5) sits just before accel_scale: below it the stick uses the slow-pan speed,
+            // above it the 7.5x fast-pan speed - a kink in the response the mouse loop kept bouncing across. 0.05 makes
+            // it one smooth range.
+            bool thresh = accel > 0 && __builtin_bswap32(w[accel - 1]) == BE(0.5f);
+            if (thresh) ST32(r.addr + (accel - 1) * 4, BE(0.05f));
+            Log(">> camera tunables: fast_pan_input_threshold %s\n", thresh ? "0.5 -> 0.05" : "not where expected - left alone");
             ST32(r.addr + accel * 4, BE(100.0f));
             ST32(r.addr + decel * 4, BE(100.0f));
             if (hpan >= 0) ST32(r.addr + hpan * 4, BE(0.0f));

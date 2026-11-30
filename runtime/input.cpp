@@ -301,8 +301,9 @@ struct YawLoop
     bool active = false;
     float target = 0, lastCopy = 0, vel = 0;      // vel: measured camera turn rate (rad/s), smoothed
     float stuckTime = 0;                          // stick held but the copy not moving (aiming, cutscene, menu)
+    float sinceChange = 0;                        // time since the copy last changed (the game updates it once a frame)
     // stats for the log
-    int polls = 0, saturated = 0; float errSum = 0, errMax = 0, velMax = 0;
+    int polls = 0, saturated = 0, flips = 0, lastSign = 0; float errSum = 0, errMax = 0, velMax = 0;
 };
 static YawLoop s_yaw;
 static float WrapPi(float x) { while (x > kPi) x -= 2 * kPi; while (x < -kPi) x += 2 * kPi; return x; }
@@ -312,23 +313,32 @@ static SHORT YawStep(float dx, float dt)
     YawLoop& y = s_yaw;
     float copy = Read(kYaw);
     if (!std::isfinite(copy) || std::fabs(copy) > 3.2f) { y.active = false; return 0; }
-    if (!y.active) { y.active = true; y.target = copy; y.lastCopy = copy; y.vel = 0; y.stuckTime = 0; }
+    if (!y.active) { y.active = true; y.target = copy; y.lastCopy = copy; y.vel = 0; y.stuckTime = 0; y.sinceChange = 0; }
     float step = WrapPi(copy - y.lastCopy);
     y.lastCopy = copy;
-    if (std::fabs(step) > 0.6f) { y.target = copy; y.vel = 0; }        // camera was reset (cutscene, respawn): follow it
-    float v = step / dt;
-    y.vel += (v - y.vel) * std::min(1.0f, dt / 0.05f);
+    if (std::fabs(step) > 0.6f) { y.target = copy; y.vel = 0; step = 0; }   // camera was reset (cutscene, respawn): follow it
+    // turn rate per game frame: the game polls the pad several times a frame, so per-poll steps are mostly 0 then
+    // one jump (the 30-60 rad/s "fastest turn" readings were that noise, and fed the wobble)
+    y.sinceChange += dt;
+    if (step != 0.0f)
+    {
+        float v = step / std::max(y.sinceChange, 1.0f / 120.0f);
+        y.vel += (v - y.vel) * 0.5f;
+        y.sinceChange = 0;
+    }
+    else if (y.sinceChange > 0.1f) y.vel = 0;                         // not moving
     y.target = WrapPi(y.target + dx);
     float err = WrapPi(y.target - copy);
     const float maxLag = 1.5f;                                        // never more than ~85 degrees behind
     if (err > maxLag) { y.target = WrapPi(copy + maxLag); err = maxLag; }
     if (err < -maxLag) { y.target = WrapPi(copy - maxLag); err = -maxLag; }
-    // damping: aim at where the camera will be ~80 ms from now, so it does not overshoot while easing to a stop
-    float e = err - y.vel * 0.08f;
+    // damping: aim at where the camera will be ~120 ms from now (the game reacts to the stick a frame or two late),
+    // so it does not overshoot and swing back
+    float e = err - y.vel * 0.12f;
     SHORT out = 0;
-    if (std::fabs(e) > 0.004f)
+    if (std::fabs(e) > 0.01f)                                         // closer than ~0.6 degrees: leave it
     {
-        const float dead = 0.27f, full = 0.35f;                       // full stick when 0.35 rad (20 degrees) behind
+        const float dead = 0.27f, full = 0.6f;                        // full stick when 0.6 rad (35 degrees) behind
         float m = std::min(1.0f, dead + (1.0f - dead) * std::fabs(e) / full);
         out = (SHORT)(std::copysign(m, e) * 32767.0f);
         if (m >= 1.0f) y.saturated++;
@@ -336,6 +346,9 @@ static SHORT YawStep(float dx, float dt)
     // stick pushed but the copy not moving for 0.4 s: the copy is not this camera right now - stop chasing
     if (out && std::fabs(step) < 1e-5f) y.stuckTime += dt; else y.stuckTime = 0;
     if (y.stuckTime > 0.4f) { y.target = copy; y.stuckTime = 0; out = 0; }
+    int sign = out > 0 ? 1 : out < 0 ? -1 : 0;
+    if (sign && y.lastSign && sign != y.lastSign) y.flips++;          // stick reversed: the wobble measure
+    if (sign) y.lastSign = sign;
     y.polls++; y.errSum += std::fabs(err); y.errMax = std::max(y.errMax, std::fabs(err)); y.velMax = std::max(y.velMax, std::fabs(y.vel));
     return out;
 }
@@ -347,11 +360,11 @@ static void Report()
     if (now - s_last < std::chrono::seconds(10)) return;
     s_last = now;
     YawLoop& y = s_yaw;
-    Log("   input: raw camera - yaw loop: %d polls, lag avg %.3f max %.3f rad, full stick %d%%, fastest turn %.2f rad/s; "
+    Log("   input: raw camera - yaw loop: %d polls, lag avg %.3f max %.3f rad, full stick %d%%, stick reversals %d, fastest turn %.2f rad/s; "
         "pitch %.3f (writes %d, kept %d, overwritten %d%s)\n",
-        y.polls, y.polls ? y.errSum / y.polls : 0.0f, y.errMax, y.polls ? y.saturated * 100 / y.polls : 0, y.velMax,
+        y.polls, y.polls ? y.errSum / y.polls : 0.0f, y.errMax, y.polls ? y.saturated * 100 / y.polls : 0, y.flips, y.velMax,
         Read(kPitch), s_axis[1].writes, s_axis[1].kept, s_axis[1].lost, s_axis[1].failed ? ", OFF" : "");
-    y.polls = y.saturated = 0; y.errSum = y.errMax = y.velMax = 0;
+    y.polls = y.saturated = y.flips = 0; y.errSum = y.errMax = y.velMax = 0;
 }
 } // namespace rawcam
 

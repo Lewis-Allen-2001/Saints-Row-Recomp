@@ -895,3 +895,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   joystick feel. aim_assist.xtbl: steering 0.4 / 0.6, slowing 0.9 (may fight the mouse later).
 - FIX (yaw loop fix 2): find the parsed table in memory (7.5 with 0.75, 10, 0.7, 4 within 64 bytes) and set accel and
   decel to 100 (instant), hpan_threshold to 0. Logged with the surrounding values.
+- Run 2026-11-30 14:41 (tunables patch): found at 0x827D9340 (accel 0x827D9354, decel 0x827D9358). Lag avg dropped
+  0.8 -> 0.03-0.38 rad; user: "wobbles, 50/50 on mouse feel". Causes: per-poll velocity noise (several pad polls
+  per frame: "fastest turn" 15-61 rad/s readings) feeding the damping, gain too high, and the slow/fast pan kink at
+  half stick. Tuning 1: velocity per game frame, damping 120 ms, full stick at 0.6 rad, 0.01 rad dead band,
+  fast_pan_input_threshold 0.5 -> 0.05; log counts stick reversals (wobble measure).
