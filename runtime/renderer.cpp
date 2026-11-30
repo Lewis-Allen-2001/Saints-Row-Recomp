@@ -110,7 +110,7 @@ struct State
     struct ColorTarget { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv{}; UINT w = 0, h = 0; DXGI_FORMAT fmt = kColorFormat; };
     struct DepthTarget { ID3D12Resource* res = nullptr; ID3D12Resource* scratch = nullptr; ID3D12Resource* pixScratch = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE dsv{}; UINT w = 0, h = 0; };
     struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0, bpp = 4; bool depth = false; DXGI_FORMAT fmt = kColorFormat;
-                      uint32_t lastWrite = 0xFFFFFFFF; };   // frame of the last copy into it (lighting flicker diagnostic)
+                      uint32_t lastWrite = 0xFFFFFFFF; uint32_t writes = 0; };   // writes: cube maps rebuilt from changed faces   // frame of the last copy into it (lighting flicker diagnostic)
     std::unordered_map<uint64_t, ColorTarget> colorTargets;   // (EDRAM base, pitch)
     std::unordered_map<uint64_t, DepthTarget> depthTargets;   // (EDRAM base, width, height)
     std::unordered_map<uint32_t, Resolved> resolved;          // guest physical address -> copied image
@@ -164,6 +164,8 @@ struct State
     std::unordered_map<uint64_t, PsoState> oldKeys;   // diagnostics: would the old key have mixed two states up?
     uint64_t psoOldKeyCollisions = 0;
     std::unordered_map<uint64_t, Texture> textures;
+    struct CubeTex { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; uint64_t stamp = ~0ull; DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN; UINT w = 0, h = 0; };
+    std::unordered_map<uint64_t, CubeTex> cubes;   // cube maps (6 faces), from resolves (rebuilt when a face changes) or guest memory
     D3D12_CPU_DESCRIPTOR_HANDLE nullSrv2D{}, nullSrv3D{}, nullSrvCube{}, nullBuffer{};
     // statistics for the window title
     uint64_t draws = 0, drawn = 0, skipped = 0;
@@ -840,11 +842,177 @@ static void ResStatAdd(uint32_t addr, char kind)
     for (auto& r : g_resStats) if (r.addr == addr && r.kind == kind) { r.n++; return; }
     if (g_resStats.size() < 200) g_resStats.push_back({ addr, kind, 1 });
 }
+// ---- cube maps (2026-11-30) ----
+// Xenos stores a cube map as 6 faces one after another, each laid out like a 2D texture of the face size, the stride
+// rounded to 32x32 blocks and 4 KB (Xenia texture_util GetGuestTextureLayout, array slices). The game renders its
+// reflection cube maps on the GPU (2 faces a frame round-robin + another every 12 frames), resolving each face to its
+// slot - those faces live in our resolved images, so the cube is assembled from them on the GPU and rebuilt when any
+// face was written again. Cube maps the game loaded from disk are decoded from guest memory once. Base level only.
+static uint32_t Align32(uint32_t v) { return (v + 31) & ~31u; }
+D3D12_CPU_DESCRIPTOR_HANDLE GetCubeTexture(const uint32_t* regs, uint32_t slot, bool* fromResolve)
+{
+    const uint32_t* f = &regs[0x4800 + slot * 6];
+    if ((f[0] & 3) != 2) return g.nullSrvCube;
+    TexInfo t{};
+    t.slot = slot; t.tiled = (f[0] >> 31) != 0; t.pitch = ((f[0] >> 22) & 0x1FF) * 32;
+    t.format = f[1] & 0x3F; t.endian = (f[1] >> 6) & 3; t.address = f[1] & 0xFFFFF000u;
+    t.width = (f[2] & 0x1FFF) + 1; t.height = ((f[2] >> 13) & 0x1FFF) + 1;
+    if (!t.address || t.width > 4096 || t.height > 4096) return g.nullSrvCube;
+    uint32_t phys = t.address & 0x1FFFF000u;
+    static std::set<uint32_t> s_logged;
+    bool first = s_logged.insert(phys).second && s_logged.size() < 64;
+
+    auto f0 = g.resolved.find(phys);
+    if (f0 != g.resolved.end() && f0->second.res && !f0->second.depth)
+    {
+        // faces from resolves
+        DXGI_FORMAT fmt = f0->second.fmt;
+        uint32_t stride = (Align32(t.width) * Align32(t.height) * f0->second.bpp + 4095) & ~4095u;
+        State::Resolved* face[6] = {};
+        uint64_t stamp = 0; uint32_t mask = 0;
+        for (uint32_t k = 0; k < 6; k++)
+        {
+            auto it = g.resolved.find(phys + k * stride);
+            if (it == g.resolved.end() || !it->second.res || it->second.depth || it->second.fmt != fmt || it->second.w < t.width || it->second.h < t.height) continue;
+            face[k] = &it->second; mask |= 1u << k;
+            stamp = stamp * 1000003ull + it->second.writes + 1;
+            ResStatAdd(phys + k * stride, it->second.lastWrite == g.frameNumber ? 'S' : 'O');
+        }
+        stamp = stamp * 64 + mask;
+        if (first)
+            Log("   renderer: cube map %08X %ux%u (fetch format %u) from resolved faces, stride %X, faces found %X%s\n", phys, t.width, t.height,
+                t.format, stride, mask, mask == 0x3F ? "" : " (missing faces stay black)");
+        if (fromResolve) *fromResolve = true;
+        uint64_t key = (uint64_t)phys << 32 ^ (uint64_t)t.width << 16 ^ t.height ^ (uint64_t)fmt << 56 ^ 1ull << 63;
+        auto& c = g.cubes[key];
+        if (c.res && c.stamp == stamp) return c.srv;
+        bool fresh = false;
+        if (!c.res || c.fmt != fmt || c.w != t.width || c.h != t.height)
+        {
+            if (c.res) g.frames[g.frame].tempUploads.push_back(c.res);
+            c.res = nullptr;
+            D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC rd{};
+            rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = t.width; rd.Height = t.height; rd.DepthOrArraySize = 6; rd.MipLevels = 1;
+            rd.Format = fmt; rd.SampleDesc.Count = 1;
+            if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&c.res))))
+            { c.res = nullptr; return g.nullSrvCube; }
+            if (!c.srv.ptr) c.srv = CpuSrv();
+            D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format = fmt; sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE; sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            sd.TextureCube.MipLevels = 1;
+            g.dev->CreateShaderResourceView(c.res, &sd, c.srv); g.texGen++;
+            c.fmt = fmt; c.w = t.width; c.h = t.height; fresh = true;
+        }
+        if (!fresh)
+        {
+            D3D12_RESOURCE_BARRIER b = Transition(c.res, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+            g.list->ResourceBarrier(1, &b);
+        }
+        for (uint32_t k = 0; k < 6; k++)
+        {
+            if (!face[k]) continue;
+            D3D12_RESOURCE_BARRIER b = Transition(face[k]->res, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            g.list->ResourceBarrier(1, &b);
+            D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
+            src.pResource = face[k]->res; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; src.SubresourceIndex = 0;
+            dst.pResource = c.res; dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dst.SubresourceIndex = k;
+            D3D12_BOX box{ 0, 0, 0, t.width, t.height, 1 };
+            g.list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+            b = Transition(face[k]->res, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            g.list->ResourceBarrier(1, &b);
+        }
+        D3D12_RESOURCE_BARRIER b = Transition(c.res, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        g.list->ResourceBarrier(1, &b);
+        c.stamp = stamp;
+        return c.srv;
+    }
+
+    // faces from guest memory (cube maps loaded with the level), decoded once
+    uint64_t key = (uint64_t)phys << 32 ^ (uint64_t)t.width << 16 ^ t.height ^ (uint64_t)t.format << 56 ^ (uint64_t)t.pitch << 26 ^ ((f[3] >> 1) & 0xFFFull) << 40;
+    auto it = g.cubes.find(key);
+    if (it != g.cubes.end()) return it->second.res ? it->second.srv : g.nullSrvCube;
+    auto& c = g.cubes[key];
+    bool block = t.format == 18 || t.format == 19 || t.format == 20 || t.format == 60;
+    uint32_t bw = block ? 4 : 1, bpb = t.format == 2 ? 1 : t.format == 4 ? 2 : (t.format == 18 || t.format == 60) ? 8 : (t.format == 19 || t.format == 20) ? 16 : 4;
+    uint32_t rowAlign = t.tiled ? 32 : (256 / bpb > 32 ? 256 / bpb : 32);
+    uint32_t pitchBlocks = ((std::max(t.pitch, t.width) + bw - 1) / bw + rowAlign - 1) / rowAlign * rowAlign;
+    uint32_t stride = (pitchBlocks * bpb * Align32((t.height + bw - 1) / bw) + 4095) & ~4095u;
+    std::vector<std::vector<uint32_t>> faces(6);
+    for (uint32_t k = 0; k < 6; k++)
+    {
+        TexInfo ft = t; ft.address = t.address + k * stride;
+        if (!DecodeTexture(ft, faces[k]))
+        {
+            if (first) Log("   renderer: cube map %08X %ux%u format %u from guest memory: format not decoded - left black\n", phys, t.width, t.height, t.format);
+            return g.nullSrvCube;
+        }
+    }
+    if (first) Log("   renderer: cube map %08X %ux%u format %u %s from guest memory, stride %X\n", phys, t.width, t.height, t.format, t.tiled ? "tiled" : "linear", stride);
+    uint32_t swz = (f[3] >> 1) & 0xFFF;
+    if (swz != 0x688)
+        for (auto& pixels : faces)
+            for (uint32_t& px : pixels)
+            {
+                uint8_t srcc[4] = { (uint8_t)(px >> 16), (uint8_t)(px >> 8), (uint8_t)px, (uint8_t)(px >> 24) };
+                uint8_t o[4];
+                for (int q = 0; q < 4; q++) { uint32_t sel = (swz >> (3 * q)) & 7; o[q] = sel < 4 ? srcc[sel] : sel == 5 ? 255 : 0; }
+                px = (uint32_t)o[3] << 24 | (uint32_t)o[0] << 16 | (uint32_t)o[1] << 8 | o[2];
+            }
+    D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; rd.Width = t.width; rd.Height = t.height; rd.DepthOrArraySize = 6; rd.MipLevels = 1;
+    rd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; rd.SampleDesc.Count = 1;
+    if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&c.res))))
+    { c.res = nullptr; return g.nullSrvCube; }
+    UINT64 pitch = AlignUp((UINT64)t.width * 4, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+    UINT64 faceBytes = AlignUp(pitch * t.height, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+    D3D12_HEAP_PROPERTIES up{}; up.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = faceBytes * 6; bd.Height = 1;
+    bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12Resource* tmp = nullptr;
+    if (FAILED(g.dev->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&tmp))))
+    { c.res->Release(); c.res = nullptr; return g.nullSrvCube; }
+    uint8_t* dstp = nullptr; D3D12_RANGE none{ 0, 0 };
+    tmp->Map(0, &none, (void**)&dstp);
+    for (uint32_t k = 0; k < 6; k++)
+        for (UINT y = 0; y < t.height; y++) memcpy(dstp + faceBytes * k + y * pitch, &faces[k][(size_t)y * t.width], (size_t)t.width * 4);
+    tmp->Unmap(0, nullptr);
+    g.frames[g.frame].tempUploads.push_back(tmp);
+    for (uint32_t k = 0; k < 6; k++)
+    {
+        D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
+        src.pResource = tmp; src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint.Offset = faceBytes * k;
+        src.PlacedFootprint.Footprint = { DXGI_FORMAT_B8G8R8A8_UNORM, t.width, t.height, 1, (UINT)pitch };
+        dst.pResource = c.res; dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dst.SubresourceIndex = k;
+        g.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    }
+    D3D12_RESOURCE_BARRIER b = Transition(c.res, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    g.list->ResourceBarrier(1, &b);
+    c.srv = CpuSrv();
+    D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+    sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE; sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sd.TextureCube.MipLevels = 1;
+    g.dev->CreateShaderResourceView(c.res, &sd, c.srv); g.texGen++;
+    c.fmt = DXGI_FORMAT_B8G8R8A8_UNORM; c.w = t.width; c.h = t.height; c.stamp = 0;
+    return c.srv;
+}
+
 D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint32_t dim, bool* fromResolve = nullptr)
 {
     if (fromResolve) *fromResolve = false;
     D3D12_CPU_DESCRIPTOR_HANDLE fallback = dim == 2 ? g.nullSrv3D : dim == 3 ? g.nullSrvCube : g.nullSrv2D;
-    if (dim > 1) return fallback;                                   // 3D / cube textures: not yet
+    if (dim == 3) return GetCubeTexture(regs, slot, fromResolve);
+    if (dim == 2)
+    {   // 3D textures: not yet - log what the game uses (once per address) to decide whether they matter
+        const uint32_t* f = &regs[0x4800 + slot * 6];
+        static std::set<uint32_t> s_seen3d;
+        if ((f[0] & 3) == 2 && s_seen3d.insert(f[1] & 0x1FFFF000u).second && s_seen3d.size() < 32)
+            Log("   renderer: 3D texture %08X %ux%ux%u format %u %s - not supported yet (black)\n", f[1] & 0x1FFFF000u, (f[2] & 0x7FF) + 1,
+                ((f[2] >> 11) & 0x7FF) + 1, (f[2] >> 22) + 1, f[1] & 0x3F, (f[0] >> 31) ? "tiled" : "linear");
+        return fallback;
+    }
     const uint32_t* f = &regs[0x4800 + slot * 6];
     if ((f[0] & 3) != 2) return fallback;
     TexInfo t{};
@@ -1152,7 +1320,7 @@ void Resolve(const uint32_t* regs)
     if (ct && command < 2 && dest && dw && dh && rx1 > rx0 && ry1 > ry0)
     {
         auto& r = g.resolved[dest];
-        r.bpp = bpp; r.lastWrite = g.frameNumber; ResStatAdd(dest, 'W');
+        r.bpp = bpp; r.lastWrite = g.frameNumber; r.writes++; ResStatAdd(dest, 'W');
         if (!r.res || r.w < dw || r.h < dh || r.depth || r.fmt != ct->fmt)
         {
             if (r.res) g.frames[g.frame].tempUploads.push_back(r.res);    // freed once the GPU is done with this frame

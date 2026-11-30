@@ -977,3 +977,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - DECISION: both diagnostics used, cause not found -> lighting flicker PARKED (as agreed). Next feature suggested:
   cube / 3D texture support (a known gap, visible payoff, may also matter for lighting). The F9 per-frame logs stay
   (they only run after F9).
+- Cube maps (2026-11-30, budget 2 runs): read first - the translator already declares TextureCube / Texture3D and
+  maps cube coordinates (XeCubeDir); only the renderer returned null SRVs. Implemented: GetCubeTexture - faces at
+  base + k * stride, stride = 32x32-block-aligned face size, 4 KB aligned (Xenia array-slice layout). If face 0 is a
+  resolved image, the 6 resolved faces are copied on the GPU into a cube (rebuilt when any face's write counter
+  changes); otherwise faces are decoded from guest memory once (B8G8R8A8). Base level only. 3D textures still null
+  but each distinct one is logged. Log: "renderer: cube map ... faces found" per cube (first 64).
