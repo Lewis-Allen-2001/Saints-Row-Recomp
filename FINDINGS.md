@@ -1049,3 +1049,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   5C35E75C / A9564BE7, 908B8F03 / CF922E48) - not judged. User: fire light flickered and cast a buggy shadow; shadows
   "look inverted". Budget used; next (needs a run): .\test.ps1 -Seconds 300 -Extra "--no-cull" - if the fire appears,
   culling (winding) is the cause; if not, the positions are (vertex shader / viewport for these draws).
+- Run 2026-11-30 23:24 (--no-cull): log confirms "culling off"; the fire / glow draws STILL cover 0 pixels with depth,
+  stencil and culling all off (4B3528FF x2 ps, 3C982A2B / 048BD108, CC84C997 / 8A518DB0 140 draws, 2FFE0249 /
+  B598052A, 41F6E444 / E420E63E). User: no visible change. -> culling RULED OUT: these draws' vertices end up off
+  screen or degenerate, i.e. a vertex-side problem (vertex fetch format, the vertex shader's maths, or the
+  viewport / VTE mapping for these draws). PARKED (budget used). Next step if resumed: read back the transformed
+  positions of one of these draws (e.g. CC84C997) and translate its vertex shader to look for an unsupported
+  instruction or fetch format.

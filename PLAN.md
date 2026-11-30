@@ -56,6 +56,6 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
   stale / missing resolved images, missing / skipped draws. Open: per-draw constants or texture contents.
 ## Next candidates
 - ~~Cube / 3D textures~~ Done 2026-11-30 (cube maps; the game uses no 3D textures).
-- Explosion / fire effects missing - PARKED 2026-11-30 (2 diagnostics, cause not found; lead: the 320-pitch
-  effects buffer resolved to 0FD2C000, see FINDINGS).
+- Explosion / fire effects missing - PARKED 2026-11-30: the effect draws reach the renderer but their vertices land
+  off screen (not depth, not culling). Next: inspect one effect draw's vertex shader / fetch (FINDINGS).
 - Frame rate above 30 / micro-stutters.
