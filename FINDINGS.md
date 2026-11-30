@@ -915,3 +915,5 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   in logs): 0x8257AE90 (table 0x8257AE28, returns 405) and 0x823FD698 (table 0x823FD680, returns 0x82831C18).
   Fix: main.cpp registers hand-written versions of the three cases in the function table at start-up (skipped if
   a regenerated ppc/ already has them). The proper long-term fix is listing them in recomp/functions_fix.toml.
+- Run 2026-11-30 14:55 (switch-case fix): OK, 90 s, exit 0, 2700 frames; no "invalid function pointer" line any more
+  (function table 33269). Only "!!" line is the C++ exception ExTerminateThread uses to end a thread (expected).
