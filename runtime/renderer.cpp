@@ -836,6 +836,11 @@ static std::vector<ResStat> g_resStats;
 // extra or skipped in exactly that frame.
 static std::map<std::pair<uint64_t, uint64_t>, uint32_t> g_drawCounts, g_drawCountsPrev;
 static uint32_t g_skipPrev[8] = {};
+// Effects diagnostic (2026-11-30: fire / explosion effects missing in the intro). Particles on the 360 are often point
+// sprites: point lists the GPU expands to quads (size from PA_SU_POINT_SIZE or the vertex shader). We draw point
+// lists as 1-pixel points. Count draws per primitive type, and log the first point-list draws in detail.
+static uint64_t g_primCounts[32] = {};
+static int g_pointDrawLogs = 0;
 static void ResStatAdd(uint32_t addr, char kind)
 {
     if (g_resStatFrames <= 0) return;
@@ -1605,6 +1610,14 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
 
     // primitive type -> topology (+ index conversion for fans / quads)
     uint32_t prim = draw.primType;
+    g_primCounts[prim & 31]++;
+    if (prim == 1 && g_pointDrawLogs < 24)
+    {
+        g_pointDrawLogs++;
+        Log(">> point list draw (frame %u): vs %016llX ps %016llX, %u points, point size reg %08X minmax %08X cntl %08X, blend %08X depthctl %08X colour mask %X, reg 2180 %08X\n",
+            g.frameNumber, (unsigned long long)vsCode.hash, (unsigned long long)psCode.hash, draw.indexCount, regs[0x2280], regs[0x2281], regs[0x2282],
+            regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x2180]);
+    }
     D3D12_PRIMITIVE_TOPOLOGY_TYPE topoType; D3D_PRIMITIVE_TOPOLOGY topo;
     bool rect = false, fan = false, quads = false;
     switch (prim)
@@ -2308,6 +2321,12 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
             g.frameNumber, (unsigned long long)g.draws, (unsigned long long)g.drawn, (unsigned long long)g.skipped,
             g.skipReasons[0], g.skipReasons[1], g.skipReasons[2], g.skipReasons[3], g.skipReasons[4], g.skipReasons[5], g.skipReasons[6],
             g.shaders.size(), g.psos.size(), g.textures.size());
+    if (g.frameNumber % 300 == 0)
+    {
+        std::string pc; char b[32];
+        for (int k = 0; k < 32; k++) if (g_primCounts[k]) { snprintf(b, sizeof b, " %d:%llu", k, (unsigned long long)g_primCounts[k]); pc += b; }
+        Log(">> renderer: draws by primitive type (1 points, 2/3 lines, 4 triangles, 5 fan, 6 strip, 8 rect, 13 quads):%s\n", pc.c_str());
+    }
     if (g.frameNumber % 300 == 0)
         Log(">> renderer time: %u shaders compiled in %.1f s total, %u loaded from the shader cache; pipelines created in %.1f s total (%u from the pipeline cache); most upload space one frame used %.0f MB of %.0f, most descriptors %u of %u\n",
             g.shaderCompiles, g.shaderCompileMs / 1000, g.shaderCacheHits, g.psoMs / 1000, g.psoCacheHits, g.peakUpload / 1048576.0, kUploadSize / 1048576.0, g.peakDesc, kDescriptorsPerFrame);

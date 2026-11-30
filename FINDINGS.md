@@ -988,3 +988,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   448x448 (resolved round-robin, 2 faces a frame - complete after 3 frames), 05B23000 768x128 DXT1 from disk (not
   square - now left black instead of an invalid D3D12 cube; meaning unknown). No 3D textures used at all -> 3D
   support not needed. Done (1 of 2 runs).
+- Fire / explosion effects missing (2026-11-30; budget 2 diagnostic + 1 fix). Read first: no draws are skipped
+  (skip counts all 0 except resolves); memexport ruled out earlier (0 of 423 shaders). Lead: point sprites - the
+  translator ignores the vertex shader's point-size export and the renderer draws point lists (prim 1) as 1-pixel
+  points; Xenos expands them to quads. THEORY. Diagnostic 1: draws counted per primitive type (logged every 300
+  frames) and the first 24 point-list draws logged (shaders, point size registers 0x2280-2282, blend, depth).
