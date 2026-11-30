@@ -881,3 +881,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   poll the right stick X is set from the gap between target and the copy 0x83B92CC8 (full stick at 0.35 rad, 80 ms
   velocity damping, lag capped at 1.5 rad, follows camera resets, gives up if the copy doesn't move under stick).
   The log every 10 s: average / max lag, % full stick, fastest turn rate - the tuning data for the next run.
+- Run 2026-11-30 13:06 (yaw loop fix 1): user: "felt like the joystick". Log: lag avg 0.9-1.06 rad, max 1.5 (the cap),
+  stick at full 72-83% of polls - the camera can't keep up: the game's own top turn speed for the stick limits it, so
+  any stick-based method feels like a stick. Fix failed -> stop and reassess (PLAN.md): raise the game's turn-speed
+  limit (in-game look sensitivity option, or the camera tunable in its tables) so the loop has headroom.
