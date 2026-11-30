@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -525,4 +526,69 @@ void HeadingSearchWriteTest()  // F7 (video.cpp)
     bool expected = false;
     if (!g_busy.compare_exchange_strong(expected, true)) return;
     std::thread([] { HeadingWriteTest(); g_busy = false; }).detach();
+}
+
+// ---- camera tunables (camera_free.xtbl in misc.vpp) ----
+// The stick camera is shaped by the game's table: fast_pan_horizontal_multiplier 7.5, slow_pan 0.7 / 0.6, zoom 0.25,
+// fast_pan_input_threshold 0.50, accel_scale 0.75 rad/s/s (!), decel_scale 10.0, hpan_threshold 0.15, vpan 0.20.
+// The 0.75 rad/s/s ramp is the "joystick feel" the mouse loop runs into: past half stick the camera only speeds up
+// slowly. Once the table is loaded we find the parsed values in memory (7.5 with 0.75, 10.0, 0.70 and 4.0 within
+// 64 bytes) and set accel / decel to 100 (instant) and the horizontal "plus-sign" dead zone to 0.
+namespace {
+std::atomic<bool> g_tunablesDone{false}, g_tunablesBusy{false};
+constexpr uint32_t BE(float f) { return __builtin_bit_cast(uint32_t, f); }
+void PatchTunablesScan()
+{
+    auto ranges = CommittedRanges();
+    int hits = 0;
+    for (auto& r : ranges)
+    {
+        const uint32_t* w = (const uint32_t*)(g_base + r.addr);
+        uint32_t n = r.size / 4;
+        for (uint32_t i = 0; i < n; i++)
+        {
+            if (__builtin_bswap32(w[i]) != BE(7.5f)) continue;
+            uint32_t lo = i >= 16 ? i - 16 : 0, hi = std::min(n, i + 17);
+            int accel = -1, decel = -1, slow = -1, vert = -1, hpan = -1;
+            for (uint32_t j = lo; j < hi; j++)
+            {
+                uint32_t v = __builtin_bswap32(w[j]);
+                if (v == BE(0.75f) && accel < 0) accel = j;
+                else if (v == BE(10.0f)) decel = j;
+                else if (v == BE(0.7f)) slow = j;
+                else if (v == BE(4.0f)) vert = j;
+                else if (v == BE(0.15f)) hpan = j;
+            }
+            if (accel < 0 || decel < 0 || slow < 0 || vert < 0) continue;
+            hits++;
+            uint32_t base = r.addr + lo * 4;
+            Log(">> camera tunables at %08X (7.5 at %08X):", base, r.addr + i * 4);
+            for (uint32_t j = lo; j < hi; j++) { uint32_t v = __builtin_bswap32(w[j]); float f; memcpy(&f, &v, 4); Log(" %g", (double)f); }
+            Log("\n");
+            ST32(r.addr + accel * 4, BE(100.0f));
+            ST32(r.addr + decel * 4, BE(100.0f));
+            if (hpan >= 0) ST32(r.addr + hpan * 4, BE(0.0f));
+            Log(">> camera tunables: accel_scale %08X and decel_scale %08X -> 100, hpan_threshold %s -> 0\n",
+                r.addr + accel * 4, r.addr + decel * 4, hpan >= 0 ? "found" : "not found");
+        }
+    }
+    if (hits) g_tunablesDone = true;
+}
+} // namespace
+
+// called from the input poll while the raw camera is in use; scans in the background every 10 s until found
+void PatchCameraTunables()
+{
+    if (g_tunablesDone) return;
+    static auto s_last = std::chrono::steady_clock::time_point{};
+    auto now = std::chrono::steady_clock::now();
+    if (now - s_last < std::chrono::seconds(10)) return;
+    s_last = now;
+    bool expected = false;
+    if (!g_tunablesBusy.compare_exchange_strong(expected, true)) return;
+    std::thread([] {
+        PatchTunablesScan();
+        if (!g_tunablesDone) Log(">> camera tunables: not found yet (will retry)\n");
+        g_tunablesBusy = false;
+    }).detach();
 }

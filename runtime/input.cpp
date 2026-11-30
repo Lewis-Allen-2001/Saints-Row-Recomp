@@ -418,6 +418,7 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
     bool rawX = false, rawY = false;
     if (mouseLook && mode == MODE_FOOT && g_set.rawCamera)
     {
+        extern void PatchCameraTunables(); PatchCameraTunables();
         float k = rawcam::kRadPerCount * g_set.sensitivity;
         g.sThumbRX = rawcam::YawStep(dx * k, dt) ?: g.sThumbRX;    // keys bound to the right stick still work when idle
         rawX = true;

@@ -885,3 +885,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   stick at full 72-83% of polls - the camera can't keep up: the game's own top turn speed for the stick limits it, so
   any stick-based method feels like a stick. Fix failed -> stop and reassess (PLAN.md): raise the game's turn-speed
   limit (in-game look sensitivity option, or the camera tunable in its tables) so the loop has headroom.
+- Run 2026-11-30 13:10 (in-game look sensitivity maxed): lag avg 0.83 rad, full stick 69% - barely better.
+- misc.vpp_xbox2 format (VPP v3, big-endian): header 0x154 files, 0x15C dir size, 0x160 names size; 28-byte entries
+  (name off, ?, offset, hash, size, compressed size, parent) at 0x800; names and data 2048-aligned; flag 1 = each
+  file is its own zlib stream, packed one after another, each 2048-aligned (offsets are uncompressed positions).
+- camera_free.xtbl: fast_pan_horizontal_multiplier 7.5, vertical 4, slow_pan 0.7 / 0.6, zoom 0.25, fast_pan_input_
+  threshold 0.50, accel_scale 0.75 rad/s/s, decel_scale 10, hpan_threshold 0.15, vpan 0.20; also follow_aggression
+  default_swing_rate 0.02526, pitch_reset_time 1.3. Past half stick the camera only speeds up at 0.75 rad/s/s - the
+  joystick feel. aim_assist.xtbl: steering 0.4 / 0.6, slowing 0.9 (may fight the mouse later).
+- FIX (yaw loop fix 2): find the parsed table in memory (7.5 with 0.75, 10, 0.7, 4 within 64 bytes) and set accel and
+  decel to 100 (instant), hpan_threshold to 0. Logged with the surrounding values.
