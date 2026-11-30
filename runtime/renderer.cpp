@@ -45,10 +45,14 @@ std::vector<uint64_t> g_logTexShaders;   // --log-textures h1,h2
 std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
 uint32_t g_dumpFrame = 0;
 uint32_t g_pixFrames = 1;
-bool g_depthClearWorkaround = false;
-static int g_logNextDraws = 0;
+// --pixel-frames N (g_pixFrames above): pixel-log N consecutive frames (colour/depth only)
+// The 2026-11-27 extra ClearDepthStencilView after clear rects - the permanent fix for the right screen tile (root
+// cause not found within budget, see FINDINGS 2026-11-30). --no-depth-clear-workaround turns it off for tests.
+bool g_depthClearWorkaround = true;
+static int g_logNextDraws = 0;                // diagnostics: the depth target of the draws after a logged clear rect
 static uint32_t g_tiledFrame = 0xFFFFFFFF;    // last frame in which a draw had a non-zero window offset (tiled rendering)
-static int g_tiledClearLogs = 0;         // diagnostics: the depth target of the draws after a logged clear rect   // --depth-clear-workaround: the 2026-11-27 extra ClearDepthStencilView after clear rects   // --pixel-frames N: pixel-log N consecutive frames (colour/depth only)
+static int g_tiledClearLogs = 0;
+// --pixel-log FRAME,X,Y: every draw's effect on one screen pixel; --dump-draws N: log every draw / resolve of frame N
 uint32_t g_pixFrame = 0; int g_pixX = 0, g_pixY = 0, g_pixX2 = -1, g_pixY2 = -1;   // second pixel optional   // --pixel-log FRAME,X,Y: every draw's effect on one screen pixel   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
 
 bool g_asyncShaders = true;   // --sync-shaders turns background shader compiling off (main.cpp)

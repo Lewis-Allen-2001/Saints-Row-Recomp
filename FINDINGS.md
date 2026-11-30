@@ -933,3 +933,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   enable) against their scissor (which always gets the window offset). Theory to check: the corners land outside the
   scissor, so the rect draws nothing, while the workaround clears the scissor itself and so works. Workaround is ON
   again by default for this run (--no-depth-clear-workaround to test without).
+- Run 2026-11-30 15:33 (diagnostic 2): right half broken again - my "workaround back on" edit had silently not
+  applied (log: "workaround off"); fixed now (g_depthClearWorkaround = true, checked in the source). The data still
+  answers the question: the tile-2 clear (mode 5, window -800,0, vertex window offset on) maps to -800.5..479.5 and
+  its scissor is 0..480 -> INSIDE the scissor, same depth target object (800x736) as the tile-1 draws. So the
+  "corners outside the scissor" theory is ruled out too. Other facts: tile clears are mode 5 (colour mask 0),
+  depthctl 0x8777 (stencil on, z ALWAYS + write, stencil zpass REPLACE), z = 0, VTE 0x300.
+- DECISION (rules 3/5, user agreed up front): both diagnostics used, cause not found -> the workaround is the
+  permanent fix (default on, --no-depth-clear-workaround to test). Open leads if ever resumed: the PS bound for
+  mode-5 draws (discard / alpha test state left over from colour draws?), and whether SV_Depth from that PS is
+  what fails - test by a depth-only PSO with no PS for mode 5. Parked.

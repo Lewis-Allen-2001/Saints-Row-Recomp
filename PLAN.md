@@ -46,3 +46,7 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
 - Up/down raw works (0x827D98D8). Left/right: real heading not findable (two searches); feedback loop on the copy
   0x83B92CC8 works only with camera_free.xtbl accel/decel patched, and then wobbles. Off by default
   (RawCameraExperimental). Resume plan in FINDINGS.md.
+
+## Parked: depth-clear workaround (2026-11-30)
+- Kept as the permanent fix for the right screen tile (both diagnostics used; pipeline-key and scissor theories ruled
+  out). Lead if resumed: mode-5 (depth-only) draws - try no pixel shader for them. Details in FINDINGS.md.
