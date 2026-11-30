@@ -187,7 +187,7 @@ struct State
     bool traceCopyPending = false, probeCopyPending = false;
     // effects diagnostic (2026-11-30 run 2): on the F9 frame, every see-through draw (depth writes off, blended) into a
     // full-size target gets an occlusion query around the real draw: 0 samples = nothing survived depth/stencil
-    struct EffDraw { uint64_t draw, vs, ps; uint32_t blend, depthCtl, colorCtl; float alphaRef; uint32_t prim, count; std::string tex; };
+    struct EffDraw { uint64_t draw, vs, ps; uint32_t blend, depthCtl, colorCtl; float alphaRef; uint32_t prim, count; std::string tex; uint32_t surf = 0; };
     std::vector<EffDraw> eff; ID3D12QueryHeap* effHeap = nullptr; ID3D12Resource* effReadback = nullptr; bool effCopyPending = false;
     std::vector<PixEntry> pix;
 } g;
@@ -2023,8 +2023,11 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     bool effQuery = false;
     {
         uint32_t pitch = regs[0x2000] & 0x3FFF, dc = regs[0x2200], bl = regs[0x2201];
-        bool seeThrough = ((dc >> 2) & 1) == 0 && bl != 0x00010001 && colorMask;
-        if (g_pixFrame && g.frameNumber == g_pixFrame && pitch >= 1280 && seeThrough && g.eff.size() < 2000)
+        // run 3 (broader): anything that does not write depth, OR blends, OR uses alpha test - any target size
+        bool alphaTest = (regs[0x2202] >> 3) & 1;
+        bool seeThrough = colorMask && (((dc >> 2) & 1) == 0 || bl != 0x00010001 || alphaTest);
+        (void)pitch;
+        if (g_pixFrame && g.frameNumber == g_pixFrame && seeThrough && g.eff.size() < 2000)
         {
             if (!g.effHeap)
             {
@@ -2039,7 +2042,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
             {
                 effQuery = true;
                 g.list->BeginQuery(g.effHeap, D3D12_QUERY_TYPE_OCCLUSION, (UINT)g.eff.size());
-                g.eff.push_back({ g.draws, vsCode.hash, psCode.hash, bl, dc, regs[0x2202], RegF(regs, 0x210E), draw.primType, draw.indexCount, texSummary });
+                g.eff.push_back({ g.draws, vsCode.hash, psCode.hash, bl, dc, regs[0x2202], RegF(regs, 0x210E), draw.primType, draw.indexCount, texSummary, regs[0x2000] });
             }
         }
     }
@@ -2322,12 +2325,12 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         uint64_t* q = nullptr; D3D12_RANGE all{ 0, g.eff.size() * 8 };
         if (SUCCEEDED(g.effReadback->Map(0, &all, (void**)&q)))
         {
-            Log(">> see-through draws on frame %u (depth writes off, blended): %zu - samples that survived depth/stencil\n", g_pixFrame, g.eff.size());
+            Log(">> see-through draws on frame %u (depth writes off, OR blended, OR alpha-tested; any target): %zu - samples that survived depth/stencil\n", g_pixFrame, g.eff.size());
             for (size_t k = 0; k < g.eff.size(); k++)
             {
                 auto& e = g.eff[k];
-                Log("   #%llu vs %016llX ps %016llX prim %u count %u blend %08X depthctl %08X alpha test %s func %u ref %.3f -> %llu samples |%s\n",
-                    (unsigned long long)e.draw, (unsigned long long)e.vs, (unsigned long long)e.ps, e.prim, e.count, e.blend, e.depthCtl,
+                Log("   #%llu surf %08X vs %016llX ps %016llX prim %u count %u blend %08X depthctl %08X alpha test %s func %u ref %.3f -> %llu samples |%s\n",
+                    (unsigned long long)e.draw, e.surf, (unsigned long long)e.vs, (unsigned long long)e.ps, e.prim, e.count, e.blend, e.depthCtl,
                     (e.colorCtl >> 3) & 1 ? "on" : "off", e.colorCtl & 7, e.alphaRef, (unsigned long long)q[k], e.tex.c_str());
             }
             D3D12_RANGE none{ 0, 0 }; g.effReadback->Unmap(0, &none);

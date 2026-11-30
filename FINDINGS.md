@@ -1023,3 +1023,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   target gets an occlusion query around the REAL draw; logged with shaders, blend, depthctl, alpha test, textures and
   the number of samples that survived. Effects drawn with 0 samples = killed by depth / stencil; samples > 0 but
   nothing visible = blend / alpha / texture problem.
+- Run 2026-11-30 22:22 (effects run 2 of 3): on all 4 F9 frames (fire + explosion) only 3 see-through draws in
+  full-size targets: the full-screen additive glow (7FA88DE1 / 78C752EB, texture 0FD2C000, 921600 samples) and two
+  tiny untextured draws (FD454B65 / 048BD108). No fire / smoke draws exist to be hidden; no file failed to open.
+  Theory: the game's effects system never submits them (CPU side). Run 3 (user's choice, broader): occlusion count
+  every draw that skips depth writes OR blends OR alpha-tests, into ANY target, on the F9 frame.
