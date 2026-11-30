@@ -748,3 +748,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Run 2026-11-30 10:17: game did not start (GPU no activity, 1 frame). My GuestMmioStore32 stored the value raw,
   but PPC_STORE_U32 byte-swaps - so every GPU MMIO write (ring write pointer etc.) went in backwards. Fixed: store
   bswap(value), and the register value the XMA code sees is `value` (what a guest load reads back).
+- Run 2026-11-30 10:22 (direct register writes): more sound - more in the intro cutscene, a moment of voice lines in
+  the second cutscene; 3 stereo contexts played (first time ever). Log showed: many contexts kicked hundreds of
+  times with 0 passes, and stereo context 19 stuck "ring full" (98 of 98 passes) with its 30-block ring.
+- Two causes, both confirmed by reading:
+  1. The game's kick code (sub_8260F2F0) builds the mask as 1 << (context & 31) and writes it with stwbrx
+     (byte-reversed). We read the bits without undoing that, so most kicks went to the WRONG context number; the
+     sounds that played did so partly by coincidence. Fix: byte-swap the value before reading the bits.
+  2. We wrote output in 512-sample frames (2048 bytes stereo = 8 blocks). A 30-block ring never fills exactly, so
+     the write offset never met the read offset, "output valid" never dropped, and the game never took the audio.
+     The hardware/Xenia work in 128-sample subframes (one 256-byte block per channel). Fix: write in subframes.

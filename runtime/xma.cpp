@@ -40,7 +40,7 @@ constexpr uint32_t kRegs = 0x7FEA0000;                  // decoder registers (gu
 constexpr uint32_t kRegContextArray = 0x600, kRegKick = 0x650, kRegLock = 0x690, kRegClear = 0x6A0;
 constexpr int kContexts = 320;                          // 10 groups of 32
 constexpr uint32_t kPacketBytes = 2048, kPacketBits = kPacketBytes * 8, kHeaderBits = 32;
-constexpr uint32_t kBlockBytes = 256, kFrameSamples = 512;
+constexpr uint32_t kBlockBytes = 256, kFrameSamples = 128;   // written in subframes of 128 samples: one 256-byte block per channel, so the ring fills exactly
 constexpr int kRates[4] = { 24000, 32000, 44100, 48000 };
 
 uint32_t RegAddr(uint32_t r) { return kRegs + r * 4; }
@@ -174,7 +174,7 @@ void Work(int id)
     const bool streaming = x.PacketCount(0) == 1 && x.PacketCount(1) == 1;
     for (int guard = 0; guard < 4096; guard++)
     {
-        // write one 512-sample frame if we have it and there is room
+        // write one 128-sample subframe if we have it and there is room
         if (c.pending.size() >= (size_t)kFrameSamples * channels && space >= frameBytes)
         {
             uint8_t* out = GPtr(Phys(x.OutPtr()));
@@ -267,9 +267,9 @@ void XmaThread()
         std::lock_guard<std::mutex> lk(g_xmaMutex);
         for (uint32_t g = 0; g < kContexts / 32; g++)
         {
-            if (uint32_t v = LD32(RegAddr(kRegLock + g))) { ST32(RegAddr(kRegLock + g), 0); for (; v; v &= v - 1) g_ctx[g * 32 + __builtin_ctz(v)].enabled = false; }
-            if (uint32_t v = LD32(RegAddr(kRegClear + g))) { ST32(RegAddr(kRegClear + g), 0); for (; v; v &= v - 1) ClearContext(g * 32 + __builtin_ctz(v)); }
-            if (uint32_t v = LD32(RegAddr(kRegKick + g)))
+            if (uint32_t v = __builtin_bswap32(LD32(RegAddr(kRegLock + g)))) { ST32(RegAddr(kRegLock + g), 0); for (; v; v &= v - 1) g_ctx[g * 32 + __builtin_ctz(v)].enabled = false; }
+            if (uint32_t v = __builtin_bswap32(LD32(RegAddr(kRegClear + g)))) { ST32(RegAddr(kRegClear + g), 0); for (; v; v &= v - 1) ClearContext(g * 32 + __builtin_ctz(v)); }
+            if (uint32_t v = __builtin_bswap32(LD32(RegAddr(kRegKick + g))))
             {
                 ST32(RegAddr(kRegKick + g), 0);
                 for (; v; v &= v - 1)
@@ -319,6 +319,9 @@ void XmaThread()
 // Xenia), a kick is finished before the game's next instruction: the game reads the updated context right after.
 static void XmaRegisterWrite(uint32_t reg, uint32_t value)
 {
+    // The game builds the mask as 1 << (context & 31) and writes it with stwbrx (byte-reversed store), so the
+    // register holds the mask little-endian: what a guest load reads back is the mask byte-swapped.
+    value = __builtin_bswap32(value);
     if (!value || !g_array) return;
     std::lock_guard<std::mutex> lk(g_xmaMutex);
     if (reg >= kRegKick && reg < kRegKick + kContexts / 32)
