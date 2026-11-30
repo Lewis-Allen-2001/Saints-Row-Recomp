@@ -949,3 +949,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   from guest memory instead (stale / zeros -> could be black). THEORY, to check.
   Diagnostic 1: during the F9 pixel-log frames, every texture slot of ps 73D0D14B logs address, format, size, source
   (exact resolve / INSIDE a resolved image / guest memory) and a checksum + non-zero count of its first 4 KB.
+- Run 2026-11-30 15:44: no data (F9 not triggered, ps 73D0D14B never drawn) - not counted. User video (intro
+  cutscene, 161 s): frame-by-frame, the WHOLE scene's lighting / shadowing changes for single frames (car interior
+  suddenly lit, hair suddenly dark, then back) - the sleeve flicker is one case of a general lighting / shadow
+  flicker (user: "lighting and shadows"). Shadow maps seen in the logs: 960x960 depth targets cleared every frame.
+- Diagnostic 1 (replaces the sleeve-only texture log): F9 now also logs 40 frames of per-frame resolve stats: each
+  resolved image written (W colour / D depth), sampled after this frame's copy (S) or BEFORE it (O = last frame's
+  image), and textures pointing inside a resolved image (I = read from guest memory). F9 works even with the mouse
+  captured (uses the window centre) and logs "F9 pressed".

@@ -108,7 +108,8 @@ struct State
     UINT rtvInc = 0, dsvInc = 0, rtvUsed = 2, dsvUsed = 0;
     struct ColorTarget { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv{}; UINT w = 0, h = 0; DXGI_FORMAT fmt = kColorFormat; };
     struct DepthTarget { ID3D12Resource* res = nullptr; ID3D12Resource* scratch = nullptr; ID3D12Resource* pixScratch = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE dsv{}; UINT w = 0, h = 0; };
-    struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0, bpp = 4; bool depth = false; DXGI_FORMAT fmt = kColorFormat; };
+    struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0, bpp = 4; bool depth = false; DXGI_FORMAT fmt = kColorFormat;
+                      uint32_t lastWrite = 0xFFFFFFFF; };   // frame of the last copy into it (lighting flicker diagnostic)
     std::unordered_map<uint64_t, ColorTarget> colorTargets;   // (EDRAM base, pitch)
     std::unordered_map<uint64_t, DepthTarget> depthTargets;   // (EDRAM base, width, height)
     std::unordered_map<uint32_t, Resolved> resolved;          // guest physical address -> copied image
@@ -820,6 +821,19 @@ D3D12_GPU_DESCRIPTOR_HANDLE SamplerTable(const uint64_t keys[32])
     return gh;
 }
 // Texture for a fetch slot (decoded + uploaded once, then cached).
+// Lighting flicker diagnostic (2026-11-30, video: whole-scene lighting / shadows change for single frames in the
+// intro cutscene). For 40 frames after F9, each frame logs which GPU-copied (resolved) images were written and which
+// were sampled - sampled before this frame's copy (= last frame's image), and textures that point inside a resolved
+// image (so they are read from guest memory instead). Bad frames should differ from good ones somewhere here.
+static int g_resStatFrames = 0;
+struct ResStat { uint32_t addr; char kind; uint32_t n; };   // kind: W written, S sampled (fresh), O sampled OLD, I inside miss
+static std::vector<ResStat> g_resStats;
+static void ResStatAdd(uint32_t addr, char kind)
+{
+    if (g_resStatFrames <= 0) return;
+    for (auto& r : g_resStats) if (r.addr == addr && r.kind == kind) { r.n++; return; }
+    if (g_resStats.size() < 200) g_resStats.push_back({ addr, kind, 1 });
+}
 D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint32_t dim, bool* fromResolve = nullptr)
 {
     if (fromResolve) *fromResolve = false;
@@ -842,7 +856,18 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint
     if (packedLevel == 0) PackedMipOffset(t.width, t.height, 0, t.offX, t.offY);
     {
         auto rit = g.resolved.find(t.address & 0x1FFFF000u);             // an image the GPU copied there (resolve)
-        if (rit != g.resolved.end() && rit->second.res) { if (fromResolve) *fromResolve = true; return rit->second.srv; }
+        if (rit != g.resolved.end() && rit->second.res)
+        {
+            if (fromResolve) *fromResolve = true;
+            ResStatAdd(rit->first, rit->second.lastWrite == g.frameNumber ? 'S' : 'O');
+            return rit->second.srv;
+        }
+        if (g_resStatFrames > 0)
+            for (auto& kv : g.resolved)
+            {
+                uint32_t size = ((kv.second.w + 31) & ~31u) * ((kv.second.h + 31) & ~31u) * kv.second.bpp, phys = t.address & 0x1FFFF000u;
+                if (phys > kv.first && phys < kv.first + size) { ResStatAdd(phys, 'I'); break; }
+            }
     }
     uint64_t key = (uint64_t)t.address << 32 ^ (uint64_t)t.format << 26 ^ (uint64_t)t.width << 13 ^ t.height ^ (uint64_t)t.pitch << 40 ^ (uint64_t)(t.offX | t.offY) << 58 ^ (uint64_t)f[5] * 0x9E3779B97F4A7C15ull ^ (uint64_t)((f[4] >> 6) & 0xF) << 61;
     auto it = g.textures.find(key);
@@ -1121,7 +1146,7 @@ void Resolve(const uint32_t* regs)
     if (ct && command < 2 && dest && dw && dh && rx1 > rx0 && ry1 > ry0)
     {
         auto& r = g.resolved[dest];
-        r.bpp = bpp;
+        r.bpp = bpp; r.lastWrite = g.frameNumber; ResStatAdd(dest, 'W');
         if (!r.res || r.w < dw || r.h < dh || r.depth || r.fmt != ct->fmt)
         {
             if (r.res) g.frames[g.frame].tempUploads.push_back(r.res);    // freed once the GPU is done with this frame
@@ -1180,6 +1205,7 @@ void Resolve(const uint32_t* regs)
                     dt->scratch = nullptr;
             }
             auto& r = g.resolved[dest];
+            r.lastWrite = g.frameNumber; ResStatAdd(dest, 'D');   // depth copy
             r.bpp = 4;
             if (dt->scratch && (!r.res || r.w < dw || r.h < dh || !r.depth))
             {
@@ -1351,7 +1377,7 @@ bool TraceReady()
 
 } // namespace
 
-void RequestPixelLog(int x, int y) { g_pixRequestY = y; g_pixRequestX = x; }   // F9 (video.cpp)
+void RequestPixelLog(int x, int y) { g_pixRequestY = y; g_pixRequestX = x; g_resStatFrames = 40; }   // F9 (video.cpp)
 
 bool g_noDepthBias = false;   // --no-depth-bias (diagnostics)
 bool g_noCull = false;   // --no-cull: draw both faces (diagnostics)
@@ -1992,6 +2018,15 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
 
     // next frame: wait until the GPU has finished with its buffers
     g.frame = (g.frame + 1) % kFrames;
+    if (g_resStatFrames > 0)
+    {
+        std::string line; char b[48];
+        std::sort(g_resStats.begin(), g_resStats.end(), [](const ResStat& a, const ResStat& c) { return a.addr != c.addr ? a.addr < c.addr : a.kind < c.kind; });
+        for (auto& r : g_resStats) { snprintf(b, sizeof b, " %08X%c%u", r.addr, r.kind, r.n); line += b; }
+        Log(">> resolves frame %u:%s\n", g.frameNumber, line.c_str());
+        g_resStats.clear();
+        g_resStatFrames--;
+    }
     g.frameNumber++;
     if (int rx = g_pixRequestX.exchange(-1); rx >= 0 && g.pix.empty() && g.probes.empty())
     {

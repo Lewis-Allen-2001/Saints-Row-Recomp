@@ -301,10 +301,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
             POINT pt; GetCursorPos(&pt); ScreenToClient(hwnd, &pt);
             RECT rc; GetClientRect(hwnd, &rc);
-            if (rc.right > 0 && rc.bottom > 0 && pt.x >= 0 && pt.y >= 0 && pt.x < rc.right && pt.y < rc.bottom)
+            if (rc.right > 0 && rc.bottom > 0)
             {
+                // outside the window (or mouse captured elsewhere): use the centre, the per-frame logs still run
+                if (pt.x < 0 || pt.y < 0 || pt.x >= rc.right || pt.y >= rc.bottom) { pt.x = rc.right / 2; pt.y = rc.bottom / 2; }
                 extern void RequestPixelLog(int x, int y);
                 RequestPixelLog(pt.x * 1280 / rc.right, pt.y * 720 / rc.bottom);
+                Log(">> F9 pressed: pixel log at %ld,%ld and 40 frames of resolve stats\n", pt.x * 1280 / rc.right, pt.y * 720 / rc.bottom);
             }
             return 0;
         }
