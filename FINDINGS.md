@@ -786,3 +786,15 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   rewritten only when no frame in flight uses it (was 64 per frame, overflow logged in cutscenes / city).
 - Expected: "most descriptors" far below the old ~334k in the city; no "more than ... sampler tables" message; and a
   log of the gun store crash (exception line + last calls) to read.
+- Run 2026-11-30 11:15 (capacity run 1): gun store entered with no crash, first mission completed. Busiest frame
+  137,786 of 450,000 descriptors (was ~334k), no sampler-table warning. Capacity DONE in 1 of 3 runs. (The gun store
+  crash was never captured; it did not recur.)
+- Freezes in that run: 122 first-time shader compiles = 62.5 s (95 over 250 ms each), pipeline creation 19.5 s
+  (pipelines were never cached between runs). ~25 fps average (12,900 frames / 513 s).
+
+### 2026-11-30 - freezes (budget 2 runs)
+- Run 1 change: pipeline cache on disk (psocache\<key>.bin via GetCachedBlob / CachedPSO; rebuilt if the driver
+  rejects it); new shaders compile on 1-4 background threads, draws using them are skipped until ready (brief
+  pop-in the first time something new appears). --sync-shaders restores freeze-instead-of-pop-in.
+- Expected: run 1 fills the pipeline cache (first-visit pipeline builds still stall); shader compiles no longer
+  freeze. A second run through the same places should show most pipelines "from the pipeline cache".

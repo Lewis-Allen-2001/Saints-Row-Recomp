@@ -31,3 +31,4 @@ test_summary.txt
 shaders/
 *.bin
 shadercache/
+psocache/

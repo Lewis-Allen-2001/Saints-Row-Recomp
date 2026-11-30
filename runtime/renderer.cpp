@@ -25,6 +25,11 @@
 #include <atomic>
 #include <map>
 #include <chrono>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include "runtime.h"
 #include "renderer.h"
 #include "video.h"
@@ -41,6 +46,8 @@ std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with t
 uint32_t g_dumpFrame = 0;
 uint32_t g_pixFrames = 1;   // --pixel-frames N: pixel-log N consecutive frames (colour/depth only)
 uint32_t g_pixFrame = 0; int g_pixX = 0, g_pixY = 0, g_pixX2 = -1, g_pixY2 = -1;   // second pixel optional   // --pixel-log FRAME,X,Y: every draw's effect on one screen pixel   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
+
+bool g_asyncShaders = true;   // --sync-shaders turns background shader compiling off (main.cpp)
 
 namespace {
 
@@ -72,7 +79,8 @@ inline uint32_t FloatBits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 
 struct Shader
 {
-    bool ok = false;
+    std::atomic<bool> ok{false};                       // compiled (set last, after blob, by a compile thread)
+    bool pending = false;                              // queued for a background compile
     ID3DBlob* blob = nullptr;
     XenosTranslation info;
 };
@@ -82,7 +90,7 @@ struct Texture { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{
 struct State
 {
     bool disabled = false, failed = false, ready = false;
-    UINT64 peakUpload = 0; UINT peakDesc = 0; double shaderCompileMs = 0, psoMs = 0; uint32_t shaderCompiles = 0, shaderCacheHits = 0;   // load-time costs
+    UINT64 peakUpload = 0; UINT peakDesc = 0; uint32_t psoCacheHits = 0; double shaderCompileMs = 0, psoMs = 0; uint32_t shaderCompiles = 0, shaderCacheHits = 0;   // load-time costs
     ID3D12Device* dev = nullptr;
     ID3D12CommandQueue* queue = nullptr;
     IDXGISwapChain3* swap = nullptr;
@@ -370,6 +378,68 @@ bool Alloc(UINT64 size, UINT64 align, UINT64& offset)
     return true;
 }
 
+// FXC compile of a translated shader + write to the disk cache. Runs on the GPU thread (--sync-shaders) or on a
+// compile thread; sets s.ok last.
+static std::mutex g_compileStatsMutex;
+bool CompileShaderBlob(Shader& s, bool pixel, uint64_t hash, const std::string& cachePathStr)
+{
+    const char* cachePath = cachePathStr.c_str();
+    struct { uint64_t hash; } code{ hash };
+    auto t0 = std::chrono::steady_clock::now();
+    ID3DBlob* err = nullptr;
+    HRESULT hr = D3DCompile(s.info.hlsl.data(), s.info.hlsl.size(), "xenos", nullptr, nullptr, "main", pixel ? "ps_5_0" : "vs_5_0",
+                            D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &s.blob, &err);
+    if (FAILED(hr))
+    {   // some shaders only compile with the optimiser off (shader check 2026-11-27): try that before giving up
+        if (err) { err->Release(); err = nullptr; }
+        hr = D3DCompile(s.info.hlsl.data(), s.info.hlsl.size(), "xenos", nullptr, nullptr, "main", pixel ? "ps_5_0" : "vs_5_0",
+                        D3DCOMPILE_SKIP_OPTIMIZATION, 0, &s.blob, &err);
+        if (SUCCEEDED(hr)) Log("   renderer: shader %016llX compiled with the optimiser off\n", (unsigned long long)code.hash);
+    }
+    if (FAILED(hr))
+    {
+        Log("!! renderer: shader %016llX does not compile: %s\n", (unsigned long long)code.hash, err ? (const char*)err->GetBufferPointer() : "?");
+        if (err) err->Release();
+        return false;
+    }
+    {
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        { std::lock_guard<std::mutex> lk(g_compileStatsMutex); g.shaderCompileMs += ms; g.shaderCompiles++; }
+        if (ms > 250) Log(">> renderer: compiling %s shader %016llX took %.0f ms\n", pixel ? "pixel" : "vertex", (unsigned long long)code.hash, ms);
+        HANDLE f = CreateFileA(cachePath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (f != INVALID_HANDLE_VALUE) { DWORD w = 0; WriteFile(f, s.blob->GetBufferPointer(), (DWORD)s.blob->GetBufferSize(), &w, nullptr); CloseHandle(f); }
+    }
+    s.ok = true;
+    return true;
+}
+
+// Background shader compiles: a few worker threads (FXC is safe to call from several threads)
+static std::mutex g_compileMutex;
+static std::condition_variable g_compileCv;
+static std::deque<std::function<void()>> g_compileQueue;
+static std::atomic<int> g_compileBacklog{0};
+void QueueShaderCompile(std::function<void()> job)
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        unsigned n = std::max(1u, std::min(4u, std::thread::hardware_concurrency() / 2));
+        for (unsigned i = 0; i < n; i++)
+            std::thread([] {
+                for (;;)
+                {
+                    std::function<void()> j;
+                    { std::unique_lock<std::mutex> lk(g_compileMutex); g_compileCv.wait(lk, [] { return !g_compileQueue.empty(); });
+                      j = std::move(g_compileQueue.front()); g_compileQueue.pop_front(); }
+                    j(); g_compileBacklog--;
+                }
+            }).detach();
+        Log("   renderer: compiling new shaders on %u background threads\n", n);
+    });
+    g_compileBacklog++;
+    { std::lock_guard<std::mutex> lk(g_compileMutex); g_compileQueue.push_back(std::move(job)); }
+    g_compileCv.notify_one();
+}
+
 Shader* GetShader(XeShaderCode code, bool pixel)
 {
     uint64_t key = code.hash ^ (pixel ? 0x9E3779B97F4A7C15ull : 0);
@@ -455,32 +525,18 @@ Shader* GetShader(XeShaderCode code, bool pixel)
         if (s.blob) { s.blob->Release(); s.blob = nullptr; }
         CloseHandle(f);
     }
-    auto t0 = std::chrono::steady_clock::now();
-    ID3DBlob* err = nullptr;
-    HRESULT hr = D3DCompile(s.info.hlsl.data(), s.info.hlsl.size(), "xenos", nullptr, nullptr, "main", pixel ? "ps_5_0" : "vs_5_0",
-                            D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &s.blob, &err);
-    if (FAILED(hr))
-    {   // some shaders only compile with the optimiser off (shader check 2026-11-27): try that before giving up
-        if (err) { err->Release(); err = nullptr; }
-        hr = D3DCompile(s.info.hlsl.data(), s.info.hlsl.size(), "xenos", nullptr, nullptr, "main", pixel ? "ps_5_0" : "vs_5_0",
-                        D3DCOMPILE_SKIP_OPTIMIZATION, 0, &s.blob, &err);
-        if (SUCCEEDED(hr)) Log("   renderer: shader %016llX compiled with the optimiser off\n", (unsigned long long)code.hash);
-    }
-    if (FAILED(hr))
+    if (g_asyncShaders)
     {
-        Log("!! renderer: shader %016llX does not compile: %s\n", (unsigned long long)code.hash, err ? (const char*)err->GetBufferPointer() : "?");
-        if (err) err->Release();
+        // compile on a background thread; the draws using it are skipped until it is ready (a moment of pop-in the
+        // first time something new appears, instead of the whole game freezing while FXC runs)
+        s.pending = true;
+        std::string path = cachePath;
+        uint64_t hash = code.hash;
+        Shader* sp = &s;
+        QueueShaderCompile([sp, pixel, hash, path] { CompileShaderBlob(*sp, pixel, hash, path); });
         return nullptr;
     }
-    {
-        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        g.shaderCompileMs += ms; g.shaderCompiles++;
-        if (ms > 250) Log(">> renderer: compiling %s shader %016llX took %.0f ms\n", pixel ? "pixel" : "vertex", (unsigned long long)code.hash, ms);
-        HANDLE f = CreateFileA(cachePath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-        if (f != INVALID_HANDLE_VALUE) { DWORD w = 0; WriteFile(f, s.blob->GetBufferPointer(), (DWORD)s.blob->GetBufferSize(), &w, nullptr); CloseHandle(f); }
-    }
-    s.ok = true;
-    return &s;
+    return CompileShaderBlob(s, pixel, code.hash, cachePath) ? &s : nullptr;
 }
 
 D3D12_BLEND XeBlend(uint32_t b)
@@ -575,8 +631,48 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     d.DSVFormat = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
     d.SampleDesc.Count = 1;
     ID3D12PipelineState* pso = nullptr;
+    // pipeline cache on disk (psocache\<key>.bin next to the exe): the driver's compiled pipeline, so a pipeline is
+    // only built from scratch once per machine and driver (first-time builds took ~20 s over one mission)
+    uint64_t dkey = key;
+    auto mix = [&](const void* p, size_t n) { const uint8_t* b = (const uint8_t*)p; for (size_t i = 0; i < n; i++) { dkey ^= b[i]; dkey *= 1099511628211ull; } };
+    mix(d.VS.pShaderBytecode, d.VS.BytecodeLength); mix(d.PS.pShaderBytecode, d.PS.BytecodeLength);
+    if (d.GS.pShaderBytecode) mix(d.GS.pShaderBytecode, d.GS.BytecodeLength);
+    static std::string psoDir;
+    if (psoDir.empty())
+    {
+        char exe[MAX_PATH]; GetModuleFileNameA(nullptr, exe, MAX_PATH);
+        psoDir = exe; psoDir = psoDir.substr(0, psoDir.find_last_of("\\/") + 1) + "psocache";
+        CreateDirectoryA(psoDir.c_str(), nullptr);
+    }
+    char psoPath[MAX_PATH + 64]; snprintf(psoPath, sizeof psoPath, "%s\\%016llx.bin", psoDir.c_str(), (unsigned long long)dkey);
+    std::vector<uint8_t> cached;
+    if (HANDLE f = CreateFileA(psoPath, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); f != INVALID_HANDLE_VALUE)
+    {
+        DWORD size = GetFileSize(f, nullptr), got = 0;
+        if (size && size != INVALID_FILE_SIZE) { cached.resize(size); if (!ReadFile(f, cached.data(), size, &got, nullptr) || got != size) cached.clear(); }
+        CloseHandle(f);
+    }
     auto tp = std::chrono::steady_clock::now();
-    HRESULT hr = g.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso));
+    HRESULT hr = E_FAIL;
+    if (!cached.empty())
+    {
+        d.CachedPSO = { cached.data(), cached.size() };
+        hr = g.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso));
+        d.CachedPSO = {};
+        if (SUCCEEDED(hr)) g.psoCacheHits++; else pso = nullptr;   // e.g. a new driver: build it again below
+    }
+    bool fresh = FAILED(hr);
+    if (fresh) hr = g.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso));
+    if (fresh && SUCCEEDED(hr))
+    {
+        ID3DBlob* blob = nullptr;
+        if (SUCCEEDED(pso->GetCachedBlob(&blob)) && blob)
+        {
+            HANDLE f = CreateFileA(psoPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+            if (f != INVALID_HANDLE_VALUE) { DWORD w = 0; WriteFile(f, blob->GetBufferPointer(), (DWORD)blob->GetBufferSize(), &w, nullptr); CloseHandle(f); }
+            blob->Release();
+        }
+    }
     {
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp).count();
         g.psoMs += ms;
@@ -1867,8 +1963,8 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
             g.skipReasons[0], g.skipReasons[1], g.skipReasons[2], g.skipReasons[3], g.skipReasons[4], g.skipReasons[5], g.skipReasons[6],
             g.shaders.size(), g.psos.size(), g.textures.size());
     if (g.frameNumber % 300 == 0)
-        Log(">> renderer time: %u shaders compiled in %.1f s total, %u loaded from the shader cache; pipelines created in %.1f s total; most upload space one frame used %.0f MB of %.0f, most descriptors %u of %u\n",
-            g.shaderCompiles, g.shaderCompileMs / 1000, g.shaderCacheHits, g.psoMs / 1000, g.peakUpload / 1048576.0, kUploadSize / 1048576.0, g.peakDesc, kDescriptorsPerFrame);
+        Log(">> renderer time: %u shaders compiled in %.1f s total, %u loaded from the shader cache; pipelines created in %.1f s total (%u from the pipeline cache); most upload space one frame used %.0f MB of %.0f, most descriptors %u of %u\n",
+            g.shaderCompiles, g.shaderCompileMs / 1000, g.shaderCacheHits, g.psoMs / 1000, g.psoCacheHits, g.peakUpload / 1048576.0, kUploadSize / 1048576.0, g.peakDesc, kDescriptorsPerFrame);
     if (g.frameNumber == 1 || g.frameNumber % 300 == 0)
         Log(">> renderer targets: %zu colour, %zu depth, %zu resolved images, %llu copies done (%llu of depth); frames shown from the front buffer %llu, fallback %llu\n",
             g.colorTargets.size(), g.depthTargets.size(), g.resolved.size(), (unsigned long long)g.resolvesDone, (unsigned long long)g.depthResolves,
