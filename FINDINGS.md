@@ -745,3 +745,6 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   decoder failed / ring full / no input), packets fed, frames out; decoder-open failures logged with the error.
 - Expected: "register writes are now seen directly" in the log; sound at least as before; the 10 s dumps show where
   the stereo contexts stop. (Changing ppc_overrides.h rebuilds all the recompiled code once: long build.)
+- Run 2026-11-30 10:17: game did not start (GPU no activity, 1 frame). My GuestMmioStore32 stored the value raw,
+  but PPC_STORE_U32 byte-swaps - so every GPU MMIO write (ring write pointer etc.) went in backwards. Fixed: store
+  bswap(value), and the register value the XMA code sees is `value` (what a guest load reads back).

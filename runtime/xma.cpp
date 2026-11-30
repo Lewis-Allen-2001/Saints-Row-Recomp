@@ -345,12 +345,14 @@ static void XmaRegisterWrite(uint32_t reg, uint32_t value)
 
 void GuestMmioStore32(uint8_t* base, uint32_t addr, uint32_t value)
 {
-    *(uint32_t*)(base + addr) = value;                        // as PPC_STORE_U32 (value already big-endian)
+    // exactly what the default PPC_MM_STORE_U32 (= PPC_STORE_U32) does: store the value big-endian, so a guest load
+    // (and our LD32) reads back `value`
+    *(volatile uint32_t*)(base + addr) = __builtin_bswap32(value);
     static std::atomic<uint32_t> s_seen{0};
     if (addr >= kRegs && addr < kRegs + 0x10000)
     {
-        if (s_seen++ == 0) Log("   XMA: register writes are now seen directly (first: %08X = %08X)\n", addr, __builtin_bswap32(value));
-        XmaRegisterWrite((addr - kRegs) / 4, __builtin_bswap32(value));
+        if (s_seen++ == 0) Log("   XMA: register writes are now seen directly (first: %08X = %08X)\n", addr, value);
+        XmaRegisterWrite((addr - kRegs) / 4, value);
     }
 }
 
