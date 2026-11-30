@@ -124,6 +124,7 @@ struct Settings
     int toggleKey = VK_CAPITAL;      // switch between the on-foot and driving layouts by hand (when AutoDetect = 0)
     bool autoDetect = true;          // follow the game's own in-vehicle flag
     bool driveLookHold = true;       // driving: the mouse moves the camera only while the right mouse button is held
+    bool rawCamera = true;           // on foot: the mouse turns the camera angles directly instead of acting as a stick
 };
 static Settings g_set;
 static std::mutex g_setMutex;        // the F1 window edits g_set from its own thread
@@ -170,9 +171,10 @@ static void SaveBindingsLocked()
                "; Two layouts: [OnFoot] and [Driving]. AutoDetect = 1 follows the game (in a vehicle or not); with 0, the\n"
                "; enter/exit vehicle key (Y) or ToggleMode switch by hand. Alt releases the mouse, F1 opens the settings window.\n\n"
                "[General]\nVersion = 2\nAutoDetect = %d\nToggleMode = %s\n\n[Mouse]\nEnabled = %d\nSensitivity = %.2f\nInvertY = %d\n"
-               "; 1: while driving, the mouse turns the camera only while the right mouse button is held\nDrivingMouseLookHold = %d\n",
+               "; 1: while driving, the mouse turns the camera only while the right mouse button is held\nDrivingMouseLookHold = %d\n"
+               "; 1: on foot, the mouse turns the camera directly (like a PC game) instead of acting as the right stick\nRawCamera = %d\n",
             g_set.autoDetect ? 1 : 0, KeyName(g_set.toggleKey).c_str(), g_set.mouseEnabled ? 1 : 0, g_set.sensitivity, g_set.invertY ? 1 : 0,
-            g_set.driveLookHold ? 1 : 0);
+            g_set.driveLookHold ? 1 : 0, g_set.rawCamera ? 1 : 0);
     for (int m = 0; m < 2; m++)
     {
         fprintf(f, "\n[%s]\n", kSections[m]);
@@ -212,6 +214,7 @@ static void LoadBindings()
                 else if (_stricmp(name.c_str(), "ToggleMode") == 0) { int k = ParseKey(value); if (k) g_set.toggleKey = k; }
                 else if (_stricmp(name.c_str(), "AutoDetect") == 0) g_set.autoDetect = atoi(value.c_str()) != 0;
                 else if (_stricmp(name.c_str(), "DrivingMouseLookHold") == 0) g_set.driveLookHold = atoi(value.c_str()) != 0;
+                else if (_stricmp(name.c_str(), "RawCamera") == 0) g_set.rawCamera = atoi(value.c_str()) != 0;
                 continue;
             }
             if (version < 2) continue;
@@ -246,6 +249,57 @@ static bool CodeDown(int code)
 static bool ControlDown(int mode, Control c) { for (int k : g_set.keys[mode][c]) if (CodeDown(k)) return true; return false; }
 
 static SHORT StickAxis(bool neg, bool pos) { return (SHORT)((pos ? 32767 : 0) - (neg ? 32767 : 0)); }
+
+// ---- raw mouse camera (on foot) ----
+// Found with the F11 / F8 camera searches (2026-11-30): the on-foot camera angles live at fixed addresses, in radians.
+//   yaw   0x83B92CC8: -pi..pi, grows when turning right (0x8370E438 moves the opposite way - a derived copy)
+//   pitch 0x827D98D8: grows when looking down; writes to it stick (F7/F6 test: the game kept the value)
+// Each poll we add the mouse movement to these instead of sending a stick. Every write is checked on the next poll: if
+// the game overwrote an axis on most polls (it keeps its own copy elsewhere), that axis falls back to the stick.
+namespace rawcam {
+constexpr uint32_t kYaw = 0x83B92CC8, kPitch = 0x827D98D8;
+constexpr float kRadPerCount = 0.0025f;     // at sensitivity 1.0: about 2500 counts for a full turn
+constexpr float kPi = 3.14159265f;
+struct Axis { uint32_t addr; const char* name; bool written = false; float last = 0; int writes = 0, kept = 0, lost = 0; bool failed = false; };
+static Axis s_axis[2] = { { kYaw, "yaw" }, { kPitch, "pitch" } };
+static float Read(uint32_t a) { uint32_t v = LD32(a); float f; memcpy(&f, &v, 4); return f; }
+static void Write(uint32_t a, float f) { uint32_t v; memcpy(&v, &f, 4); ST32(a, v); }
+// returns true when this axis was turned by the mouse (so the stick for it stays at 0)
+static bool Turn(Axis& ax, float delta)
+{
+    if (ax.failed) return false;
+    float cur = Read(ax.addr);
+    if (!std::isfinite(cur) || std::fabs(cur) > 7.0f) { ax.written = false; return false; }   // not set up / not this camera
+    if (ax.written)
+    {
+        // between polls the game itself may move the camera a little (auto-centre, aim assist); a big jump means it
+        // replaced our value with its own
+        if (std::fabs(cur - ax.last) < 0.25f) ax.kept++; else ax.lost++;
+        if (ax.kept + ax.lost >= 60 && ax.lost * 2 > ax.kept + ax.lost)
+        {
+            ax.failed = true;
+            Log("   input: raw camera - the game overwrites %s (kept %d, overwritten %d) - that axis is back on the stick\n", ax.name, ax.kept, ax.lost);
+            return false;
+        }
+    }
+    float v = cur + delta;
+    if (ax.addr == kYaw) { while (v > kPi) v -= 2 * kPi; while (v < -kPi) v += 2 * kPi; }
+    else v = std::clamp(v, -1.30f, 1.30f);
+    if (delta != 0.0f) { Write(ax.addr, v); ax.writes++; ax.last = v; ax.written = true; }
+    else { ax.last = cur; ax.written = true; }
+    return true;
+}
+static void Report()
+{
+    static auto s_last = std::chrono::steady_clock::now();
+    auto now = std::chrono::steady_clock::now();
+    if (now - s_last < std::chrono::seconds(10)) return;
+    s_last = now;
+    Log("   input: raw camera - yaw %.3f (writes %d, kept %d, overwritten %d%s), pitch %.3f (writes %d, kept %d, overwritten %d%s)\n",
+        Read(kYaw), s_axis[0].writes, s_axis[0].kept, s_axis[0].lost, s_axis[0].failed ? ", OFF" : "",
+        Read(kPitch), s_axis[1].writes, s_axis[1].kept, s_axis[1].lost, s_axis[1].failed ? ", OFF" : "");
+}
+} // namespace rawcam
 
 static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
 {
@@ -307,7 +361,24 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
     // driving was turning the car - see the log line below)
     bool mouseLook = g_set.mouseEnabled && IsMouseCaptured();
     if (mode == MODE_DRIVE && g_set.driveLookHold && !Key(VK_RBUTTON)) mouseLook = false;
-    if (mouseLook)
+    bool rawX = false, rawY = false;
+    if (mouseLook && mode == MODE_FOOT && g_set.rawCamera)
+    {
+        float k = rawcam::kRadPerCount * g_set.sensitivity;
+        rawX = rawcam::Turn(rawcam::s_axis[0], dx * k);
+        rawY = rawcam::Turn(rawcam::s_axis[1], (g_set.invertY ? -dy : dy) * k);   // mouse up = look up unless inverted
+        rawcam::Report();
+        if (rawX && rawY) { dx = 0; dy = 0; }
+        else { if (rawX) dx = 0; if (rawY) dy = 0; }
+    }
+    else { for (auto& a : rawcam::s_axis) a.written = false; }
+    if (mode == MODE_DRIVE)
+    {   // for the next step: do the on-foot angles still move in a vehicle? (every 10 s)
+        static auto s_lastDrive = std::chrono::steady_clock::time_point{};
+        if (now - s_lastDrive > std::chrono::seconds(10))
+        { s_lastDrive = now; Log("   input: driving - on-foot camera values: yaw %.3f pitch %.3f\n", rawcam::Read(rawcam::kYaw), rawcam::Read(rawcam::kPitch)); }
+    }
+    if (mouseLook && !(rawX && rawY))
     {
         float tx = dx / dt, ty = dy / dt;            // counts per second
         float k = std::min(1.0f, dt / 0.015f);
@@ -321,8 +392,8 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
             return (SHORT)(std::copysign(out, v) * 32767.0f);
         };
         SHORT mx = toStick(vx), my = toStick(g_set.invertY ? vy : -vy);   // mouse down = stick down unless inverted
-        if (mx) g.sThumbRX = mx;
-        if (my) g.sThumbRY = my;
+        if (mx && !rawX) g.sThumbRX = mx;
+        if (my && !rawY) g.sThumbRY = my;
     }
     else { vx = vy = 0; }
     // diagnostics: while driving, what we send for both sticks (once a second while the right stick is moved)
@@ -343,8 +414,8 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
 // A plain Windows window on its own thread: pick a layout, select an action, "Set key" and press any key or mouse
 // button (or roll the wheel). Changes apply at once; "Save" writes keybinds.ini. Mouse sensitivity and invert Y too.
 namespace bindui {
-enum { ID_FOOT = 100, ID_DRIVE, ID_LIST, ID_SET, ID_ADD, ID_CLEAR, ID_DEFAULTS, ID_SENS_DOWN, ID_SENS_UP, ID_INVERT, ID_SAVE, ID_STATUS, ID_SENS, ID_DRIVELOOK };
-static HWND s_wnd = nullptr, s_list = nullptr, s_status = nullptr, s_sens = nullptr, s_invert = nullptr, s_driveLook = nullptr;
+enum { ID_FOOT = 100, ID_DRIVE, ID_LIST, ID_SET, ID_ADD, ID_CLEAR, ID_DEFAULTS, ID_SENS_DOWN, ID_SENS_UP, ID_INVERT, ID_SAVE, ID_STATUS, ID_SENS, ID_DRIVELOOK, ID_RAWCAM };
+static HWND s_wnd = nullptr, s_list = nullptr, s_status = nullptr, s_sens = nullptr, s_invert = nullptr, s_driveLook = nullptr, s_rawCam = nullptr;
 static int s_mode = MODE_FOOT, s_capture = 0;          // capture: 0 off, 1 replace, 2 add
 static bool s_was[256];
 
@@ -364,6 +435,7 @@ static void Fill()
     SetWindowTextA(s_sens, b);
     SendMessageA(s_invert, BM_SETCHECK, g_set.invertY ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageA(s_driveLook, BM_SETCHECK, g_set.driveLookHold ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageA(s_rawCam, BM_SETCHECK, g_set.rawCamera ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 static void Status(const char* t) { SetWindowTextA(s_status, t); }
 static void FinishCapture(int code)
@@ -440,6 +512,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             Fill(); return 0;
         case ID_INVERT: { std::lock_guard<std::mutex> lk(g_setMutex); g_set.invertY = SendMessageA(s_invert, BM_GETCHECK, 0, 0) == BST_CHECKED; } return 0;
         case ID_DRIVELOOK: { std::lock_guard<std::mutex> lk(g_setMutex); g_set.driveLookHold = SendMessageA(s_driveLook, BM_GETCHECK, 0, 0) == BST_CHECKED; } return 0;
+        case ID_RAWCAM: { std::lock_guard<std::mutex> lk(g_setMutex); g_set.rawCamera = SendMessageA(s_rawCam, BM_GETCHECK, 0, 0) == BST_CHECKED; } return 0;
         case ID_SAVE: { std::lock_guard<std::mutex> lk(g_setMutex); SaveBindingsLocked(); } Status("Saved to keybinds.ini."); return 0;
         }
         break;
@@ -457,7 +530,7 @@ static void Thread()
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassA(&wc);
     s_wnd = CreateWindowA("SRKeyBindings", "Saints Row - key bindings and mouse", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
-                          CW_USEDEFAULT, CW_USEDEFAULT, 640, 660, nullptr, nullptr, inst, nullptr);
+                          CW_USEDEFAULT, CW_USEDEFAULT, 640, 690, nullptr, nullptr, inst, nullptr);
     HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     auto make = [&](const char* cls, const char* text, DWORD style, int x, int y, int w, int hgt, int id) {
         HWND c = CreateWindowA(cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, hgt, s_wnd, (HMENU)(INT_PTR)id, inst, nullptr);
@@ -477,6 +550,7 @@ static void Thread()
     make("BUTTON", "+", BS_PUSHBUTTON, 222, 492, 32, 26, ID_SENS_UP);
     s_invert = make("BUTTON", "Invert mouse Y", BS_AUTOCHECKBOX, 280, 494, 140, 22, ID_INVERT);
     s_driveLook = make("BUTTON", "Driving: mouse looks around only while right button held", BS_AUTOCHECKBOX, 12, 574, 420, 22, ID_DRIVELOOK);
+    s_rawCam = make("BUTTON", "On foot: mouse turns the camera directly (raw input)", BS_AUTOCHECKBOX, 12, 600, 420, 22, ID_RAWCAM);
     make("BUTTON", "Save", BS_DEFPUSHBUTTON, 512, 530, 100, 30, ID_SAVE);
     s_status = make("STATIC", "Select an action and press Set key (or double-click it). Changes work at once.", 0, 12, 530, 490, 40, ID_STATUS);
     Fill();

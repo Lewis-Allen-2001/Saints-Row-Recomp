@@ -853,3 +853,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Run 2 (diagnostic 2 of 2): every F11/F8 press dumps 0x827D9880..0x827D9A00 as floats; ALL candidates go to
   camera_candidates_leftright.txt / _updown.txt; F7 / F6 write +-0.1 to 0x827D98D8 and read it back after 100 ms and
   1 s (does the camera tilt, does the game keep the value?).
+- Run 2026-11-30 12:37 (camera search 2): yaw found - 0x83B92CC8, radians -pi..pi, +0.70/+0.71/+1.07/+0.87/+1.04 per
+  right turn (wraps 2.11 -> -3.10); 0x8370E438 is its mirror (= -yaw - 1.839). Pitch 0x827D98D8 (radians, more
+  negative = looking up; 0x827D98DC = -1.3031 is probably the up limit). F7/F6 writes to the pitch were kept by the
+  game (read back unchanged after 100 ms). Yaw is not in the 0x827D9880 controller block.
+- FIX (raw camera, run 3): on foot, mouse deltas are added straight to yaw / pitch (0.0025 rad per count x sensitivity,
+  pitch clamped to +-1.30) and the right stick gets nothing from the mouse. Each write is checked on the next poll;
+  an axis the game overwrites on most polls falls back to the stick (logged). Driving unchanged (hold right button);
+  the log shows whether the on-foot values move in a vehicle. F1 checkbox / keybinds.ini RawCamera = 1.
