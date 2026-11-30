@@ -869,3 +869,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   press; survivors must fit the copy as an angle (rad / deg, +-) or a rotation P*cos + Q*sin. F7 writes "+0.5 rad"
   into them and bisects by 64-byte blocks; success = copy follows, or unwritten candidates follow (recomputed from
   the source). Output: log + heading_candidates.txt.
+- Run 2026-11-30 12:54 (heading search 1): 1.75M changed -> press 3 -> 1 rotation candidate at press 4 -> 0 at press
+  5; even the known mirror 0x8370E438 failed the radians fit at press 3. Theory: the camera was still easing to a
+  stop while the 519 MB snapshot was copied, so memory and the copy disagreed (step 1 was 2.81 rad). Diagnostic 2:
+  wait for the copy to be still 300 ms, reject a press if it moves during the snapshot, looser fits (3%, rad 0.035),
+  rotation fit gets an orbit offset from press 5, a press that leaves 0 candidates is dropped instead of wiping them.

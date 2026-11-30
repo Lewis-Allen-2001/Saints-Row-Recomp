@@ -284,7 +284,7 @@ void CameraNudge(float delta)
 // that does it. The copy jumping by ~0.5 means that block holds the real heading.
 namespace {
 constexpr uint32_t kHeadingCopy = 0x83B92CC8;
-struct HCand { uint32_t addr; float v[8]; int model; float p, q; };   // model: 0 none yet, 1 rot, 2 rad+, 3 rad-, 4 deg+, 5 deg-
+struct HCand { uint32_t addr; float v[8]; int model; float p, q, r; };   // model: 0 none yet, 1 rot, 2 rad+, 3 rad-, 4 deg+, 5 deg-
 struct Heading { int snaps = 0; float ref[8]; std::vector<Range> ranges; std::vector<uint32_t> first; std::vector<HCand> cands; } g_head;
 float RefNow() { uint32_t v = LD32(kHeadingCopy); float f; memcpy(&f, &v, 4); return f; }
 float Wrap(float x, float period) { x = std::fmod(x, period); if (x > period / 2) x -= period; if (x < -period / 2) x += period; return x; }
@@ -296,21 +296,33 @@ int FitModel(HCand& c, int n, const float* ref)
     for (int u = 0; u < 2; u++)
         for (int s = 0; s < 2; s++)
         {
-            float period = u ? 360.0f : 6.2831853f, tol = u ? 0.6f : 0.01f, sg = s ? -1.0f : 1.0f;
+            float period = u ? 360.0f : 6.2831853f, tol = u ? 2.0f : 0.035f, sg = s ? -1.0f : 1.0f;
             float c0 = c.v[0] - sg * units[u] * ref[0];
             bool ok = true;
             for (int k = 1; k < n && ok; k++) ok = std::fabs(Wrap(c.v[k] - sg * units[u] * ref[k] - c0, period)) < tol;
             if (ok) { c.p = c0; return 2 + u * 2 + s; }
         }
-    // rotation model
-    double cc = 0, ss = 0, cs = 0, vc = 0, vs = 0;
-    for (int k = 0; k < n; k++) { double C = std::cos(ref[k]), S = std::sin(ref[k]); cc += C * C; ss += S * S; cs += C * S; vc += c.v[k] * C; vs += c.v[k] * S; }
-    double det = cc * ss - cs * cs;
-    if (std::fabs(det) < 1e-6) return 0;
-    double P = (vc * ss - vs * cs) / det, Q = (vs * cc - vc * cs) / det, amp = std::sqrt(P * P + Q * Q);
-    if (amp < 0.2 || amp > 400) return 0;
-    for (int k = 0; k < n; k++) if (std::fabs(P * std::cos(ref[k]) + Q * std::sin(ref[k]) - c.v[k]) > 0.005 * amp) return 0;
-    c.p = (float)P; c.q = (float)Q; return 1;
+    // rotation model v = P cos + Q sin + R (R: an orbit centre, e.g. camera position around the player); R is only
+    // fitted from 5 presses on, so there is still a press left over to check it
+    bool withR = n >= 5;
+    int m = withR ? 3 : 2;
+    double A[3][4] = {};
+    for (int k = 0; k < n; k++)
+    {
+        double x[3] = { std::cos(ref[k]), std::sin(ref[k]), 1.0 };
+        for (int i = 0; i < m; i++) { for (int j = 0; j < m; j++) A[i][j] += x[i] * x[j]; A[i][3] += x[i] * c.v[k]; }
+    }
+    for (int i = 0; i < m; i++)   // Gauss-Jordan
+    {
+        int piv = i; for (int r = i + 1; r < m; r++) if (std::fabs(A[r][i]) > std::fabs(A[piv][i])) piv = r;
+        if (std::fabs(A[piv][i]) < 1e-9) return 0;
+        for (int j = 0; j < 4; j++) std::swap(A[i][j], A[piv][j]);
+        for (int r = 0; r < m; r++) if (r != i) { double f = A[r][i] / A[i][i]; for (int j = 0; j < 4; j++) A[r][j] -= f * A[i][j]; }
+    }
+    double P = A[0][3] / A[0][0], Q = A[1][3] / A[1][1], R = withR ? A[2][3] / A[2][2] : 0.0, amp = std::sqrt(P * P + Q * Q);
+    if (amp < 0.05 || amp > 400) return 0;
+    for (int k = 0; k < n; k++) if (std::fabs(P * std::cos(ref[k]) + Q * std::sin(ref[k]) + R - c.v[k]) > 0.03 * amp + 0.002) return 0;
+    c.p = (float)P; c.q = (float)Q; c.r = (float)R; return 1;
 }
 
 void HeadingSnapshot()
@@ -318,7 +330,13 @@ void HeadingSnapshot()
     std::lock_guard<std::mutex> lk(g_scanMutex);
     Heading& h = g_head;
     if (h.snaps >= 8) { Log(">> heading search: already 8 presses - press F7 for the write test\n"); return; }
+    // the camera eases to a stop after a turn: wait until the heading copy has been still for 300 ms
     float ref = RefNow();
+    for (int still = 0, tries = 0; still < 3 && tries < 40; tries++)
+    {
+        Sleep(100); float r2 = RefNow();
+        still = std::fabs(r2 - ref) < 0.001f ? still + 1 : 0; ref = r2;
+    }
     if (h.snaps > 0 && std::fabs(Wrap(ref - h.ref[h.snaps - 1], 6.2831853f)) < 0.2f)
     { Log(">> heading search: the heading copy hardly moved (%.3f) - turn further (about a quarter turn) and press F11 again\n", ref); return; }
     h.ref[h.snaps++] = ref;
@@ -329,6 +347,8 @@ void HeadingSnapshot()
         h.first.resize(words);
         size_t k = 0;
         for (auto& r : h.ranges) { memcpy(&h.first[k], g_base + r.addr, r.size & ~3u); k += r.size / 4; }
+        if (std::fabs(RefNow() - ref) > 0.005f)
+        { h.snaps = 0; std::vector<uint32_t>().swap(h.first); Log(">> heading search: the camera moved during the snapshot - keep the mouse still and press F11 again\n"); return; }
         Log(">> heading search: press 1 saved (heading copy %.3f). Turn RIGHT about a quarter turn, F11 again.\n", ref);
         return;
     }
@@ -343,11 +363,12 @@ void HeadingSnapshot()
                 if (now[i] == h.first[k]) continue;
                 float a = F(h.first[k]), b = F(now[i]);
                 if (!std::isfinite(a) || !std::isfinite(b) || std::fabs(a) > 400 || std::fabs(b) > 400) continue;
-                HCand c{ r.addr + i * 4, {}, 0, 0, 0 }; c.v[0] = a; c.v[1] = b;
+                HCand c{ r.addr + i * 4, {}, 0, 0, 0, 0 }; c.v[0] = a; c.v[1] = b;
                 if (h.cands.size() < 20000000) h.cands.push_back(c);
             }
         }
         std::vector<uint32_t>().swap(h.first);
+        if (std::fabs(RefNow() - ref) > 0.005f) Log(">> heading search: warning - the camera moved during press 2\n");
         Log(">> heading search: press 2 (heading copy %.3f) - %zu changed values. Turn RIGHT again, F11 again.\n", ref, h.cands.size());
         return;
     }
@@ -365,6 +386,13 @@ void HeadingSnapshot()
         c.model = m; counts[m]++;
         keep.push_back(c);
     }
+    if (std::fabs(RefNow() - ref) > 0.005f || (n >= 4 && keep.empty()))
+    {
+        h.snaps--;
+        Log(">> heading search: press %d dropped (%s) - keeping the %zu candidates from before; press F11 again or F7\n", n,
+            keep.empty() ? "no candidate fitted it" : "the camera moved during the snapshot", h.cands.size());
+        return;
+    }
     h.cands.swap(keep);
     Log(">> heading search: press %d (heading copy %.3f) - %zu candidates (rotation %d, radians %d, degrees %d)%s\n", n, ref,
         h.cands.size(), counts[1], counts[2] + counts[3], counts[4] + counts[5], n >= 4 ? " - press F7 for the write test, or F11 once more" : "");
@@ -377,7 +405,7 @@ void HeadingSnapshot()
             fprintf(f, "refs:"); for (int k = 0; k < n; k++) fprintf(f, " %.4f", h.ref[k]); fprintf(f, "\n");
             for (auto& c : h.cands)
             {
-                fprintf(f, "%08X m%d p%.4f q%.4f:", c.addr, c.model, c.p, c.q);
+                fprintf(f, "%08X m%d p%.4f q%.4f r%.4f:", c.addr, c.model, c.p, c.q, c.r);
                 for (int k = 0; k < n; k++) fprintf(f, " %.4f", c.v[k]);
                 fprintf(f, "\n");
             }
@@ -397,7 +425,7 @@ float Predict(const HCand& c, float cur, float ref, float d)
 {
     switch (c.model)
     {
-    case 1: return c.p * std::cos(ref + d) + c.q * std::sin(ref + d);
+    case 1: return c.p * std::cos(ref + d) + c.q * std::sin(ref + d) + c.r;
     case 2: return Wrap(cur + d, 6.2831853f);
     case 3: return Wrap(cur - d, 6.2831853f);
     case 4: case 5:
