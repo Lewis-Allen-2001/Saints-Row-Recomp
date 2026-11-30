@@ -13,6 +13,8 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#include <cmath>
+#include <cstring>
 #include "runtime.h"
 
 namespace {
@@ -113,4 +115,109 @@ void MemorySearchSnapshot()   // F10 (video.cpp); runs on its own thread so the 
     bool expected = false;
     if (!g_busy.compare_exchange_strong(expected, true)) return;
     std::thread([] { Snapshot(); g_busy = false; }).detach();
+}
+
+// ---- trend search (F11 camera left/right, F8 camera up/down) ----
+// Press the key, turn the camera a little in ONE direction (right for F11, up for F8), press again, and so on.
+// Candidates are 32-bit floats that move the same way every time (an angle, in radians or degrees, allowing for the
+// wrap-around at a full turn). After a few presses only real angles - and things that follow them exactly - remain.
+namespace {
+struct TCand { uint32_t addr; float last; float hist[8]; int n; int sign; };
+struct Trend { int snaps = 0; std::vector<Range> ranges; std::vector<uint32_t> first; std::vector<TCand> cands; };
+Trend g_trend[2];
+
+float F(uint32_t bigEndianWord) { uint32_t v = __builtin_bswap32(bigEndianWord); float f; memcpy(&f, &v, 4); return f; }
+bool AngleLike(float f) { return std::isfinite(f) && std::fabs(f) <= 400.0f; }
+// change from a to b as an angle: try radians and degrees wrap-around, return the smaller step
+float Step(float a, float b)
+{
+    float d = b - a, best = d;
+    for (float period : { 6.2831853f, 360.0f })
+    {
+        float w = d;
+        while (w > period / 2) w -= period;
+        while (w < -period / 2) w += period;
+        if (std::fabs(w) < std::fabs(best)) best = w;
+    }
+    return best;
+}
+
+void TrendReport(int which)
+{
+    Trend& t = g_trend[which];
+    std::vector<TCand> best = t.cands;
+    std::stable_sort(best.begin(), best.end(), [](const TCand& a, const TCand& b) {
+        bool da = a.addr >= 0x82000000u && a.addr < 0x84000000u, db = b.addr >= 0x82000000u && b.addr < 0x84000000u;
+        return da > db; });
+    Log(">> camera search (%s): snapshot %d - %zu candidate floats left\n", which ? "up/down, F8" : "left/right, F11", t.snaps, t.cands.size());
+    if (t.snaps >= 4)
+        for (size_t i = 0; i < best.size() && i < 60; i++)
+        {
+            char b[256]; int o = snprintf(b, sizeof b, ">>   %08X%s:", best[i].addr, best[i].addr >= 0x82000000u && best[i].addr < 0x84000000u ? " (fixed)" : "");
+            for (int k = 0; k < best[i].n && k < 8; k++) o += snprintf(b + o, sizeof b - o, " %.4f", best[i].hist[k]);
+            Log("%s\n", b);
+        }
+}
+
+void TrendSnapshot(int which)
+{
+    std::lock_guard<std::mutex> lk(g_scanMutex);
+    Trend& t = g_trend[which];
+    t.snaps++;
+    if (t.snaps == 1)
+    {
+        t.ranges = CommittedRanges();
+        size_t words = 0; for (auto& r : t.ranges) words += r.size / 4;
+        t.first.resize(words);
+        size_t k = 0;
+        for (auto& r : t.ranges) { memcpy(&t.first[k], g_base + r.addr, r.size & ~3u); k += r.size / 4; }
+        Log(">> camera search (%s): snapshot 1 saved (%zu MB). Turn the camera a little %s and press %s again.\n",
+            which ? "up/down" : "left/right", words * 4 >> 20, which ? "UP" : "RIGHT", which ? "F8" : "F11");
+        return;
+    }
+    if (t.snaps == 2)
+    {
+        size_t k = 0;
+        t.cands.clear();
+        for (auto& r : t.ranges)
+        {
+            const uint32_t* now = (const uint32_t*)(g_base + r.addr);
+            for (uint32_t i = 0; i < r.size / 4; i++, k++)
+            {
+                if (now[i] == t.first[k] || (r.addr + i * 4) % 4) continue;
+                float a = F(t.first[k]), b = F(now[i]);
+                if (!AngleLike(a) || !AngleLike(b)) continue;
+                float st = Step(a, b);
+                if (std::fabs(st) < 1e-4f) continue;
+                TCand c{ r.addr + i * 4, b, {}, 2, st > 0 ? 1 : -1 };
+                c.hist[0] = a; c.hist[1] = b;
+                if (t.cands.size() < 20000000) t.cands.push_back(c);
+            }
+        }
+        std::vector<uint32_t>().swap(t.first);
+        TrendReport(which);
+        return;
+    }
+    std::vector<TCand> keep;
+    for (auto& c : t.cands)
+    {
+        float v = F(*(const uint32_t*)(g_base + c.addr));
+        if (!AngleLike(v)) continue;
+        float st = Step(c.last, v);
+        if (std::fabs(st) < 1e-4f || (st > 0 ? 1 : -1) != c.sign) continue;
+        c.last = v;
+        if (c.n < 8) c.hist[c.n] = v;
+        c.n++;
+        keep.push_back(c);
+    }
+    t.cands.swap(keep);
+    TrendReport(which);
+}
+} // namespace
+
+void CameraSearchSnapshot(int which)   // F11 (0, left/right) and F8 (1, up/down) in video.cpp
+{
+    bool expected = false;
+    if (!g_busy.compare_exchange_strong(expected, true)) return;
+    std::thread([which] { TrendSnapshot(which); g_busy = false; }).detach();
 }

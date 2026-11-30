@@ -278,6 +278,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             OpenBindingsWindow();
             return 0;
         }
+        if ((wp == VK_F11 || wp == VK_F8) && !(lp & (1 << 30)))   // F11 / F8: camera angle search (memscan.cpp)
+        {
+            extern void CameraSearchSnapshot(int which);
+            CameraSearchSnapshot(wp == VK_F8 ? 1 : 0);
+            return 0;
+        }
         if (wp == VK_F10 && !(lp & (1 << 30)))  // F10: memory search snapshot (memscan.cpp, diagnostics)
         {
             extern void MemorySearchSnapshot();

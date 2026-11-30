@@ -838,3 +838,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   to the right stick (camera), not from our left stick. Our mouse emulation pushes the stick to full far more than a
   thumb does. Proper fix = the raw mouse camera (move the camera angles directly, no stick). Vehicle detection DONE
   (3 of 3 runs; the hold-right-button option stays as a stopgap).
+
+### 2026-11-30 - raw mouse camera (estimate 4 runs)
+- Run 1 (diagnostic): camera angle search in memscan.cpp. F11 = left/right, F8 = up/down: press, turn the camera a
+  little the same way, press again... Candidates: 32-bit floats within +-400 that move the same direction on every
+  press (radians or degrees, allowing the wrap at a full turn). Fixed (data section) addresses listed first, with each
+  candidate's values per press. Expected: a small set holding the yaw and pitch (plus things that follow them).
