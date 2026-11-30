@@ -844,3 +844,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   little the same way, press again... Candidates: 32-bit floats within +-400 that move the same direction on every
   press (radians or degrees, allowing the wrap at a full turn). Fixed (data section) addresses listed first, with each
   candidate's values per press. Expected: a small set holding the yaw and pitch (plus things that follow them).
+- Run 2026-11-30 12:28 (camera search 1): left/right 938k -> 833 candidates after 9 presses, but no clean yaw among
+  the 60 printed (fixed addresses sorted first, so heap candidates were never shown); the best fixed ones step ~1
+  degree per press, far less than the 45-90 degrees turned. Up/down (4 presses): camera matrices (sin/cos rows at
+  827D96D8.., 827D9748.., 827D97C8.., 827DDBC0..) follow pitch - derived each frame, not the source. In the camera
+  controller area (0x827D9890 = the pointer that changes on foot / vehicle): 0x827D98D8 -0.942 -> -0.327 (pitch in
+  radians?) and 0x827D9928 0.000 -> 0.981.
+- Run 2 (diagnostic 2 of 2): every F11/F8 press dumps 0x827D9880..0x827D9A00 as floats; ALL candidates go to
+  camera_candidates_leftright.txt / _updown.txt; F7 / F6 write +-0.1 to 0x827D98D8 and read it back after 100 ms and
+  1 s (does the camera tilt, does the game keep the value?).

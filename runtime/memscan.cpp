@@ -15,6 +15,8 @@
 #include <vector>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
+#include <string>
 #include "runtime.h"
 
 namespace {
@@ -142,9 +144,41 @@ float Step(float a, float b)
     return best;
 }
 
+// The game's camera controller sits at a fixed address (0x827D9890 holds a pointer that changes between on foot and
+// in a vehicle - F10 search). Dump the area as floats on every camera-search press, to see which fields move.
+void DumpCameraArea(const char* why)
+{
+    Log(">> camera area 827D9880..827D9A00 (%s):\n", why);
+    for (uint32_t a = 0x827D9880; a < 0x827D9A00; a += 32)
+    {
+        char b[256]; int o = snprintf(b, sizeof b, ">>   %08X:", a);
+        for (uint32_t k = 0; k < 32; k += 4)
+        {
+            uint32_t v = LD32(a + k); float f; memcpy(&f, &v, 4);
+            if (std::isfinite(f) && std::fabs(f) < 1e6f) o += snprintf(b + o, sizeof b - o, " %10.4f", (double)f);
+            else o += snprintf(b + o, sizeof b - o, "   %08X", v);
+        }
+        Log("%s\n", b);
+    }
+}
+
 void TrendReport(int which)
 {
     Trend& t = g_trend[which];
+    {   // every candidate, with its value at each press, to camera_candidates_<n>.txt next to the exe
+        char exe[MAX_PATH]; GetModuleFileNameA(nullptr, exe, MAX_PATH);
+        std::string path = exe; path = path.substr(0, path.find_last_of("\\/") + 1) + (which ? "camera_candidates_updown.txt" : "camera_candidates_leftright.txt");
+        if (FILE* f = fopen(path.c_str(), "w"))
+        {
+            for (auto& c : t.cands)
+            {
+                fprintf(f, "%08X%s:", c.addr, c.addr >= 0x82000000u && c.addr < 0x84000000u ? " fixed" : " heap");
+                for (int k = 0; k < c.n && k < 8; k++) fprintf(f, " %.5f", c.hist[k]);
+                fprintf(f, "\n");
+            }
+            fclose(f);
+        }
+    }
     std::vector<TCand> best = t.cands;
     std::stable_sort(best.begin(), best.end(), [](const TCand& a, const TCand& b) {
         bool da = a.addr >= 0x82000000u && a.addr < 0x84000000u, db = b.addr >= 0x82000000u && b.addr < 0x84000000u;
@@ -164,6 +198,7 @@ void TrendSnapshot(int which)
     std::lock_guard<std::mutex> lk(g_scanMutex);
     Trend& t = g_trend[which];
     t.snaps++;
+    DumpCameraArea(which ? "F8 press" : "F11 press");
     if (t.snaps == 1)
     {
         t.ranges = CommittedRanges();
@@ -220,4 +255,19 @@ void CameraSearchSnapshot(int which)   // F11 (0, left/right) and F8 (1, up/down
     bool expected = false;
     if (!g_busy.compare_exchange_strong(expected, true)) return;
     std::thread([which] { TrendSnapshot(which); g_busy = false; }).detach();
+}
+
+// F7 / F6: test whether writing the pitch candidate 0x827D98D8 moves the camera (+0.1 / -0.1 rad), and whether the
+// game keeps the new value (read back 100 ms and 1 s later)
+void CameraNudge(float delta)
+{
+    std::thread([delta] {
+        const uint32_t a = 0x827D98D8;
+        auto rd = [&] { uint32_t v = LD32(a); float f; memcpy(&f, &v, 4); return f; };
+        float before = rd(), want = before + delta;
+        uint32_t w; memcpy(&w, &want, 4); ST32(a, w);
+        Sleep(100); float after100 = rd();
+        Sleep(900); float after1s = rd();
+        Log(">> camera nudge %08X: %.4f -> wrote %.4f; 100 ms later %.4f, 1 s later %.4f\n", a, before, want, after100, after1s);
+    }).detach();
 }
