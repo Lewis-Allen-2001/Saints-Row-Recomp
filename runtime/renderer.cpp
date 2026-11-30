@@ -1472,6 +1472,10 @@ void PixelLogCopyOne(const uint32_t* regs, State::ColorTarget* ct, State::DepthT
     }
     int wx = 0, wy = 0;
     if ((regs[0x2205] >> 16) & 1) WindowOffset(regs, wx, wy);
+    {   // reduced-size targets (effects buffers, 2026-11-30): map the screen pixel by the surface pitch
+        uint32_t pitch = regs[0x2000] & 0x3FFF;
+        if (pitch && pitch < 1280 && !resolve) { sx = sx * (int)pitch / 1280; sy = sy * (int)pitch / 1280; }
+    }
     int tx = sx + wx, ty = sy + wy;
     State::PixEntry e{ g.draws, vs, ps, regs[0x2001] & 0x1FFF, regs[0x2000], regs[0x2201], regs[0x2200], regs[0x2104] & 0xF, regs[0x210D], tx, ty, resolve, regs[0x2319], ct->fmt };
     e.pix = pixIndex;
@@ -1766,6 +1770,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     }
     uint32_t texSign[8] = {};
     uint64_t samplerKeys[32] = {};
+    std::string texSummary;   // effects diagnostic: textures of draws into reduced-size targets
     D3D12_CPU_DESCRIPTOR_HANDLE texSrv[32];
     for (UINT slot = 0; slot < 32; slot++)
     {
@@ -1774,6 +1779,12 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         bool fromResolve = false;
         D3D12_CPU_DESCRIPTOR_HANDLE s = used ? GetTexture(regs, slot, dim, &fromResolve) : g.nullSrv2D;
         if (used) samplerKeys[slot] = SamplerKey(&regs[0x4800 + slot * 6]);
+        if (used && g_pixFrame && g.frameNumber == g_pixFrame)
+        {
+            char tb[48]; const uint32_t* f = &regs[0x4800 + slot * 6];
+            snprintf(tb, sizeof tb, " t%u:%08X%s%ux%u", slot, f[1] & 0x1FFFF000u, fromResolve ? "(R)" : dim == 3 ? "(cube)" : "", (f[2] & 0x1FFF) + 1, ((f[2] >> 13) & 0x1FFF) + 1);
+            texSummary += tb;
+        }
         if (used && PixLogFrame() && psCode.hash == 0x73D0D14BF0A5714Full)
         {
             // sleeve flicker diagnostic (2026-11-30): during the F9 pixel-log frames, every texture of the clothing
@@ -1952,11 +1963,26 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     g.list->IASetPrimitiveTopology(topo);
     D3D12_INDEX_BUFFER_VIEW ibv{ fr.gpu + ibOff, (UINT)(idx.size() * 4), DXGI_FORMAT_R32_UINT };
     g.list->IASetIndexBuffer(&ibv);
+    {
+        static int s_smallLogs = 0; static uint32_t s_smallFrame = 0;
+        uint32_t pitch = regs[0x2000] & 0x3FFF;
+        if (g_pixFrame && g.frameNumber == g_pixFrame && pitch && pitch < 1280)
+        {
+            if (s_smallFrame != g.frameNumber) { s_smallFrame = g.frameNumber; s_smallLogs = 0; }
+            if (s_smallLogs++ < 150)
+                Log(">> small-target draw #%llu (frame %u): surface %08X %ux%u vs %016llX ps %016llX prim %u count %u blend %08X depthctl %08X mask %X stencil %08X alpha test %u/%u%s |%s\n",
+                    (unsigned long long)g.draws, g.frameNumber, regs[0x2000], ct->w, ct->h, (unsigned long long)vsCode.hash, (unsigned long long)psCode.hash,
+                    draw.primType, draw.indexCount, regs[0x2201], regs[0x2200], colorMask, regs[0x210D], (regs[0x2202] >> 3) & 1, regs[0x2202] & 7,
+                    dt ? "" : " (no depth)", texSummary.c_str());
+        }
+    }
     if (g_pixFrame && g.frameNumber == g_pixFrame && g.probes.size() < 4000)
     {
         int pwx = 0, pwy = 0;
         if ((regs[0x2205] >> 16) & 1) WindowOffset(regs, pwx, pwy);
-        int px = (g_pixX2 >= 0 ? g_pixX2 : g_pixX) + pwx, py = (g_pixX2 >= 0 ? g_pixY2 : g_pixY) + pwy;
+        int px0 = g_pixX2 >= 0 ? g_pixX2 : g_pixX, py0 = g_pixX2 >= 0 ? g_pixY2 : g_pixY;
+        { uint32_t pitch = regs[0x2000] & 0x3FFF; if (pitch && pitch < 1280) { px0 = px0 * (int)pitch / 1280; py0 = py0 * (int)pitch / 1280; } }
+        int px = px0 + pwx, py = py0 + pwy;
         if (px >= sc.left && px < sc.right && py >= sc.top && py < sc.bottom)
         {
             if (!g.probeHeap)

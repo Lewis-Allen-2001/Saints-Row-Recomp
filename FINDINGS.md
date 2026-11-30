@@ -1010,3 +1010,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   and sampled 3 times, then composited onto the scene (ps 656E8E5A) - looks like a reduced-resolution effects /
   particle buffer; the F9 pixel log maps screen pixels to full-size targets, so draws into that buffer were never
   examined. (2) the probe list does not show blend state - add it, and look for additive-blended draws.
+- Effects resumed 2026-11-30 22:08 - user budget: 3 more runs. Run 1 (diagnostic): the F9 pixel log and probes now
+  scale the screen pixel for reduced-size targets (surface pitch < 1280), and on the first F9 frame every draw into
+  such a target is listed (first 150): surface, size, shaders, primitive, count, blend, depthctl, colour mask,
+  stencil, alpha test, and its textures (R = resolved image).
