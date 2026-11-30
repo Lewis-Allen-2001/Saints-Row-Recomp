@@ -993,3 +993,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   translator ignores the vertex shader's point-size export and the renderer draws point lists (prim 1) as 1-pixel
   points; Xenos expands them to quads. THEORY. Diagnostic 1: draws counted per primitive type (logged every 300
   frames) and the first 24 point-list draws logged (shaders, point size registers 0x2280-2282, blend, depth).
+- Run 2026-11-30 22:01 (effects diagnostic 1): primitive types used: strips (6) ~97%, lists (4), fans (5), rects (8),
+  points (1) ~48 per frame; NO quads (13) or lines. Every logged point draw is the clear vertex shader 14432978 with
+  colour mask 0 and depth off, one point each = occlusion queries (light coronas; the queries are answered "visible"
+  by our fake, like Xenia). So point sprites are NOT the particles -> theory ruled out (run 2 logs any other point
+  shader pair to be sure).
+- Diagnostic 2 (last): F9 over the place the fire should be. The F9 pixel log already lists every draw that COVERS
+  the pixel (depth/stencil off) and whether the real depth/stencil test rejects it, plus the draws that changed the
+  colour - an effect draw that covers but never changes the colour shows its blend / depth state.

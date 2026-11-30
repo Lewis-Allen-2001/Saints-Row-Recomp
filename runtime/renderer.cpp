@@ -1611,7 +1611,8 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     // primitive type -> topology (+ index conversion for fans / quads)
     uint32_t prim = draw.primType;
     g_primCounts[prim & 31]++;
-    if (prim == 1 && g_pointDrawLogs < 24)
+    static std::set<std::pair<uint64_t, uint64_t>> s_pointPairs;   // run 1 only logged the first 24 (all one pair): log each new pair
+    if (prim == 1 && s_pointPairs.insert({ vsCode.hash, psCode.hash }).second && g_pointDrawLogs < 24)
     {
         g_pointDrawLogs++;
         Log(">> point list draw (frame %u): vs %016llX ps %016llX, %u points, point size reg %08X minmax %08X cntl %08X, blend %08X depthctl %08X colour mask %X, reg 2180 %08X\n",
