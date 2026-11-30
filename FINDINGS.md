@@ -943,3 +943,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   permanent fix (default on, --no-depth-clear-workaround to test). Open leads if ever resumed: the PS bound for
   mode-5 draws (discard / alpha test state left over from colour draws?), and whether SV_Depth from that PS is
   what fails - test by a depth-only PSO with no PS for mode 5. Parked.
+- Sleeve flicker resumed 2026-11-30 (budget: 2 diagnostic runs + 1 fix, then park/keep). Read first: texture lookup
+  only uses a resolved image when the texture address EXACTLY equals a resolve's start page; a texture that points
+  inside a resolved image, or at memory a resolve wrote (resolves are not written back to guest memory), is decoded
+  from guest memory instead (stale / zeros -> could be black). THEORY, to check.
+  Diagnostic 1: during the F9 pixel-log frames, every texture slot of ps 73D0D14B logs address, format, size, source
+  (exact resolve / INSIDE a resolved image / guest memory) and a checksum + non-zero count of its first 4 KB.

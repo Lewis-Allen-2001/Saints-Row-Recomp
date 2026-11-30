@@ -1555,6 +1555,30 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         bool fromResolve = false;
         D3D12_CPU_DESCRIPTOR_HANDLE s = used ? GetTexture(regs, slot, dim, &fromResolve) : g.nullSrv2D;
         if (used) samplerKeys[slot] = SamplerKey(&regs[0x4800 + slot * 6]);
+        if (used && PixLogFrame() && psCode.hash == 0x73D0D14BF0A5714Full)
+        {
+            // sleeve flicker diagnostic (2026-11-30): during the F9 pixel-log frames, every texture of the clothing
+            // shader: where it comes from (exact resolve / inside a resolved image / guest memory) and a checksum of
+            // its first 4 KB of guest memory, to compare frames where the sleeve is blue with frames where it is black
+            const uint32_t* f = &regs[0x4800 + slot * 6];
+            uint32_t addr = f[1] & 0xFFFFF000u, phys = addr & 0x1FFFF000u;
+            const char* src = fromResolve ? "RESOLVED (exact)" : "guest memory";
+            uint32_t inside = 0;
+            if (!fromResolve)
+                for (auto& kv : g.resolved)
+                {
+                    uint32_t size = ((kv.second.w + 31) & ~31u) * ((kv.second.h + 31) & ~31u) * kv.second.bpp;
+                    if (phys > kv.first && phys < kv.first + size) { src = "INSIDE a resolved image (not used)"; inside = kv.first; break; }
+                }
+            uint32_t sum = 0, nonzero = 0;
+            if (const uint8_t* p = GPtr(phys))
+                for (uint32_t i = 0; i < 4096; i += 4) { uint32_t w; memcpy(&w, p + i, 4); sum = sum * 31 + w; nonzero += w != 0; }
+            char insideTxt[16] = ""; if (inside) snprintf(insideTxt, sizeof insideTxt, " %08X", inside);
+            Log(">> sleeve tex (frame %u draw %llu vs %016llX): slot %u addr %08X fmt %u %ux%u %s %s%s mem sum %08X nonzero %u/1024\n",
+                g.frameNumber, (unsigned long long)g.draws, (unsigned long long)vsCode.hash, slot, addr, f[1] & 0x3F,
+                (f[2] & 0x1FFF) + 1, ((f[2] >> 13) & 0x1FFF) + 1, (f[0] >> 31) ? "tiled" : "linear", src,
+                insideTxt, sum, nonzero);
+        }
         if (used && !g_logTexShaders.empty())
         {
             // --log-textures: what each texture slot of the chosen shaders points at (once per address)
