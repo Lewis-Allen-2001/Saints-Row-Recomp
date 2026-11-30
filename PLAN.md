@@ -37,4 +37,7 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
 5. Controls: smoother mouse look; check the key layout against the game's actions.
 6. Parked: cutscene sleeve flicker (clothing ps 73D0D14B writes black some frames; not a CPU/GPU timing race).
    Next step when resumed: log the textures that shader reads in a good frame vs a bad one.
-7. Right-tile depth clear is a workaround: find why the game's own clear draw does not write depth.
+7. Shader compile stalls: every change to the shader translator invalidates the cache, and each first-time compile
+   freezes the GPU thread (run 10:55: 135 compiles, 75 s - the slow load into the city). Compile in the background
+   (skip the draw for a frame or two) and/or pre-compile every known shader at start-up.
+8. Right-tile depth clear is a workaround: find why the game's own clear draw does not write depth.
