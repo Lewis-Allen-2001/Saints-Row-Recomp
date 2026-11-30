@@ -844,6 +844,10 @@ static uint32_t g_skipPrev[8] = {};
 // sprites: point lists the GPU expands to quads (size from PA_SU_POINT_SIZE or the vertex shader). We draw point
 // lists as 1-pixel points. Count draws per primitive type, and log the first point-list draws in detail.
 static uint64_t g_primCounts[32] = {};
+// effects run 2: the particle "size" dword read 0.0 at draw time - re-read it later to see whether the game writes it
+// after submitting the draw (then we read the vertex data too early)
+struct LateCheck { uint64_t vs; uint32_t addr; uint32_t endian; uint32_t frame; float atDraw; };
+static std::vector<LateCheck> g_lateChecks;
 static int g_pointDrawLogs = 0;
 static void ResStatAdd(uint32_t addr, char kind)
 {
@@ -1686,6 +1690,16 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
             std::string il; for (uint32_t i = 0; i < n && i < 12; i++) { snprintf(b, sizeof b, " %u", src[i]); il += b; }
             Log(">>   indices:%s\n", il.c_str());
             const uint8_t* vp = GPtr(PhysAddr(base));
+            {
+                uint32_t sizeDword = vsCode.hash == 0x4B3528FF73AEF15Dull ? 5 : 4;
+                if (vsCode.hash != 0x3C982A2BCB29339Dull && vsCode.hash != 0xAC5F5CA5A741BE41ull && vsCode.hash != 0x73ECCC8FC767E9FEull)
+                {
+                    uint32_t a = base + (src[0] * stride + sizeDword) * 4, w; memcpy(&w, GPtr(PhysAddr(a)), 4);
+                    if (endian == 2) w = _byteswap_ulong(w);
+                    float f; memcpy(&f, &w, 4);
+                    g_lateChecks.push_back({ vsCode.hash, a, endian, g.frameNumber, f });
+                }
+            }
             for (uint32_t k = 0; k < 6 && k < n; k++)
             {
                 uint32_t vi = src[k];
@@ -2340,6 +2354,16 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         }
         g_resStats.clear();
         g_resStatFrames--;
+    }
+    for (size_t i = 0; i < g_lateChecks.size();)
+    {
+        auto& c = g_lateChecks[i];
+        uint32_t w; memcpy(&w, GPtr(PhysAddr(c.addr)), 4);
+        if (c.endian == 2) w = _byteswap_ulong(w);
+        float f; memcpy(&f, &w, 4);
+        Log(">> effect size re-read vs %016llX at %08X: %.4g at draw time (frame %u), %.4g at the end of frame %u\n",
+            (unsigned long long)c.vs, c.addr, c.atDraw, c.frame, f, g.frameNumber);
+        if (g.frameNumber >= c.frame + 2) g_lateChecks.erase(g_lateChecks.begin() + i); else i++;
     }
     g.frameNumber++;
     if (int rx = g_pixRequestX.exchange(-1); rx >= 0 && g.pix.empty() && g.probes.empty())

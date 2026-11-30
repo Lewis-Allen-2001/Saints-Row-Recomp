@@ -1066,3 +1066,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   every pixel was discarded for alpha 0 (e.g. vertex alpha read from the wrong byte), not only off-screen.
   Run 1 (diagnostic): the first 2 draws of each of those vertex shaders log raw vertex dwords (endian-swapped),
   indices, fetch constant, alpha test state and VS constants c4-7, c10-14, c255.
+- Run 2026-11-30 23:51 (effects option 1, run 1): vertex data decoded by hand. The 8_8_8_8 bytes are read in the
+  RIGHT order: the corner dword gives uv (0,0) (1,0) (0,1) (1,1) in x / y and rotated corner offsets in z / w, and
+  c255 = (-1 or 1, 1/127, ...) maps them correctly. Colour is FFFFFFFF (white, alpha 1). But the particle SIZE float
+  (dword 4; dword 5 for 4B3528FF) is exactly 0.0 in every logged particle of every zero-coverage shader -> corner
+  offset * 0 = every quad collapses to a point = covers nothing. Some vertices past the first particle look
+  half-written (e.g. pos 0 / 4.3e-41 / 2). Theory: the game writes particle sizes (or the whole buffer) AFTER
+  submitting the draw, and we copy the vertex data when we process the draw - too early (on the 360 the GPU reads it
+  later). Run 2 (diagnostic): re-read the size dword at the end of that frame and the next two.
