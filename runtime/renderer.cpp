@@ -2034,15 +2034,23 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         {
             if (!g.effHeap)
             {
-                D3D12_QUERY_HEAP_DESC qd{}; qd.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION; qd.Count = 2000;
+                D3D12_QUERY_HEAP_DESC qd{}; qd.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION; qd.Count = 4000;
                 g.dev->CreateQueryHeap(&qd, IID_PPV_ARGS(&g.effHeap));
                 D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
-                D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 2000 * 8; bd.Height = 1;
+                D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 4000 * 8; bd.Height = 1;
                 bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
                 g.dev->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g.effReadback));
             }
-            if (g.effHeap && g.effReadback)
+            // coverage first (same draw, depth / stencil off, colour writes off): pixels it covers at all
+            ID3D12PipelineState* cover = g.effHeap ? GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], 0, 0, cull, 0, ct->fmt, 0, 0.0f) : nullptr;
+            if (g.effHeap && g.effReadback && cover)
             {
+                UINT qc = 2000 + (UINT)g.eff.size();
+                g.list->SetPipelineState(cover);
+                g.list->BeginQuery(g.effHeap, D3D12_QUERY_TYPE_OCCLUSION, qc);
+                g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
+                g.list->EndQuery(g.effHeap, D3D12_QUERY_TYPE_OCCLUSION, qc);
+                g.list->SetPipelineState(pso);
                 effQuery = true;
                 g.list->BeginQuery(g.effHeap, D3D12_QUERY_TYPE_OCCLUSION, (UINT)g.eff.size());
                 g.eff.push_back({ g.draws, vsCode.hash, psCode.hash, bl, dc, regs[0x2202], RegF(regs, 0x210E), draw.primType, draw.indexCount, texSummary, regs[0x2000] });
@@ -2319,22 +2327,23 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     {
         g.effCopyPending = false;
         g.list->ResolveQueryData(g.effHeap, D3D12_QUERY_TYPE_OCCLUSION, 0, (UINT)g.eff.size(), g.effReadback, 0);
+        g.list->ResolveQueryData(g.effHeap, D3D12_QUERY_TYPE_OCCLUSION, 2000, (UINT)g.eff.size(), g.effReadback, 2000 * 8);
         g.list->Close();
         ID3D12CommandList* l2[] = { g.list };
         g.queue->ExecuteCommandLists(1, l2);
         UINT64 fv = ++g.fenceCounter; g.queue->Signal(g.fence, fv);
         g.fence->SetEventOnCompletion(fv, g.fenceEvent); WaitForSingleObject(g.fenceEvent, 5000);
         nf.alloc->Reset(); g.list->Reset(nf.alloc, nullptr);
-        uint64_t* q = nullptr; D3D12_RANGE all{ 0, g.eff.size() * 8 };
+        uint64_t* q = nullptr; D3D12_RANGE all{ 0, 4000 * 8 };
         if (SUCCEEDED(g.effReadback->Map(0, &all, (void**)&q)))
         {
             Log(">> see-through draws on frame %u (depth writes off, OR blended, OR alpha-tested; any target): %zu - samples that survived depth/stencil\n", g.effFrame, g.eff.size());
             for (size_t k = 0; k < g.eff.size(); k++)
             {
                 auto& e = g.eff[k];
-                Log("   #%llu surf %08X vs %016llX ps %016llX prim %u count %u blend %08X depthctl %08X alpha test %s func %u ref %.3f -> %llu samples |%s\n",
+                Log("   #%llu surf %08X vs %016llX ps %016llX prim %u count %u blend %08X depthctl %08X alpha test %s func %u ref %.3f -> covers %llu, drawn %llu samples |%s\n",
                     (unsigned long long)e.draw, e.surf, (unsigned long long)e.vs, (unsigned long long)e.ps, e.prim, e.count, e.blend, e.depthCtl,
-                    (e.colorCtl >> 3) & 1 ? "on" : "off", e.colorCtl & 7, e.alphaRef, (unsigned long long)q[k], e.tex.c_str());
+                    (e.colorCtl >> 3) & 1 ? "on" : "off", e.colorCtl & 7, e.alphaRef, (unsigned long long)q[2000 + k], (unsigned long long)q[k], e.tex.c_str());
             }
             D3D12_RANGE none{ 0, 0 }; g.effReadback->Unmap(0, &none);
         }

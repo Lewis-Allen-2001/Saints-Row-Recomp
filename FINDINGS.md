@@ -1031,3 +1031,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Run 2026-11-30 22:28 (effects run 3): no F9 press reached the game (second time) - no census data, not counted.
   The census now also runs automatically every 200 frames from 2400 to 4400 (intro fire / explosion), no key needed.
   User's last budgeted run for effects.
+- Run 2026-11-30 22:35 (effects run 3, automatic census at 11 frames): CORRECTION - runs 1-2 only looked at targets
+  with pitch >= 1280, but the scene is rendered in 800-wide tiles (surface 0C810320), so they missed almost
+  everything. With all targets: 1000-2000 see-through draws a frame. Candidates for fire / glow (additive,
+  depth writes off): 4B3528FF / ps 3E4E7BBD (SRC_ALPHA+ONE, texture 01BA6000 128x128) and 3C982A2B / ps 048BD108
+  (SRC_ALPHA+ONE, untextured, 10 draws every other frame) - EVERY one drew 0 samples; also 0: 6BF5F8BA / C91C1229,
+  790BE3AD / 132C4AFB, 132ADDE0 / 739EF559, 18186029 / 76B811BB. Other additive draws do draw (AC5F5CA5 / C11E81DA,
+  73ECCC8F / A9564BE7, CAFA6EAC / 5676368B ...). Cause of the zeros unknown: no evidence-based fix yet.
+- Run 4 (user's final run, diagnostic): each census draw also gets a coverage query (same draw, depth / stencil and
+  colour writes off) before the real one: "covers N, drawn M". covers > 0 and drawn 0 = killed by depth / stencil;
+  covers 0 = it lands outside the target (position / window offset / culling problem).
