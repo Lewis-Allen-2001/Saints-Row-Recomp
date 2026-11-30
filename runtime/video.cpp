@@ -211,7 +211,8 @@ void PresentFrame(const std::vector<TexInfo>& texs, uint32_t frame, uint64_t dra
         if (RendererEnabled())
         {
             char rs[128]; RendererStatus(rs, sizeof rs);
-            snprintf(title, sizeof title, "Saints Row (recompiled) - frame %u - %s", frame, rs);
+            extern const char* InputModeName();
+            snprintf(title, sizeof title, "Saints Row (recompiled) - keys: %s (F1 to change) - frame %u - %s", InputModeName(), frame, rs);
             SetWindowTextA(g_hwnd, title);
         }
         else
@@ -270,6 +271,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (!g_mouseCaptured) SetMouseCapture(hwnd, true);
         return 0;
     case WM_SYSKEYDOWN: case WM_KEYDOWN:
+        if (wp == VK_F1 && !(lp & (1 << 30)))   // F1: key bindings and mouse settings window (input.cpp)
+        {
+            if (g_mouseCaptured) SetMouseCapture(hwnd, false);
+            extern void OpenBindingsWindow();
+            OpenBindingsWindow();
+            return 0;
+        }
         if (wp == VK_F9 && !(lp & (1 << 30)))   // F9: log every draw at the pixel under the mouse (diagnostics)
         {
             POINT pt; GetCursorPos(&pt); ScreenToClient(hwnd, &pt);

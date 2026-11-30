@@ -803,3 +803,15 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   draws skipped while compiling; pipelines 1.3 s in total (0 cache hits - first run with the pipeline cache, which is
   now filled; the driver's own cache already made rebuilds cheap). 7500 frames / 257 s = ~29 fps - close to the 30 fps
   the console version runs at. Freezes DONE in 1 of 2 runs.
+
+### 2026-11-30 - controls + key bindings window (budget 3 runs)
+- Reading: Saints Row's 360 controls (StrategyWiki) give pad buttons different jobs on foot and in vehicles (A reload
+  / accelerate, X jump / reverse, Y enter / exit, LB kick / look left, RB sprint / look right, LT melee / handbrake,
+  RT fire / attack, stick clicks horn / nitrous, D-pad left/right songs / stations).
+- Run 1 change: two layouts ([OnFoot] / [Driving] in keybinds.ini, Version = 2; an older file is rewritten with the
+  new defaults, mouse settings kept). Switching on the press of the enter/exit key (pad Y) or Caps Lock; the window
+  title shows the active layout. F1 opens a key bindings window (own thread): layout choice, action list, Set key /
+  Add another key / Clear / Defaults, mouse sensitivity - / +, invert Y, Save (also saves on close); changes apply at
+  once. Mouse look: smoothing 40 ms -> 15 ms, smaller minimum movement.
+- Known limit: pressing the enter/exit key where it does not enter or exit (menus, "Begin game" in Player Creation)
+  also flips the layout; Caps Lock flips it back.

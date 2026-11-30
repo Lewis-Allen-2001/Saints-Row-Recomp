@@ -1,7 +1,8 @@
 // Controller input: Xbox controllers via XInput (same button layout as the Xbox 360), plus keyboard and mouse for
 // player 1 while the game window has focus. The game only understands a pad, so keys, mouse buttons and the wheel are
-// bound to pad buttons, and mouse movement drives the right stick. Bindings live in keybinds.ini next to the exe
-// (written with the defaults on first run; edit and restart). Click in the window to capture the mouse, Alt releases it.
+// bound to pad buttons, and mouse movement drives the right stick. Two layouts (on foot / driving); F1 opens a window to
+// change keys and mouse settings, saved in keybinds.ini next to the exe. Click in the window to capture the mouse, Alt
+// releases it.
 #define _CRT_SECURE_NO_WARNINGS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -12,6 +13,8 @@
 #include <cmath>
 #include <cstdio>
 #include <algorithm>
+#include <mutex>
+#include <thread>
 #include "runtime.h"
 #include "video.h"
 
@@ -55,39 +58,39 @@ static const char* kControlNames[C_COUNT] = { "A", "B", "X", "Y", "LB", "RB", "L
 static const WORD kControlBits[C_COUNT] = { A, B, X, Y, LB, RB, 0, 0, START, BACK, LTHUMB, RTHUMB, UP, DOWN, LEFT, RIGHT };
 enum { WHEEL_UP = 0x1000, WHEEL_DOWN = 0x1001 };   // pseudo key codes for the mouse wheel
 
-// default bindings (PC-style)
-static const char* kDefaults[C_COUNT] = {
-    "Space, Enter",            // A
-    "Backspace, C",            // B
-    "R",                       // X
-    "F",                       // Y
-    "Q",                       // LB
-    "E",                       // RB
-    "MouseRight",              // LT
-    "MouseLeft",               // RT
-    "Escape",                  // Start
-    "Tab",                     // Back
-    "LeftShift",               // left stick click
-    "MouseMiddle, V",          // right stick click
-    "Up, 1, WheelUp",          // D-pad up
-    "Down, 2, WheelDown",      // D-pad down
-    "Left, 3",                 // D-pad left
-    "Right, 4",                // D-pad right
-    "W", "S", "A", "D",        // left stick
-    "Numpad8", "Numpad2", "Numpad4", "Numpad6" };   // right stick (the mouse also moves it)
+// Two layouts, because Saints Row gives the same pad buttons different jobs on foot and in a vehicle (A reloads on
+// foot but accelerates in a car). The layout switches when the enter / exit vehicle key (pad Y) is pressed, or with
+// the toggle key (Caps Lock by default). What each pad button does, from the game's Xbox 360 controls:
+enum { MODE_FOOT = 0, MODE_DRIVE = 1 };
+static const char* kModeNames[2] = { "On foot", "Driving" };
+static const char* kSections[2] = { "OnFoot", "Driving" };
+static const char* kActions[2][C_COUNT] = {
+    { "Reload / pick up weapon (A)", "Weapon menu, hold (B)", "Jump (X)", "Enter vehicle / action (Y)", "Kick (LB)", "Sprint (RB)",
+      "Left punch / melee / block (LT)", "Fire / right punch (RT)", "Pause (Start)", "Back", "Left stick click", "Right stick click",
+      "Recruit / dismiss gang (D-pad up)", "Cancel mission, press twice (D-pad down)", "Previous song (D-pad left)", "Next song (D-pad right)",
+      "Move forward", "Move back", "Move left", "Move right", "Look up", "Look down", "Look left", "Look right" },
+    { "Accelerate (A)", "Weapon menu, hold (B)", "Brake / reverse (X)", "Exit vehicle (Y)", "Look left (LB)", "Look right (RB)",
+      "Handbrake (LT)", "Attack / drive-by (RT)", "Pause (Start)", "Back", "Horn / hydraulics (left stick click)", "Nitrous / hop (right stick click)",
+      "Recruit / dismiss gang (D-pad up)", "Cancel mission, press twice (D-pad down)", "Previous station (D-pad left)", "Next station (D-pad right)",
+      "Stick up (menus)", "Stick down (menus)", "Steer left", "Steer right", "Look up", "Look down", "Look left", "Look right" } };
+static const char* kDefaults[2][C_COUNT] = {
+    { "R, Enter", "Q, Backspace", "Space", "F", "C", "LeftShift", "MouseRight", "MouseLeft", "Escape", "Tab", "", "MouseMiddle",
+      "Up, 1", "Down, 2", "Left, 3, WheelDown", "Right, 4, WheelUp", "W", "S", "A", "D", "Numpad8", "Numpad2", "Numpad4", "Numpad6" },
+    { "W, Enter", "Q, Backspace", "S", "F", "Z", "C", "Space", "MouseLeft", "Escape", "Tab", "H", "LeftShift, MouseMiddle",
+      "Up, 1", "Down, 2", "Left, 3, WheelDown", "Right, 4, WheelUp", "", "", "A", "D", "Numpad8", "Numpad2", "Numpad4", "Numpad6" } };
 
 struct KeyName { const char* name; int code; };
 static const KeyName kKeyNames[] = {
     { "MouseLeft", VK_LBUTTON }, { "MouseRight", VK_RBUTTON }, { "MouseMiddle", VK_MBUTTON }, { "Mouse4", VK_XBUTTON1 }, { "Mouse5", VK_XBUTTON2 },
     { "WheelUp", WHEEL_UP }, { "WheelDown", WHEEL_DOWN },
-    { "Space", VK_SPACE }, { "Enter", VK_RETURN }, { "Escape", VK_ESCAPE }, { "Esc", VK_ESCAPE }, { "Tab", VK_TAB }, { "Backspace", VK_BACK },
+    { "Space", VK_SPACE }, { "Enter", VK_RETURN }, { "Escape", VK_ESCAPE }, { "Tab", VK_TAB }, { "Backspace", VK_BACK },
     { "LeftShift", VK_LSHIFT }, { "RightShift", VK_RSHIFT }, { "LeftCtrl", VK_LCONTROL }, { "RightCtrl", VK_RCONTROL },
     { "CapsLock", VK_CAPITAL }, { "Up", VK_UP }, { "Down", VK_DOWN }, { "Left", VK_LEFT }, { "Right", VK_RIGHT },
     { "Insert", VK_INSERT }, { "Delete", VK_DELETE }, { "Home", VK_HOME }, { "End", VK_END }, { "PageUp", VK_PRIOR }, { "PageDown", VK_NEXT },
     { "Numpad0", VK_NUMPAD0 }, { "Numpad1", VK_NUMPAD1 }, { "Numpad2", VK_NUMPAD2 }, { "Numpad3", VK_NUMPAD3 }, { "Numpad4", VK_NUMPAD4 },
     { "Numpad5", VK_NUMPAD5 }, { "Numpad6", VK_NUMPAD6 }, { "Numpad7", VK_NUMPAD7 }, { "Numpad8", VK_NUMPAD8 }, { "Numpad9", VK_NUMPAD9 },
-    { "F1", VK_F1 }, { "F2", VK_F2 }, { "F3", VK_F3 }, { "F4", VK_F4 }, { "F5", VK_F5 }, { "F6", VK_F6 }, { "F7", VK_F7 }, { "F8", VK_F8 },
-    { "F9", VK_F9 }, { "F11", VK_F11 }, { "F12", VK_F12 },
+    { "F2", VK_F2 }, { "F3", VK_F3 }, { "F4", VK_F4 }, { "F5", VK_F5 }, { "F6", VK_F6 }, { "F7", VK_F7 }, { "F8", VK_F8 },
+    { "F11", VK_F11 }, { "F12", VK_F12 },
     { "Comma", VK_OEM_COMMA }, { "Period", VK_OEM_PERIOD }, { "Slash", VK_OEM_2 }, { "Semicolon", VK_OEM_1 }, { "Quote", VK_OEM_7 },
     { "LeftBracket", VK_OEM_4 }, { "RightBracket", VK_OEM_6 }, { "Backslash", VK_OEM_5 }, { "Minus", VK_OEM_MINUS }, { "Equals", VK_OEM_PLUS },
     { "Backquote", VK_OEM_3 } };
@@ -101,22 +104,33 @@ static int ParseKey(const std::string& n)
 {
     if (n.size() == 1 && ((n[0] >= 'A' && n[0] <= 'Z') || (n[0] >= '0' && n[0] <= '9'))) return n[0];
     if (n.size() == 1 && n[0] >= 'a' && n[0] <= 'z') return n[0] - 32;
+    if (_stricmp(n.c_str(), "Esc") == 0) return VK_ESCAPE;
     for (auto& k : kKeyNames) if (_stricmp(k.name, n.c_str()) == 0) return k.code;
     return 0;
 }
-
-struct Bindings
+static std::string KeyName(int code)
 {
-    std::vector<int> keys[C_COUNT];
-    float mouseSensitivity = 1.0f;   // 1.0: about 1000 mouse counts per second = full stick
+    if ((code >= 'A' && code <= 'Z') || (code >= '0' && code <= '9')) return std::string(1, (char)code);
+    for (auto& k : kKeyNames) if (k.code == code) return k.name;
+    char b[16]; snprintf(b, sizeof b, "Key%02X", code); return b;
+}
+
+struct Settings
+{
+    std::vector<int> keys[2][C_COUNT];
+    float sensitivity = 1.0f;        // mouse look: 1.0 = about 1000 mouse counts per second turns at full speed
     bool invertY = false;
     bool mouseEnabled = true;
+    int toggleKey = VK_CAPITAL;      // switch between the on-foot and driving layouts by hand
 };
-static Bindings g_bind;
+static Settings g_set;
+static std::mutex g_setMutex;        // the F1 window edits g_set from its own thread
+static std::atomic<int> g_mode{MODE_FOOT};
+static std::string g_bindPath;
 
-static void ParseList(Control c, const std::string& list, const std::string& where)
+static void ParseList(std::vector<int>& out, const std::string& list, const std::string& where)
 {
-    g_bind.keys[c].clear();
+    out.clear();
     size_t p = 0;
     while (p <= list.size())
     {
@@ -125,60 +139,93 @@ static void ParseList(Control c, const std::string& list, const std::string& whe
         if (!n.empty())
         {
             int code = ParseKey(n);
-            if (code) g_bind.keys[c].push_back(code);
+            if (code) out.push_back(code);
             else Log("   input: %s: unknown key name \"%s\" (ignored)\n", where.c_str(), n.c_str());
         }
         p = q + 1;
     }
 }
+static std::string ListText(const std::vector<int>& keys)
+{
+    std::string s;
+    for (size_t i = 0; i < keys.size(); i++) { if (i) s += ", "; s += KeyName(keys[i]); }
+    return s;
+}
+static void SetDefaults(Settings& s, int mode)
+{
+    for (int c = 0; c < C_COUNT; c++) ParseList(s.keys[mode][c], kDefaults[mode][c], "defaults");
+}
+
+static void SaveBindingsLocked()
+{
+    FILE* f = fopen(g_bindPath.c_str(), "w");
+    if (!f) { Log("!! input: could not write %s\n", g_bindPath.c_str()); return; }
+    fprintf(f, "; Saints Row PC key and mouse settings. Easiest to change in the game: press F1.\n"
+               "; Each pad control takes a comma-separated list of keys: letters and digits as they are (W, 1), or\n"
+               "; MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown Space Enter Escape Tab Backspace LeftShift\n"
+               "; RightShift LeftCtrl RightCtrl CapsLock Up Down Left Right Insert Delete Home End PageUp PageDown Numpad0-9\n"
+               "; F2-F8 F11 F12 Comma Period Slash Semicolon Quote LeftBracket RightBracket Backslash Minus Equals Backquote.\n"
+               "; Two layouts: [OnFoot] and [Driving]. Pressing the enter/exit vehicle key (Y) switches between them;\n"
+               "; ToggleMode switches by hand. Alt releases the mouse, F1 opens the settings window.\n\n"
+               "[General]\nVersion = 2\nToggleMode = %s\n\n[Mouse]\nEnabled = %d\nSensitivity = %.2f\nInvertY = %d\n",
+            KeyName(g_set.toggleKey).c_str(), g_set.mouseEnabled ? 1 : 0, g_set.sensitivity, g_set.invertY ? 1 : 0);
+    for (int m = 0; m < 2; m++)
+    {
+        fprintf(f, "\n[%s]\n", kSections[m]);
+        for (int c = 0; c < C_COUNT; c++) fprintf(f, "%s = %s\n", kControlNames[c], ListText(g_set.keys[m][c]).c_str());
+    }
+    fclose(f);
+}
 
 static void LoadBindings()
 {
     static bool loaded = false; if (loaded) return; loaded = true;
-    for (int c = 0; c < C_COUNT; c++) ParseList((Control)c, kDefaults[c], "defaults");
+    std::lock_guard<std::mutex> lk(g_setMutex);
+    for (int m = 0; m < 2; m++) SetDefaults(g_set, m);
     char exe[MAX_PATH]; GetModuleFileNameA(nullptr, exe, MAX_PATH);
-    std::string path = exe; path = path.substr(0, path.find_last_of("\\/") + 1) + "keybinds.ini";
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f)
+    g_bindPath = exe; g_bindPath = g_bindPath.substr(0, g_bindPath.find_last_of("\\/") + 1) + "keybinds.ini";
+    FILE* f = fopen(g_bindPath.c_str(), "r");
+    int version = 0, section = -1;   // -1 general / mouse, 0 on foot, 1 driving
+    if (f)
     {
-        if ((f = fopen(path.c_str(), "w")))
+        char line[512]; int lineNo = 0;
+        while (fgets(line, sizeof(line), f))
         {
-            fprintf(f, "; Saints Row PC keyboard and mouse bindings. Edit and restart the game.\n"
-                       "; Each pad control takes a comma-separated list of keys. Letters and digits are written as they are (W, 1);\n"
-                       "; other names: MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown Space Enter Escape Tab Backspace\n"
-                       "; LeftShift RightShift LeftCtrl RightCtrl CapsLock Up Down Left Right Insert Delete Home End PageUp PageDown\n"
-                       "; Numpad0-Numpad9 F1-F9 F11 F12 Comma Period Slash Semicolon Quote LeftBracket RightBracket Backslash Minus\n"
-                       "; Equals Backquote. Leave a control empty to unbind it. (Alt is reserved: it releases the mouse.)\n\n"
-                       "[Mouse]\n"
-                       "; mouse movement moves the right stick (camera). Sensitivity 1.0 = default; higher turns faster.\n"
-                       "Enabled = 1\nSensitivity = 1.0\nInvertY = 0\n\n[Bindings]\n");
-            for (int c = 0; c < C_COUNT; c++) fprintf(f, "%s = %s\n", kControlNames[c], kDefaults[c]);
-            fclose(f);
-            Log("   input: wrote default key bindings to %s\n", path.c_str());
+            lineNo++;
+            std::string t = Trim(line);
+            if (t.empty() || t[0] == ';' || t[0] == '#') continue;
+            if (t[0] == '[') { section = _stricmp(t.c_str(), "[OnFoot]") == 0 ? 0 : _stricmp(t.c_str(), "[Driving]") == 0 ? 1 : -1; continue; }
+            size_t eq = t.find('=');
+            if (eq == std::string::npos) continue;
+            std::string name = Trim(t.substr(0, eq)), value = Trim(t.substr(eq + 1));
+            std::string where = "keybinds.ini line " + std::to_string(lineNo);
+            if (section < 0)
+            {
+                if (_stricmp(name.c_str(), "Version") == 0) version = atoi(value.c_str());
+                else if (_stricmp(name.c_str(), "Sensitivity") == 0) g_set.sensitivity = std::clamp((float)atof(value.c_str()), 0.05f, 10.0f);
+                else if (_stricmp(name.c_str(), "InvertY") == 0) g_set.invertY = atoi(value.c_str()) != 0;
+                else if (_stricmp(name.c_str(), "Enabled") == 0) g_set.mouseEnabled = atoi(value.c_str()) != 0;
+                else if (_stricmp(name.c_str(), "ToggleMode") == 0) { int k = ParseKey(value); if (k) g_set.toggleKey = k; }
+                continue;
+            }
+            if (version < 2) continue;
+            int c = 0; while (c < C_COUNT && _stricmp(kControlNames[c], name.c_str()) != 0) c++;
+            if (c == C_COUNT) { Log("   input: %s: unknown control \"%s\" (ignored)\n", where.c_str(), name.c_str()); continue; }
+            ParseList(g_set.keys[section][c], value, where);
         }
-        return;
+        fclose(f);
     }
-    char line[512]; int lineNo = 0;
-    while (fgets(line, sizeof(line), f))
+    if (!f || version < 2)
     {
-        lineNo++;
-        std::string t = Trim(line);
-        if (t.empty() || t[0] == ';' || t[0] == '#' || t[0] == '[') continue;
-        size_t eq = t.find('=');
-        if (eq == std::string::npos) continue;
-        std::string name = Trim(t.substr(0, eq)), value = Trim(t.substr(eq + 1));
-        std::string where = "keybinds.ini line " + std::to_string(lineNo);
-        if (_stricmp(name.c_str(), "Sensitivity") == 0) { g_bind.mouseSensitivity = (float)atof(value.c_str()); continue; }
-        if (_stricmp(name.c_str(), "InvertY") == 0) { g_bind.invertY = atoi(value.c_str()) != 0; continue; }
-        if (_stricmp(name.c_str(), "Enabled") == 0) { g_bind.mouseEnabled = atoi(value.c_str()) != 0; continue; }
-        int c = 0; while (c < C_COUNT && _stricmp(kControlNames[c], name.c_str()) != 0) c++;
-        if (c == C_COUNT) { Log("   input: %s: unknown control \"%s\" (ignored)\n", where.c_str(), name.c_str()); continue; }
-        ParseList((Control)c, value, where);
+        // no file, or the old single-layout file: write the two-layout defaults (mouse settings are kept)
+        SaveBindingsLocked();
+        Log("   input: wrote %s key bindings to %s\n", f ? "new two-layout" : "default", g_bindPath.c_str());
     }
-    fclose(f);
-    Log("   input: key bindings from %s (mouse %s, sensitivity %.2f%s)\n", path.c_str(), g_bind.mouseEnabled ? "on" : "off",
-        g_bind.mouseSensitivity, g_bind.invertY ? ", Y inverted" : "");
+    else Log("   input: key bindings from %s (mouse %s, sensitivity %.2f%s)\n", g_bindPath.c_str(), g_set.mouseEnabled ? "on" : "off",
+             g_set.sensitivity, g_set.invertY ? ", Y inverted" : "");
 }
+
+const char* InputModeName() { return kModeNames[g_mode.load()]; }   // shown in the window title (video.cpp)
 
 // ---- keyboard + mouse -> pad for player 1 (only while our window is in front) ----
 static int g_wheelUpHold = 0, g_wheelDownHold = 0;   // polls left to hold the wheel "button" down
@@ -190,7 +237,7 @@ static bool CodeDown(int code)
         return IsMouseCaptured() && Key(code);   // the click that captures the mouse does not count
     return Key(code);
 }
-static bool ControlDown(Control c) { for (int k : g_bind.keys[c]) if (CodeDown(k)) return true; return false; }
+static bool ControlDown(int mode, Control c) { for (int k : g_set.keys[mode][c]) if (CodeDown(k)) return true; return false; }
 
 static SHORT StickAxis(bool neg, bool pos) { return (SHORT)((pos ? 32767 : 0) - (neg ? 32767 : 0)); }
 
@@ -198,6 +245,7 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
 {
     LoadBindings();
     if (!IsGameWindowFocused()) { int dx, dy, w; TakeMouseInput(dx, dy, w); return false; }
+    std::lock_guard<std::mutex> lk(g_setMutex);
 
     // mouse wheel: each notch holds its binding for 3 polls (the game must see it pressed and released)
     int dx = 0, dy = 0, wheel = 0; TakeMouseInput(dx, dy, wheel);
@@ -207,40 +255,209 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
         if (wheel > 0) g_wheelUpHold = 3; else if (wheel < 0) g_wheelDownHold = 3;
     }
 
-    for (int c = 0; c < C_COUNT; c++) if (kControlBits[c] && ControlDown((Control)c)) g.wButtons |= kControlBits[c];
-    if (ControlDown(C_LT)) g.bLeftTrigger = 255;
-    if (ControlDown(C_RT)) g.bRightTrigger = 255;
-    g.sThumbLX = StickAxis(ControlDown(C_LLEFT), ControlDown(C_LRIGHT));
-    g.sThumbLY = StickAxis(ControlDown(C_LDOWN), ControlDown(C_LUP));
-    g.sThumbRX = StickAxis(ControlDown(C_RLEFT), ControlDown(C_RRIGHT));
-    g.sThumbRY = StickAxis(ControlDown(C_RDOWN), ControlDown(C_RUP));
+    // layout switching: the enter / exit vehicle key, or the toggle key, on the press (not while held)
+    int mode = g_mode.load();
+    static bool s_yWas = false, s_toggleWas = false;
+    bool yNow = ControlDown(mode, C_Y), toggleNow = Key(g_set.toggleKey);
+    if ((yNow && !s_yWas) || (toggleNow && !s_toggleWas))
+    {
+        g_mode = mode ^ 1;
+        Log("   input: keys switched to the %s layout (%s)\n", kModeNames[mode ^ 1], toggleNow && !s_toggleWas ? "toggle key" : "enter / exit vehicle");
+    }
+    s_yWas = yNow; s_toggleWas = toggleNow;
+    // the pad state uses the layout that was active when the key went down, so the Y press itself reaches the game
+
+    for (int c = 0; c < C_COUNT; c++) if (kControlBits[c] && ControlDown(mode, (Control)c)) g.wButtons |= kControlBits[c];
+    if (ControlDown(mode, C_LT)) g.bLeftTrigger = 255;
+    if (ControlDown(mode, C_RT)) g.bRightTrigger = 255;
+    g.sThumbLX = StickAxis(ControlDown(mode, C_LLEFT), ControlDown(mode, C_LRIGHT));
+    g.sThumbLY = StickAxis(ControlDown(mode, C_LDOWN), ControlDown(mode, C_LUP));
+    g.sThumbRX = StickAxis(ControlDown(mode, C_RLEFT), ControlDown(mode, C_RRIGHT));
+    g.sThumbRY = StickAxis(ControlDown(mode, C_RDOWN), ControlDown(mode, C_RUP));
 
     // mouse movement -> right stick. The game reads a stick as a turn rate, so the mouse's speed (counts per second)
-    // becomes the deflection, smoothed over a few polls, and lifted past the game's dead zone so small moves register.
+    // becomes the deflection. Light smoothing (~15 ms) so it responds at once but does not jitter between polls; small
+    // movements are lifted past the game's dead zone so they register; the response is linear above it.
     static auto last = std::chrono::steady_clock::now();
     static float vx = 0, vy = 0;
     auto now = std::chrono::steady_clock::now();
     float dt = std::chrono::duration<float>(now - last).count(); last = now;
     if (dt <= 0.0f || dt > 0.25f) dt = 1.0f / 30.0f;
-    if (g_bind.mouseEnabled && IsMouseCaptured())
+    if (g_set.mouseEnabled && IsMouseCaptured())
     {
         float tx = dx / dt, ty = dy / dt;            // counts per second
-        float k = std::min(1.0f, dt * 25.0f);        // smoothing (~40 ms)
+        float k = std::min(1.0f, dt / 0.015f);
         vx += (tx - vx) * k; vy += (ty - vy) * k;
         auto toStick = [&](float v) -> SHORT
         {
-            float m = std::fabs(v) * g_bind.mouseSensitivity / 1000.0f;
-            if (m < 0.02f) return 0;
+            float m = std::fabs(v) * g_set.sensitivity / 1000.0f;
+            if (m < 0.01f) return 0;
             const float dead = 0.27f;                // XInput's right-stick dead zone is 8689/32767
             float out = std::min(1.0f, dead + (1.0f - dead) * m);
             return (SHORT)(std::copysign(out, v) * 32767.0f);
         };
-        SHORT mx = toStick(vx), my = toStick(g_bind.invertY ? vy : -vy);   // mouse down = stick down unless inverted
+        SHORT mx = toStick(vx), my = toStick(g_set.invertY ? vy : -vy);   // mouse down = stick down unless inverted
         if (mx) g.sThumbRX = mx;
         if (my) g.sThumbRY = my;
     }
     else { vx = vy = 0; }
     return true;
+}
+
+// ---- F1: the key bindings window ----
+// A plain Windows window on its own thread: pick a layout, select an action, "Set key" and press any key or mouse
+// button (or roll the wheel). Changes apply at once; "Save" writes keybinds.ini. Mouse sensitivity and invert Y too.
+namespace bindui {
+enum { ID_FOOT = 100, ID_DRIVE, ID_LIST, ID_SET, ID_ADD, ID_CLEAR, ID_DEFAULTS, ID_SENS_DOWN, ID_SENS_UP, ID_INVERT, ID_SAVE, ID_STATUS, ID_SENS };
+static HWND s_wnd = nullptr, s_list = nullptr, s_status = nullptr, s_sens = nullptr, s_invert = nullptr;
+static int s_mode = MODE_FOOT, s_capture = 0;          // capture: 0 off, 1 replace, 2 add
+static bool s_was[256];
+
+static void Fill()
+{
+    int sel = (int)SendMessageA(s_list, LB_GETCURSEL, 0, 0);
+    SendMessageA(s_list, LB_RESETCONTENT, 0, 0);
+    std::lock_guard<std::mutex> lk(g_setMutex);
+    for (int c = 0; c < C_COUNT; c++)
+    {
+        std::string keys = ListText(g_set.keys[s_mode][c]);
+        std::string row = std::string(kActions[s_mode][c]) + "\t" + (keys.empty() ? "(none)" : keys);
+        SendMessageA(s_list, LB_ADDSTRING, 0, (LPARAM)row.c_str());
+    }
+    if (sel >= 0) SendMessageA(s_list, LB_SETCURSEL, sel, 0);
+    char b[64]; snprintf(b, sizeof b, "Mouse sensitivity: %.2f", g_set.sensitivity);
+    SetWindowTextA(s_sens, b);
+    SendMessageA(s_invert, BM_SETCHECK, g_set.invertY ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+static void Status(const char* t) { SetWindowTextA(s_status, t); }
+static void FinishCapture(int code)
+{
+    int c = (int)SendMessageA(s_list, LB_GETCURSEL, 0, 0);
+    KillTimer(s_wnd, 1);
+    if (c >= 0 && code)
+    {
+        std::lock_guard<std::mutex> lk(g_setMutex);
+        auto& v = g_set.keys[s_mode][c];
+        if (s_capture == 1) v.clear();
+        if (std::find(v.begin(), v.end(), code) == v.end()) v.push_back(code);
+    }
+    s_capture = 0;
+    Status(code ? "Key set. Select an action and press Set key, or Save when done." : "Cancelled.");
+    Fill();
+}
+static void StartCapture(int how)
+{
+    if (SendMessageA(s_list, LB_GETCURSEL, 0, 0) < 0) { Status("Select an action in the list first."); return; }
+    s_capture = how;
+    for (int k = 0; k < 256; k++) s_was[k] = (GetAsyncKeyState(k) & 0x8000) != 0;
+    SetFocus(s_wnd);
+    SetTimer(s_wnd, 1, 15, nullptr);
+    Status("Press a key or mouse button, or roll the wheel... (Escape cancels)");
+}
+static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_TIMER:
+        if (s_capture)
+        {
+            static const int extra[] = { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
+            for (int k = 1; k < 256; k++)
+            {
+                bool down = (GetAsyncKeyState(k) & 0x8000) != 0;
+                if (down && !s_was[k])
+                {
+                    if (k == VK_ESCAPE) { FinishCapture(0); return 0; }
+                    bool known = (k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9');
+                    for (int e : extra) if (e == k) known = true;
+                    for (auto& n : kKeyNames) if (n.code == k) known = true;
+                    if (known) { FinishCapture(k); return 0; }
+                }
+                s_was[k] = down;
+            }
+        }
+        return 0;
+    case WM_MOUSEWHEEL:
+        if (s_capture) { FinishCapture((SHORT)HIWORD(wp) > 0 ? WHEEL_UP : WHEEL_DOWN); return 0; }
+        break;
+    case WM_COMMAND:
+        switch (LOWORD(wp))
+        {
+        case ID_FOOT: s_mode = MODE_FOOT; Fill(); return 0;
+        case ID_DRIVE: s_mode = MODE_DRIVE; Fill(); return 0;
+        case ID_SET: StartCapture(1); return 0;
+        case ID_ADD: StartCapture(2); return 0;
+        case ID_LIST: if (HIWORD(wp) == LBN_DBLCLK) StartCapture(1); return 0;
+        case ID_CLEAR:
+        {
+            int c = (int)SendMessageA(s_list, LB_GETCURSEL, 0, 0);
+            if (c >= 0) { std::lock_guard<std::mutex> lk(g_setMutex); g_set.keys[s_mode][c].clear(); }
+            Fill(); return 0;
+        }
+        case ID_DEFAULTS: { std::lock_guard<std::mutex> lk(g_setMutex); SetDefaults(g_set, s_mode); } Fill(); Status("This layout is back to the defaults."); return 0;
+        case ID_SENS_DOWN: case ID_SENS_UP:
+        {
+            std::lock_guard<std::mutex> lk(g_setMutex);
+            float s = g_set.sensitivity, step = s < 1.0f ? 0.05f : 0.1f;
+            g_set.sensitivity = std::clamp(LOWORD(wp) == ID_SENS_UP ? s + step : s - step, 0.05f, 10.0f);
+        }
+            Fill(); return 0;
+        case ID_INVERT: { std::lock_guard<std::mutex> lk(g_setMutex); g_set.invertY = SendMessageA(s_invert, BM_GETCHECK, 0, 0) == BST_CHECKED; } return 0;
+        case ID_SAVE: { std::lock_guard<std::mutex> lk(g_setMutex); SaveBindingsLocked(); } Status("Saved to keybinds.ini."); return 0;
+        }
+        break;
+    case WM_CLOSE:
+        { std::lock_guard<std::mutex> lk(g_setMutex); SaveBindingsLocked(); }
+        DestroyWindow(h); return 0;
+    case WM_DESTROY: s_wnd = nullptr; PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcA(h, msg, wp, lp);
+}
+static void Thread()
+{
+    HINSTANCE inst = GetModuleHandleA(nullptr);
+    WNDCLASSA wc{}; wc.lpfnWndProc = Proc; wc.hInstance = inst; wc.lpszClassName = "SRKeyBindings";
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    RegisterClassA(&wc);
+    s_wnd = CreateWindowA("SRKeyBindings", "Saints Row - key bindings and mouse", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
+                          CW_USEDEFAULT, CW_USEDEFAULT, 640, 640, nullptr, nullptr, inst, nullptr);
+    HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    auto make = [&](const char* cls, const char* text, DWORD style, int x, int y, int w, int hgt, int id) {
+        HWND c = CreateWindowA(cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, hgt, s_wnd, (HMENU)(INT_PTR)id, inst, nullptr);
+        SendMessageA(c, WM_SETFONT, (WPARAM)font, TRUE); return c; };
+    make("BUTTON", "On foot", BS_AUTORADIOBUTTON | WS_GROUP, 12, 10, 100, 22, ID_FOOT);
+    make("BUTTON", "Driving", BS_AUTORADIOBUTTON, 120, 10, 100, 22, ID_DRIVE);
+    SendMessageA(GetDlgItem(s_wnd, s_mode == MODE_FOOT ? ID_FOOT : ID_DRIVE), BM_SETCHECK, BST_CHECKED, 0);
+    make("STATIC", "The layout switches by itself when you press the enter / exit vehicle key; Caps Lock switches by hand.", 0, 230, 8, 390, 30, 0);
+    s_list = make("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_USETABSTOPS | LBS_NOINTEGRALHEIGHT, 12, 42, 600, 400, ID_LIST);
+    int tabs[1] = { 170 }; SendMessageA(s_list, LB_SETTABSTOPS, 1, (LPARAM)tabs);
+    make("BUTTON", "Set key", BS_PUSHBUTTON, 12, 450, 100, 28, ID_SET);
+    make("BUTTON", "Add another key", BS_PUSHBUTTON, 118, 450, 120, 28, ID_ADD);
+    make("BUTTON", "Clear", BS_PUSHBUTTON, 244, 450, 80, 28, ID_CLEAR);
+    make("BUTTON", "Defaults for this layout", BS_PUSHBUTTON, 330, 450, 170, 28, ID_DEFAULTS);
+    s_sens = make("STATIC", "", 0, 12, 496, 170, 22, ID_SENS);
+    make("BUTTON", "-", BS_PUSHBUTTON, 186, 492, 32, 26, ID_SENS_DOWN);
+    make("BUTTON", "+", BS_PUSHBUTTON, 222, 492, 32, 26, ID_SENS_UP);
+    s_invert = make("BUTTON", "Invert mouse Y", BS_AUTOCHECKBOX, 280, 494, 140, 22, ID_INVERT);
+    make("BUTTON", "Save", BS_DEFPUSHBUTTON, 512, 530, 100, 30, ID_SAVE);
+    s_status = make("STATIC", "Select an action and press Set key (or double-click it). Changes work at once.", 0, 12, 534, 490, 40, ID_STATUS);
+    Fill();
+    MSG m;
+    while (GetMessageA(&m, nullptr, 0, 0) > 0)
+    {
+        if (s_capture && (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN || m.message == WM_CHAR)) continue;   // keys go to the capture, not the list
+        TranslateMessage(&m); DispatchMessageA(&m);
+    }
+    UnregisterClassA("SRKeyBindings", inst);
+}
+} // namespace bindui
+
+void OpenBindingsWindow()   // F1 in the game window (video.cpp)
+{
+    LoadBindings();
+    if (bindui::s_wnd) { SetForegroundWindow(bindui::s_wnd); return; }
+    bindui::s_mode = g_mode.load();
+    std::thread(bindui::Thread).detach();
 }
 
 // Automatic testing (--press): press a button for 200 ms at each listed second after start-up ("25" = A, "25Y" = Y).
