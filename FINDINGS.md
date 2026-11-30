@@ -798,3 +798,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   pop-in the first time something new appears). --sync-shaders restores freeze-instead-of-pop-in.
 - Expected: run 1 fills the pipeline cache (first-visit pipeline builds still stall); shader compiles no longer
   freeze. A second run through the same places should show most pipelines "from the pipeline cache".
+- Run 2026-11-30 11:31 (freeze run 1): user: noticeably smoother, no pop-in noticed, some micro-stutters; clean exit
+  (window closed by user at 257 s). Log: 7 shaders compiled in the background, 471 from the shader cache; only 199
+  draws skipped while compiling; pipelines 1.3 s in total (0 cache hits - first run with the pipeline cache, which is
+  now filled; the driver's own cache already made rebuilds cheap). 7500 frames / 257 s = ~29 fps - close to the 30 fps
+  the console version runs at. Freezes DONE in 1 of 2 runs.
