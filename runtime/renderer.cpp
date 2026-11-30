@@ -1361,7 +1361,9 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
                          | ((rtFormat == 3 || rtFormat == 12) ? 4u : 0u) | ((rtFormat == 4 || rtFormat == 5) ? 8u : 0u);   // bit 3: 16-bit fixed -32..32
         // xe_flags.z: PA_CL_VTE_CNTL vtx_w0_fmt (bit 10) -> 1, vtx_xy_fmt (bit 8) -> 2, vtx_z_fmt (bit 9) -> 4
         uint32_t vteFlags = ((vte >> 10) & 1) | (((vte >> 8) & 1) << 1) | (((vte >> 9) & 1) << 2);
-        uint32_t flags[4] = { (colorCtl & 7) | (((colorCtl >> 3) & 1) << 3), rtFlags, vteFlags, (regs[0x2002] >> 16) & 1 };   // w: float24 depth
+        // x: alpha test (bits 0-3) and alpha-to-mask (bit 4 enable, bits 8-15 the four 2-bit dither offsets)
+        uint32_t a2m = ((colorCtl >> 4) & 1) ? (16u | ((colorCtl >> 24) << 8)) : 0u;
+        uint32_t flags[4] = { (colorCtl & 7) | (((colorCtl >> 3) & 1) << 3) | a2m, rtFlags, vteFlags, (regs[0x2002] >> 16) & 1 };   // w: float24 depth
         memcpy(&sys[8], flags, 16);
         sys[12] = RegF(regs, 0x210E);                                // RB_ALPHA_REF
         memcpy(fr.cpu + cSys, sys, sizeof(sys));
@@ -1483,7 +1485,22 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         }
         if (g_noDepthBias) { depthBias = 0; slopeBias = 0.0f; }
     }
-    ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, regs[0x2201], regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt, depthBias, slopeBias);
+    // Alpha to mask (RB_COLORCONTROL bit 4): the Xbox draws this frame with 4x MSAA, turns alpha into a sample
+    // coverage mask, and the resolve averages the samples - soft hair / foliage edges. We render one sample, so the
+    // shader turns alpha into the same coverage fraction (0, 1/4 .. 4/4, Xenia's thresholds and dither offsets) and
+    // writes it as alpha, and an opaque draw blends with it (SRC_ALPHA / INV_SRC_ALPHA) - the averaged result.
+    uint32_t blendCtl = regs[0x2201];
+    bool a2m = (regs[0x2202] >> 4) & 1;
+    if (a2m)
+    {
+        bool opaque = (blendCtl & 0x1FFF1FFF) == 0x00010001;
+        if (opaque) blendCtl = 0x07060706;
+        static std::set<uint64_t> s_seen;
+        if (s_seen.size() < 24 && s_seen.insert(psCode.hash).second)
+            Log(">> renderer: alpha-to-mask draw, ps %016llX, colorcontrol %08X, %s\n", (unsigned long long)psCode.hash,
+                regs[0x2202], opaque ? "opaque -> blended by coverage" : "game blend kept");
+    }
+    ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, blendCtl, regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt, depthBias, slopeBias);
     if (!pso) { Skip(6); return; }
     if (g.samplerTables[g.frame].empty()) { uint64_t none[32] = {}; SamplerTable(none); }   // first table of the frame: defaults (the fallback)
     D3D12_GPU_DESCRIPTOR_HANDLE samplers = SamplerTable(samplerKeys);

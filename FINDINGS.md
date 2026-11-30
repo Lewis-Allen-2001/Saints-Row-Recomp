@@ -760,3 +760,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
      The hardware/Xenia work in 128-sample subframes (one 256-byte block per channel). Fix: write in subframes.
 - Run 2026-11-30 10:35: SOUND WORKS - menu music, cutscene voice lines, ambience and the car radio all play
   correctly (user: "perfect"). Sound took 3 of the 5 budgeted runs under plan v2.
+
+### 2026-11-30 - hair / eyebrow edges (budget 3 runs)
+- Reading: the game renders the frame with 4x MSAA (FINDINGS: 4x MSAA 1280x720 in EDRAM tiles). With
+  RB_COLORCONTROL alpha_to_mask_enable (bit 4) the Xbox turns alpha into a 4-sample coverage mask (Xenia: sample
+  thresholds 0.75 / 0.25 / 0.5 / 1.0 minus offset/16, offset from colorcontrol bits 24-31 by pixel x&1, y&1) and
+  the resolve averages the samples -> soft edges. We render 1 sample and ignored alpha-to-mask: hard edges.
+- Run 1 change: the pixel shader turns alpha into that coverage fraction (0 -> discard, else n/4 written as alpha)
+  and an opaque alpha-to-mask draw blends SRC_ALPHA / INV_SRC_ALPHA (= what averaging 4 samples gives). Logs each
+  pixel shader drawn with alpha-to-mask (first 24). Expected: softer hair / eyebrow edges; if no alpha-to-mask lines
+  appear, hair uses a plain alpha test and run 2 needs a different approach.

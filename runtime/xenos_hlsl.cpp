@@ -502,7 +502,7 @@ float XeDp4(float4 a, float4 b) { float4 m = XeMul4(a, b); return m.x + m.y + m.
 cbuffer XeBoolLoopConsts : register(b1) { uint4 xe_bool[2]; uint4 xe_loop[8]; };
 cbuffer XeFetchConsts : register(b2) { uint4 xe_fetch[48]; };
 cbuffer XeSystem : register(b3) { float4 xe_ndc_scale; float4 xe_ndc_offset; uint4 xe_flags; float4 xe_alpha_ref; uint4 xe_tex_sign[2]; uint4 xe_trace; };
-// xe_flags.x: alpha test (bits 0-2 function, bit 3 enable); xe_flags.y bit 0: colour target 0 is a gamma target
+// xe_flags.x: alpha test (bits 0-2 function, bit 3 enable), alpha to mask (bit 4, offsets in bits 8-15); xe_flags.y bit 0: colour target 0 is a gamma target
 // xe_tex_sign: per texture slot 8 bits = 2 bits per channel (0 unsigned, 1 signed, 2 biased *2-1, 3 gamma)
 float XeGammaToLinear(float v) { return pow(saturate(v), 2.2); }
 float XeLinearToGamma(float v) { return pow(saturate(v), 1.0 / 2.2); }
@@ -678,7 +678,14 @@ XenosTranslation Translator::Run()
               "    if (xe_flags.x & 8u) { uint af = xe_flags.x & 7u; float al = xe_color[0].a, rf = xe_alpha_ref.x;\n"
               "        bool xe_pass = af == 1u ? al < rf : af == 2u ? al == rf : af == 3u ? al <= rf : af == 4u ? al > rf :\n"
               "                    af == 5u ? al != rf : af == 6u ? al >= rf : af == 7u;\n"
-              "        if (!xe_pass) discard; }\n";
+              "        if (!xe_pass) discard; }\n"
+              "    // alpha to mask: 4x MSAA coverage from alpha (Xenia's per-sample thresholds; dither offset per 2x2 pixel),\n"
+              "    // written as the coverage fraction - the renderer blends it like the Xbox's MSAA resolve averages samples\n"
+              "    if (xe_flags.x & 16u) { uint2 xe_p = uint2(xe_fragpos.xy); uint xe_k = ((xe_p.x & 1u) << 1) | (xe_p.y & 1u);\n"
+              "        float xe_off = float((xe_flags.x >> (8u + xe_k * 2u)) & 3u) / 16.0, al = xe_color[0].a;\n"
+              "        float xe_n = (al >= 0.75 - xe_off ? 1.0 : 0.0) + (al >= 0.25 - xe_off ? 1.0 : 0.0) + (al >= 0.5 - xe_off ? 1.0 : 0.0) + (al >= 1.0 - xe_off ? 1.0 : 0.0);\n"
+              "        if (xe_n <= 0.0) discard;\n"
+              "        xe_color[0].a = xe_n * 0.25; }\n";
     h += "}\n";
     out_.hlsl = h;
     out_.ok = true;
