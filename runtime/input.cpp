@@ -261,7 +261,10 @@ constexpr uint32_t kYaw = 0x83B92CC8, kPitch = 0x827D98D8;
 constexpr float kRadPerCount = 0.0025f;     // at sensitivity 1.0: about 2500 counts for a full turn
 constexpr float kPi = 3.14159265f;
 struct Axis { uint32_t addr; const char* name; bool written = false; float last = 0; int writes = 0, kept = 0, lost = 0; bool failed = false; };
+// Run 2026-11-30 12:45: pitch works. Yaw writes were "kept" but the camera did not turn - 0x83B92CC8 is a copy the
+// game writes from the real heading (it sat at -0.785 = -pi/4), not the source. Yaw stays on the stick for now.
 static Axis s_axis[2] = { { kYaw, "yaw" }, { kPitch, "pitch" } };
+static bool s_init = (s_axis[0].failed = true);
 static float Read(uint32_t a) { uint32_t v = LD32(a); float f; memcpy(&f, &v, 4); return f; }
 static void Write(uint32_t a, float f) { uint32_t v; memcpy(&v, &f, 4); ST32(a, v); }
 // returns true when this axis was turned by the mouse (so the stick for it stays at 0)

@@ -861,3 +861,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   pitch clamped to +-1.30) and the right stick gets nothing from the mouse. Each write is checked on the next poll;
   an axis the game overwrites on most polls falls back to the stick (logged). Driving unchanged (hold right button);
   the log shows whether the on-foot values move in a vehicle. F1 checkbox / keybinds.ini RawCamera = 1.
+- Run 2026-11-30 12:45 (raw camera fix 1): PITCH WORKS (user: "look up and down perfectly fine"). Yaw did not turn:
+  writes to 0x83B92CC8 were kept (628 kept / 39 overwritten) but the camera ignored them and the value sat at -0.785
+  (-pi/4) at both reports - it is an output copy, not the source. Per rule 3 (fix failed): no third guess. Yaw put
+  back on the stick (left/right works again as before); pitch stays raw. Options for yaw are in PLAN.md.
