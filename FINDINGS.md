@@ -1014,3 +1014,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   scale the screen pixel for reduced-size targets (surface pitch < 1280), and on the first F9 frame every draw into
   such a target is listed (first 150): surface, size, shaders, primitive, count, blend, depthctl, colour mask,
   stencil, alpha test, and its textures (R = resolved image).
+- Run 2026-11-30 22:16 (effects run 1 of 3): the 320-pitch surface (04000140, 320x256) is NOT an effects buffer - it
+  is where the reflection cube faces are rendered (vs 18186029 / ps 76B811BB etc., resolved to the cube faces);
+  960x960 is the shadow map, 640x384 only gets clears. Lead (1) ruled out. At the fire pixels the full-size probes
+  again showed only scene draws; see-through candidates there: DB37A004 / ps D78BF1F0 (depthctl 1C700263 = depth
+  test on, writes off) - rejected by depth in 3 of 4 presses - and FF1A62BA / ps E3E6F940 (1C700261).
+- Run 2 (diagnostic): on the F9 frame every see-through draw (depth writes off, not opaque blend) into a full-size
+  target gets an occlusion query around the REAL draw; logged with shaders, blend, depthctl, alpha test, textures and
+  the number of samples that survived. Effects drawn with 0 samples = killed by depth / stencil; samples > 0 but
+  nothing visible = blend / alpha / texture problem.
