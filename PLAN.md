@@ -27,9 +27,10 @@ Menu music, cutscene voices, ambience, car radio. Keys: XMA register writes caug
 handled synchronously; kick masks are byte-reversed (stwbrx); output written in 128-sample subframes; context array
 4 MB aligned; FFmpeg XMA2 per 2 KB packet; packet-accurate loops (possible tiny click at loop points).
 
+## Done: hair / eyebrow edges (2026-11-30, 1 of 3 runs) - alpha-to-mask emulated as coverage-fraction blending
+
 ## Backlog (next)
 
-1. Hair / eyebrow edges: alpha-to-coverage instead of a hard alpha test.
 2. Sampler tables: more than 64 different per frame in cutscenes / the city.
 3. Invalid function pointer 0x8241CD70 called from 0x8241C040.
 4. Descriptors: city peaks at ~334k of 450k per frame - share tables between draws.

@@ -770,3 +770,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   and an opaque alpha-to-mask draw blends SRC_ALPHA / INV_SRC_ALPHA (= what averaging 4 samples gives). Logs each
   pixel shader drawn with alpha-to-mask (first 24). Expected: softer hair / eyebrow edges; if no alpha-to-mask lines
   appear, hair uses a plain alpha test and run 2 needs a different approach.
+- Run 2026-11-30 10:55: hair and eyebrows clearly smoother (Player Creation and the spiky-haired character in the
+  first mission). Log: 24 pixel shaders draw with alpha-to-mask, colorcontrol 8700001C / 8700001E (alpha test ON as
+  well - GREATER / GREATER-EQUAL - plus alpha-to-mask, offsets 0x87 = 2,1,0,2 per 2x2 pixel); 22 opaque -> now
+  blended by coverage, 2 keep the game's own blend. Fixed in 1 of the 3 budgeted runs. The alpha test still trims
+  the faintest edge pixels first; the Xbox does the same, so the result should now match it.
