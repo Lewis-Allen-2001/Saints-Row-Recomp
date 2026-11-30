@@ -47,7 +47,8 @@ namespace {
 constexpr UINT kWidth = 1280, kHeight = 720, kFrames = 2;
 constexpr UINT64 kUploadSize = 256ull << 20;               // per frame in flight (cutscenes needed > 96 MB)
 constexpr UINT kDescriptorsPerFrame = 450000;   // 42 per draw: ~10700 draws a frame (the city draws ~5600); 2 frames < the 1M heap limit
-constexpr UINT kTableSize = 42;                            // t0 .. t41
+constexpr UINT kDrawTableSize = 3;                         // per draw: t0 (vertex data), t40 / t41 (constants)
+constexpr UINT kTexTableSize = 32;                         // t1 .. t32 textures, shared by draws with the same textures in a frame
 constexpr UINT kStaticTextureSlots = 32;
 constexpr UINT kSamplerTable = 16;          // samplers per table (s0..s15); each frame gets half the 2048-sampler heap
 constexpr DXGI_FORMAT kColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;   // float / HDR colour targets
@@ -100,7 +101,11 @@ struct State
     ID3D12RootSignature* blitRoot = nullptr;
     ID3D12PipelineState* blitPso = nullptr;
     ID3D12DescriptorHeap* samplerHeap = nullptr; UINT samplerInc = 0;
-    std::unordered_map<uint64_t, UINT> samplerTables[kFrames];   // per frame in flight: hash of the states -> first descriptor
+    std::unordered_map<uint64_t, UINT> texTables[kFrames];      // per frame in flight: textures of a draw -> first descriptor
+    uint64_t texGen = 0;                                        // bumped when a texture view is (re)created
+    struct SamplerSlot { uint64_t key = 0; uint32_t lastFrame = 0; bool used = false; };
+    std::vector<SamplerSlot> samplerSlots;                      // 2048 / 16 = 128 sampler tables, shared by all frames
+    std::unordered_map<uint64_t, UINT> samplerIndex;            // sampler states hash -> slot
     ID3D12DescriptorHeap* srvHeap = nullptr;               // shader visible, kFrames * kDescriptorsPerFrame
     ID3D12DescriptorHeap* cpuSrvHeap = nullptr;            // non-visible: textures + null views
     UINT srvInc = 0, cpuSrvUsed = 0;
@@ -244,16 +249,22 @@ bool Init()
     nv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER; nv.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; nv.Buffer.NumElements = 1; g.nullBuffer = CpuSrv(); g.dev->CreateShaderResourceView(nullptr, &nv, g.nullBuffer);
 
     // root signature: b0 VS floats, b0 PS floats, b1 bool/loop, b2 fetch, b3 system, table t0..t41, 32 static samplers
-    D3D12_ROOT_PARAMETER rp[8] = {};
+    D3D12_ROOT_PARAMETER rp[9] = {};
     for (int i = 0; i < 5; i++) { rp[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; rp[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL; }
     rp[0].Descriptor.ShaderRegister = 0; rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
     rp[1].Descriptor.ShaderRegister = 0; rp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     rp[2].Descriptor.ShaderRegister = 1;
     rp[3].Descriptor.ShaderRegister = 2;
     rp[4].Descriptor.ShaderRegister = 3;
-    D3D12_DESCRIPTOR_RANGE range{}; range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; range.NumDescriptors = kTableSize; range.BaseShaderRegister = 0;
+    // param 5: per draw, t0 + t40..t41 (3 descriptors); param 8: textures t1..t32, one table per distinct texture set
+    D3D12_DESCRIPTOR_RANGE ranges[2] = {};
+    ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; ranges[0].NumDescriptors = 1; ranges[0].BaseShaderRegister = 0; ranges[0].OffsetInDescriptorsFromTableStart = 0;
+    ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; ranges[1].NumDescriptors = 2; ranges[1].BaseShaderRegister = 40; ranges[1].OffsetInDescriptorsFromTableStart = 1;
     rp[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; rp[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-    rp[5].DescriptorTable.NumDescriptorRanges = 1; rp[5].DescriptorTable.pDescriptorRanges = &range;
+    rp[5].DescriptorTable.NumDescriptorRanges = 2; rp[5].DescriptorTable.pDescriptorRanges = ranges;
+    D3D12_DESCRIPTOR_RANGE trange{}; trange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; trange.NumDescriptors = kTexTableSize; trange.BaseShaderRegister = 1;
+    rp[8].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; rp[8].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    rp[8].DescriptorTable.NumDescriptorRanges = 1; rp[8].DescriptorTable.pDescriptorRanges = &trange;
     // s0..s15: a sampler table built from each texture's fetch constant (filters, clamp modes, LOD range);
     // s16..s31 (rarely used): plain linear repeat static samplers
     D3D12_STATIC_SAMPLER_DESC ss[kStaticTextureSlots - kSamplerTable] = {};
@@ -272,7 +283,7 @@ bool Init()
         g.samplerInc = g.dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
     }
     rp[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; rp[6].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL; rp[6].Descriptor.ShaderRegister = 4;   // u4: --trace-shader (SM5: u0-u3 overlap the colour outputs)
-    D3D12_ROOT_SIGNATURE_DESC rs{}; rs.NumParameters = 8; rs.pParameters = rp; rs.NumStaticSamplers = kStaticTextureSlots - kSamplerTable; rs.pStaticSamplers = ss;
+    D3D12_ROOT_SIGNATURE_DESC rs{}; rs.NumParameters = 9; rs.pParameters = rp; rs.NumStaticSamplers = kStaticTextureSlots - kSamplerTable; rs.pStaticSamplers = ss;
     rs.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     ID3DBlob* rsBlob = nullptr; ID3DBlob* rsErr = nullptr;
     if (FAILED(hr = D3D12SerializeRootSignature(&rs, D3D_ROOT_SIGNATURE_VERSION_1, &rsBlob, &rsErr)))
@@ -634,31 +645,46 @@ D3D12_SAMPLER_DESC SamplerFromKey(uint64_t k)
     d.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
     return d;
 }
-// GPU handle of a sampler table (s0..s15) for these states. Each frame in flight owns half of the 2048-sampler heap
-// (64 tables), cleared when the frame's buffers are reused, so tables can't run out across frames.
+// GPU handle of a sampler table (s0..s15) for these states. The 2048-sampler heap holds 128 tables shared by all
+// frames: a table is reused by any later draw with the same states, and a slot is only rewritten once no frame still
+// in flight can be using it (least recently used first).
 D3D12_GPU_DESCRIPTOR_HANDLE SamplerTable(const uint64_t keys[32])
 {
     uint64_t h = 1469598103934665603ull;
     for (UINT i = 0; i < kSamplerTable; i++) { h ^= keys[i]; h *= 1099511628211ull; }
-    auto& cache = g.samplerTables[g.frame];
-    UINT perFrame = 2048 / kFrames / kSamplerTable, frameBase = g.frame * (2048 / kFrames);
-    auto it = cache.find(h);
-    UINT first;
-    if (it != cache.end()) first = it->second;
-    else if (cache.size() < perFrame)
-    {
-        first = frameBase + (UINT)cache.size() * kSamplerTable;
-        D3D12_CPU_DESCRIPTOR_HANDLE c = g.samplerHeap->GetCPUDescriptorHandleForHeapStart(); c.ptr += (SIZE_T)first * g.samplerInc;
-        for (UINT i = 0; i < kSamplerTable; i++) { D3D12_SAMPLER_DESC d = SamplerFromKey(keys[i]); g.dev->CreateSampler(&d, c); c.ptr += g.samplerInc; }
-        cache[h] = first;
-    }
+    const UINT slots = 2048 / kSamplerTable;
+    if (g.samplerSlots.empty()) g.samplerSlots.resize(slots);
+    UINT slot;
+    auto it = g.samplerIndex.find(h);
+    if (it != g.samplerIndex.end()) slot = it->second;
     else
     {
-        static bool s_warned = false;
-        if (!s_warned) { s_warned = true; Log("!! renderer: more than %u different sampler tables in one frame - later ones reuse the first\n", perFrame); }
-        first = frameBase;
+        slot = slots;
+        uint32_t oldest = UINT32_MAX;
+        for (UINT i = 0; i < slots; i++)
+        {
+            auto& e = g.samplerSlots[i];
+            if (!e.used) { slot = i; break; }
+            if (e.lastFrame + kFrames <= g.frameNumber && e.lastFrame < oldest) { oldest = e.lastFrame; slot = i; }
+        }
+        if (slot == slots)
+        {
+            static bool s_warned = false;
+            if (!s_warned) { s_warned = true; Log("!! renderer: more than %u different sampler tables in flight - later ones reuse the first\n", slots); }
+            slot = 0;
+        }
+        else
+        {
+            auto& e = g.samplerSlots[slot];
+            if (e.used) g.samplerIndex.erase(e.key);
+            e.key = h; e.used = true;
+            g.samplerIndex[h] = slot;
+            D3D12_CPU_DESCRIPTOR_HANDLE c = g.samplerHeap->GetCPUDescriptorHandleForHeapStart(); c.ptr += (SIZE_T)slot * kSamplerTable * g.samplerInc;
+            for (UINT i = 0; i < kSamplerTable; i++) { D3D12_SAMPLER_DESC d = SamplerFromKey(keys[i]); g.dev->CreateSampler(&d, c); c.ptr += g.samplerInc; }
+        }
     }
-    D3D12_GPU_DESCRIPTOR_HANDLE gh = g.samplerHeap->GetGPUDescriptorHandleForHeapStart(); gh.ptr += (UINT64)first * g.samplerInc;
+    g.samplerSlots[slot].lastFrame = g.frameNumber;
+    D3D12_GPU_DESCRIPTOR_HANDLE gh = g.samplerHeap->GetGPUDescriptorHandleForHeapStart(); gh.ptr += (UINT64)slot * kSamplerTable * g.samplerInc;
     return gh;
 }
 // Texture for a fetch slot (decoded + uploaded once, then cached).
@@ -781,7 +807,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetTexture(const uint32_t* regs, uint32_t slot, uint
     D3D12_RESOURCE_BARRIER b = Transition(tex.res, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     g.list->ResourceBarrier(1, &b);
     tex.srv = CpuSrv();
-    g.dev->CreateShaderResourceView(tex.res, nullptr, tex.srv);
+    g.dev->CreateShaderResourceView(tex.res, nullptr, tex.srv); g.texGen++;
     tex.lastUsed = g.frameNumber;
     g.textures[key] = tex;
     return tex.srv;
@@ -976,7 +1002,7 @@ void Resolve(const uint32_t* regs)
                                                       nullptr, IID_PPV_ARGS(&r.res))))
             { g.resolved.erase(dest); return; }
             if (!r.srv.ptr) r.srv = CpuSrv();
-            g.dev->CreateShaderResourceView(r.res, nullptr, r.srv);
+            g.dev->CreateShaderResourceView(r.res, nullptr, r.srv); g.texGen++;
             r.w = dw; r.h = dh; r.depth = false; r.fmt = ct->fmt;
         }
         D3D12_RESOURCE_BARRIER b[2] = {
@@ -1035,7 +1061,7 @@ void Resolve(const uint32_t* regs)
                                                           nullptr, IID_PPV_ARGS(&r.res))))
                 { g.resolved.erase(dest); return; }
                 if (!r.srv.ptr) r.srv = CpuSrv();
-                g.dev->CreateShaderResourceView(r.res, nullptr, r.srv);
+                g.dev->CreateShaderResourceView(r.res, nullptr, r.srv); g.texGen++;
                 r.w = dw; r.h = dh; r.depth = true;
             }
             if (dt->scratch && r.res)
@@ -1369,10 +1395,12 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         memcpy(fr.cpu + cSys, sys, sizeof(sys));
     }
 
-    // ---- descriptors: t0 vertex data, t1..t32 textures, t40/t41 constants for relative reads ----
-    if (fr.descUsed + kTableSize > kDescriptorsPerFrame) { Skip(5); return; }
+    // ---- descriptors: per draw t0 vertex data + t40/t41 constants for relative reads; textures t1..t32 in a
+    // separate table shared by every draw of the frame with the same textures (the city repeats a few hundred sets
+    // over ~5600 draws, so this needs a fraction of the old 42 descriptors per draw) ----
+    if (fr.descUsed + kDrawTableSize + kTexTableSize > kDescriptorsPerFrame) { Skip(5); return; }
     UINT base = g.frame * kDescriptorsPerFrame + fr.descUsed;
-    fr.descUsed += kTableSize;
+    fr.descUsed += kDrawTableSize;
     D3D12_CPU_DESCRIPTOR_HANDLE tbl = g.srvHeap->GetCPUDescriptorHandleForHeapStart(); tbl.ptr += (SIZE_T)base * g.srvInc;
     D3D12_GPU_DESCRIPTOR_HANDLE tblGpu = g.srvHeap->GetGPUDescriptorHandleForHeapStart(); tblGpu.ptr += (UINT64)base * g.srvInc;
     auto at = [&](UINT i) { D3D12_CPU_DESCRIPTOR_HANDLE h = tbl; h.ptr += (SIZE_T)i * g.srvInc; return h; };
@@ -1382,11 +1410,12 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         v.Buffer.FirstElement = 0; v.Buffer.NumElements = (UINT)(kUploadSize / 4); v.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
         g.dev->CreateShaderResourceView(fr.upload, &v, at(0));
         v.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; v.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_NONE; v.Buffer.NumElements = 256;
-        v.Buffer.FirstElement = cVs / 16; g.dev->CreateShaderResourceView(fr.upload, &v, at(40));
-        v.Buffer.FirstElement = cPs / 16; g.dev->CreateShaderResourceView(fr.upload, &v, at(41));
+        v.Buffer.FirstElement = cVs / 16; g.dev->CreateShaderResourceView(fr.upload, &v, at(1));   // t40
+        v.Buffer.FirstElement = cPs / 16; g.dev->CreateShaderResourceView(fr.upload, &v, at(2));   // t41
     }
     uint32_t texSign[8] = {};
     uint64_t samplerKeys[32] = {};
+    D3D12_CPU_DESCRIPTOR_HANDLE texSrv[32];
     for (UINT slot = 0; slot < 32; slot++)
     {
         uint32_t used = (vs->info.textureMask | ps->info.textureMask) & (1u << slot);
@@ -1421,7 +1450,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
                     (unsigned long long)vsCode.hash, (unsigned long long)psCode.hash, slot, f[1] & 0x3F, dim, f[0] & 3,
                     (f[2] & 0x1FFF) + 1, ((f[2] >> 13) & 0x1FFF) + 1);
         }
-        g.dev->CopyDescriptorsSimple(1, at(1 + slot), s, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        texSrv[slot] = s;
         if (used)
         {
             // per channel sign (fetch dword 0 bits 2-9), following the swizzle the CPU decode already applied
@@ -1437,6 +1466,23 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         }
     }
     memcpy(fr.cpu + cSys + 64, texSign, sizeof(texSign));                  // xe_tex_sign[2]
+    D3D12_GPU_DESCRIPTOR_HANDLE texGpu;
+    {
+        uint64_t th = 1469598103934665603ull ^ g.texGen;
+        for (UINT i = 0; i < 32; i++) { th ^= (uint64_t)texSrv[i].ptr; th *= 1099511628211ull; }
+        auto& cache = g.texTables[g.frame];
+        UINT first;
+        if (auto it = cache.find(th); it != cache.end()) first = it->second;
+        else
+        {
+            first = g.frame * kDescriptorsPerFrame + fr.descUsed;
+            fr.descUsed += kTexTableSize;
+            D3D12_CPU_DESCRIPTOR_HANDLE c = g.srvHeap->GetCPUDescriptorHandleForHeapStart(); c.ptr += (SIZE_T)first * g.srvInc;
+            for (UINT i = 0; i < 32; i++) { g.dev->CopyDescriptorsSimple(1, c, texSrv[i], D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV); c.ptr += g.srvInc; }
+            cache[th] = first;
+        }
+        texGpu = g.srvHeap->GetGPUDescriptorHandleForHeapStart(); texGpu.ptr += (UINT64)first * g.srvInc;
+    }
     {
         uint32_t tr[4] = { 0, 0, 0, 0 };                                    // xe_trace: pixel x, y, byte offset, enabled
         if (g_traceShader && g_traceShader == psCode.hash && g_pixFrame && g.frameNumber == g_pixFrame && TraceReady() && g.traceDraws.size() < 64)
@@ -1502,7 +1548,6 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     }
     ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, blendCtl, regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt, depthBias, slopeBias);
     if (!pso) { Skip(6); return; }
-    if (g.samplerTables[g.frame].empty()) { uint64_t none[32] = {}; SamplerTable(none); }   // first table of the frame: defaults (the fallback)
     D3D12_GPU_DESCRIPTOR_HANDLE samplers = SamplerTable(samplerKeys);
     ID3D12DescriptorHeap* heaps[] = { g.srvHeap, g.samplerHeap };
     g.list->SetDescriptorHeaps(2, heaps);
@@ -1514,6 +1559,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     g.list->SetGraphicsRootConstantBufferView(3, fr.gpu + cFetch);
     g.list->SetGraphicsRootConstantBufferView(4, fr.gpu + cSys);
     g.list->SetGraphicsRootDescriptorTable(5, tblGpu);
+    g.list->SetGraphicsRootDescriptorTable(8, texGpu);
     if (g.traceBuf) g.list->SetGraphicsRootUnorderedAccessView(6, g.traceBuf->GetGPUVirtualAddress());
     g.list->SetPipelineState(pso);
     g.list->OMSetRenderTargets(1, &ct->rtv, FALSE, &dt->dsv);
@@ -1747,7 +1793,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     }
     if (g.frames[(g.frame + kFrames - 1) % kFrames].descUsed > g.peakDesc) g.peakDesc = g.frames[(g.frame + kFrames - 1) % kFrames].descUsed;
     if (g.frames[(g.frame + kFrames - 1) % kFrames].used > g.peakUpload) g.peakUpload = g.frames[(g.frame + kFrames - 1) % kFrames].used;
-    nf.used = 0; nf.descUsed = 0; nf.vertexCopies.clear(); nf.vertexRanges.clear(); g.samplerTables[g.frame].clear();
+    nf.used = 0; nf.descUsed = 0; nf.vertexCopies.clear(); nf.vertexRanges.clear(); g.texTables[g.frame].clear();
     for (ID3D12Resource* r : nf.tempUploads) r->Release();
     nf.tempUploads.clear();
     nf.alloc->Reset();

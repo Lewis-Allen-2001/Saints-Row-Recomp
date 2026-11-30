@@ -775,3 +775,14 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   well - GREATER / GREATER-EQUAL - plus alpha-to-mask, offsets 0x87 = 2,1,0,2 per 2x2 pixel); 22 opaque -> now
   blended by coverage, 2 keep the game's own blend. Fixed in 1 of the 3 budgeted runs. The alpha test still trims
   the faintest edge pixels first; the Xbox does the same, so the result should now match it.
+
+### 2026-11-30 - capacity: descriptors + sampler tables (budget 3 runs); gun store crash
+- User: entering the gun store marker after the first mission -> black screen, then the game crashes. No log of it
+  yet (the log on the PC is from the 10:55 run), so its cause is NOT known - not assuming it is capacity.
+- Run 1 change (capacity, from reading our own renderer): each draw took 42 descriptors (t0, t1..t32, t40, t41).
+  Now a draw takes 3 (t0, t40, t41) and its 32 textures go in a separate table shared by every draw in the frame
+  with the same textures (texGen bumps whenever a texture view is recreated, so a shared table never points at a
+  replaced texture). Sampler tables: 128 slots shared by all frames, reused by any draw with the same states, a slot
+  rewritten only when no frame in flight uses it (was 64 per frame, overflow logged in cutscenes / city).
+- Expected: "most descriptors" far below the old ~334k in the city; no "more than ... sampler tables" message; and a
+  log of the gun store crash (exception line + last calls) to read.
