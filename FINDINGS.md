@@ -827,3 +827,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   that are exactly 0 on foot and 1 in a vehicle across all 8: 0x82911A84 and 0x8372CDBC (also 83B92A24; and
   838BFF90.. / 83B92A1C are 1 on foot, 0 in a vehicle). Run 2 change: input.cpp follows 0x82911A84 every poll
   (AutoDetect = 1, default); values other than 0/1 leave the layout alone; logs once if 0x8372CDBC disagrees.
+- Run 2026-11-30 12:11 (auto layout): switching on foot / driving works by itself. New: while driving, looking around
+  with the mouse also steers the car. Checked (no run): our pad write puts the mouse only on the right stick (bytes
+  12-15), and the game's documented controls say the right stick only moves the camera in a car - cause not proven.
+- Run 3 change (fix + check): while driving, the mouse looks around only while the right mouse button is held
+  (right click is free in the driving layout; F1 checkbox / DrivingMouseLookHold = 0 turns it off). Logged once a
+  second while driving with the right stick moved: both sticks as sent - shows whether steering input came from us.

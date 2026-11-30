@@ -123,6 +123,7 @@ struct Settings
     bool mouseEnabled = true;
     int toggleKey = VK_CAPITAL;      // switch between the on-foot and driving layouts by hand (when AutoDetect = 0)
     bool autoDetect = true;          // follow the game's own in-vehicle flag
+    bool driveLookHold = true;       // driving: the mouse moves the camera only while the right mouse button is held
 };
 static Settings g_set;
 static std::mutex g_setMutex;        // the F1 window edits g_set from its own thread
@@ -168,8 +169,10 @@ static void SaveBindingsLocked()
                "; F2-F8 F11 F12 Comma Period Slash Semicolon Quote LeftBracket RightBracket Backslash Minus Equals Backquote.\n"
                "; Two layouts: [OnFoot] and [Driving]. AutoDetect = 1 follows the game (in a vehicle or not); with 0, the\n"
                "; enter/exit vehicle key (Y) or ToggleMode switch by hand. Alt releases the mouse, F1 opens the settings window.\n\n"
-               "[General]\nVersion = 2\nAutoDetect = %d\nToggleMode = %s\n\n[Mouse]\nEnabled = %d\nSensitivity = %.2f\nInvertY = %d\n",
-            g_set.autoDetect ? 1 : 0, KeyName(g_set.toggleKey).c_str(), g_set.mouseEnabled ? 1 : 0, g_set.sensitivity, g_set.invertY ? 1 : 0);
+               "[General]\nVersion = 2\nAutoDetect = %d\nToggleMode = %s\n\n[Mouse]\nEnabled = %d\nSensitivity = %.2f\nInvertY = %d\n"
+               "; 1: while driving, the mouse turns the camera only while the right mouse button is held\nDrivingMouseLookHold = %d\n",
+            g_set.autoDetect ? 1 : 0, KeyName(g_set.toggleKey).c_str(), g_set.mouseEnabled ? 1 : 0, g_set.sensitivity, g_set.invertY ? 1 : 0,
+            g_set.driveLookHold ? 1 : 0);
     for (int m = 0; m < 2; m++)
     {
         fprintf(f, "\n[%s]\n", kSections[m]);
@@ -208,6 +211,7 @@ static void LoadBindings()
                 else if (_stricmp(name.c_str(), "Enabled") == 0) g_set.mouseEnabled = atoi(value.c_str()) != 0;
                 else if (_stricmp(name.c_str(), "ToggleMode") == 0) { int k = ParseKey(value); if (k) g_set.toggleKey = k; }
                 else if (_stricmp(name.c_str(), "AutoDetect") == 0) g_set.autoDetect = atoi(value.c_str()) != 0;
+                else if (_stricmp(name.c_str(), "DrivingMouseLookHold") == 0) g_set.driveLookHold = atoi(value.c_str()) != 0;
                 continue;
             }
             if (version < 2) continue;
@@ -299,7 +303,11 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
     auto now = std::chrono::steady_clock::now();
     float dt = std::chrono::duration<float>(now - last).count(); last = now;
     if (dt <= 0.0f || dt > 0.25f) dt = 1.0f / 30.0f;
-    if (g_set.mouseEnabled && IsMouseCaptured())
+    // driving: by default the mouse only looks around while the right button is held (moving the camera while
+    // driving was turning the car - see the log line below)
+    bool mouseLook = g_set.mouseEnabled && IsMouseCaptured();
+    if (mode == MODE_DRIVE && g_set.driveLookHold && !Key(VK_RBUTTON)) mouseLook = false;
+    if (mouseLook)
     {
         float tx = dx / dt, ty = dy / dt;            // counts per second
         float k = std::min(1.0f, dt / 0.015f);
@@ -317,6 +325,17 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
         if (my) g.sThumbRY = my;
     }
     else { vx = vy = 0; }
+    // diagnostics: while driving, what we send for both sticks (once a second while the right stick is moved)
+    if (mode == MODE_DRIVE && (g.sThumbRX || g.sThumbRY))
+    {
+        static auto s_last = std::chrono::steady_clock::time_point{};
+        if (now - s_last > std::chrono::seconds(1))
+        {
+            s_last = now;
+            Log("   input: driving, sticks sent: left %d,%d right %d,%d (left-stick keys %s)\n", g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY,
+                (g.sThumbLX || g.sThumbLY) ? "held" : "not held");
+        }
+    }
     return true;
 }
 
@@ -324,8 +343,8 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
 // A plain Windows window on its own thread: pick a layout, select an action, "Set key" and press any key or mouse
 // button (or roll the wheel). Changes apply at once; "Save" writes keybinds.ini. Mouse sensitivity and invert Y too.
 namespace bindui {
-enum { ID_FOOT = 100, ID_DRIVE, ID_LIST, ID_SET, ID_ADD, ID_CLEAR, ID_DEFAULTS, ID_SENS_DOWN, ID_SENS_UP, ID_INVERT, ID_SAVE, ID_STATUS, ID_SENS };
-static HWND s_wnd = nullptr, s_list = nullptr, s_status = nullptr, s_sens = nullptr, s_invert = nullptr;
+enum { ID_FOOT = 100, ID_DRIVE, ID_LIST, ID_SET, ID_ADD, ID_CLEAR, ID_DEFAULTS, ID_SENS_DOWN, ID_SENS_UP, ID_INVERT, ID_SAVE, ID_STATUS, ID_SENS, ID_DRIVELOOK };
+static HWND s_wnd = nullptr, s_list = nullptr, s_status = nullptr, s_sens = nullptr, s_invert = nullptr, s_driveLook = nullptr;
 static int s_mode = MODE_FOOT, s_capture = 0;          // capture: 0 off, 1 replace, 2 add
 static bool s_was[256];
 
@@ -344,6 +363,7 @@ static void Fill()
     char b[64]; snprintf(b, sizeof b, "Mouse sensitivity: %.2f", g_set.sensitivity);
     SetWindowTextA(s_sens, b);
     SendMessageA(s_invert, BM_SETCHECK, g_set.invertY ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageA(s_driveLook, BM_SETCHECK, g_set.driveLookHold ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 static void Status(const char* t) { SetWindowTextA(s_status, t); }
 static void FinishCapture(int code)
@@ -419,6 +439,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         }
             Fill(); return 0;
         case ID_INVERT: { std::lock_guard<std::mutex> lk(g_setMutex); g_set.invertY = SendMessageA(s_invert, BM_GETCHECK, 0, 0) == BST_CHECKED; } return 0;
+        case ID_DRIVELOOK: { std::lock_guard<std::mutex> lk(g_setMutex); g_set.driveLookHold = SendMessageA(s_driveLook, BM_GETCHECK, 0, 0) == BST_CHECKED; } return 0;
         case ID_SAVE: { std::lock_guard<std::mutex> lk(g_setMutex); SaveBindingsLocked(); } Status("Saved to keybinds.ini."); return 0;
         }
         break;
@@ -436,7 +457,7 @@ static void Thread()
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassA(&wc);
     s_wnd = CreateWindowA("SRKeyBindings", "Saints Row - key bindings and mouse", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE,
-                          CW_USEDEFAULT, CW_USEDEFAULT, 640, 640, nullptr, nullptr, inst, nullptr);
+                          CW_USEDEFAULT, CW_USEDEFAULT, 640, 660, nullptr, nullptr, inst, nullptr);
     HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     auto make = [&](const char* cls, const char* text, DWORD style, int x, int y, int w, int hgt, int id) {
         HWND c = CreateWindowA(cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, hgt, s_wnd, (HMENU)(INT_PTR)id, inst, nullptr);
@@ -455,8 +476,9 @@ static void Thread()
     make("BUTTON", "-", BS_PUSHBUTTON, 186, 492, 32, 26, ID_SENS_DOWN);
     make("BUTTON", "+", BS_PUSHBUTTON, 222, 492, 32, 26, ID_SENS_UP);
     s_invert = make("BUTTON", "Invert mouse Y", BS_AUTOCHECKBOX, 280, 494, 140, 22, ID_INVERT);
+    s_driveLook = make("BUTTON", "Driving: mouse looks around only while right button held", BS_AUTOCHECKBOX, 12, 574, 420, 22, ID_DRIVELOOK);
     make("BUTTON", "Save", BS_DEFPUSHBUTTON, 512, 530, 100, 30, ID_SAVE);
-    s_status = make("STATIC", "Select an action and press Set key (or double-click it). Changes work at once.", 0, 12, 534, 490, 40, ID_STATUS);
+    s_status = make("STATIC", "Select an action and press Set key (or double-click it). Changes work at once.", 0, 12, 530, 490, 40, ID_STATUS);
     Fill();
     MSG m;
     while (GetMessageA(&m, nullptr, 0, 0) > 0)
