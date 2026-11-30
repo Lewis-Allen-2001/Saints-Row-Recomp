@@ -124,7 +124,7 @@ struct Settings
     int toggleKey = VK_CAPITAL;      // switch between the on-foot and driving layouts by hand (when AutoDetect = 0)
     bool autoDetect = true;          // follow the game's own in-vehicle flag
     bool driveLookHold = true;       // driving: the mouse moves the camera only while the right mouse button is held
-    bool rawCamera = true;           // on foot: the mouse turns the camera angles directly instead of acting as a stick
+    bool rawCamera = false;          // experimental, parked 2026-11-30 (yaw wobbles): raw pitch + yaw feedback loop on foot
 };
 static Settings g_set;
 static std::mutex g_setMutex;        // the F1 window edits g_set from its own thread
@@ -172,7 +172,7 @@ static void SaveBindingsLocked()
                "; enter/exit vehicle key (Y) or ToggleMode switch by hand. Alt releases the mouse, F1 opens the settings window.\n\n"
                "[General]\nVersion = 2\nAutoDetect = %d\nToggleMode = %s\n\n[Mouse]\nEnabled = %d\nSensitivity = %.2f\nInvertY = %d\n"
                "; 1: while driving, the mouse turns the camera only while the right mouse button is held\nDrivingMouseLookHold = %d\n"
-               "; 1: on foot, the mouse turns the camera directly (like a PC game) instead of acting as the right stick\nRawCamera = %d\n",
+               "; experimental: 1 = on foot, raw mouse up/down and a yaw feedback loop (left/right still wobbles)\nRawCameraExperimental = %d\n",
             g_set.autoDetect ? 1 : 0, KeyName(g_set.toggleKey).c_str(), g_set.mouseEnabled ? 1 : 0, g_set.sensitivity, g_set.invertY ? 1 : 0,
             g_set.driveLookHold ? 1 : 0, g_set.rawCamera ? 1 : 0);
     for (int m = 0; m < 2; m++)
@@ -214,7 +214,7 @@ static void LoadBindings()
                 else if (_stricmp(name.c_str(), "ToggleMode") == 0) { int k = ParseKey(value); if (k) g_set.toggleKey = k; }
                 else if (_stricmp(name.c_str(), "AutoDetect") == 0) g_set.autoDetect = atoi(value.c_str()) != 0;
                 else if (_stricmp(name.c_str(), "DrivingMouseLookHold") == 0) g_set.driveLookHold = atoi(value.c_str()) != 0;
-                else if (_stricmp(name.c_str(), "RawCamera") == 0) g_set.rawCamera = atoi(value.c_str()) != 0;
+                else if (_stricmp(name.c_str(), "RawCameraExperimental") == 0) g_set.rawCamera = atoi(value.c_str()) != 0;
                 continue;
             }
             if (version < 2) continue;
@@ -619,7 +619,7 @@ static void Thread()
     make("BUTTON", "+", BS_PUSHBUTTON, 222, 492, 32, 26, ID_SENS_UP);
     s_invert = make("BUTTON", "Invert mouse Y", BS_AUTOCHECKBOX, 280, 494, 140, 22, ID_INVERT);
     s_driveLook = make("BUTTON", "Driving: mouse looks around only while right button held", BS_AUTOCHECKBOX, 12, 574, 420, 22, ID_DRIVELOOK);
-    s_rawCam = make("BUTTON", "On foot: mouse turns the camera directly (raw input)", BS_AUTOCHECKBOX, 12, 600, 420, 22, ID_RAWCAM);
+    s_rawCam = make("BUTTON", "Experimental: raw mouse camera on foot (left/right wobbles)", BS_AUTOCHECKBOX, 12, 600, 420, 22, ID_RAWCAM);
     make("BUTTON", "Save", BS_DEFPUSHBUTTON, 512, 530, 100, 30, ID_SAVE);
     s_status = make("STATIC", "Select an action and press Set key (or double-click it). Changes work at once.", 0, 12, 530, 490, 40, ID_STATUS);
     Fill();

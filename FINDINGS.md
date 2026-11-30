@@ -900,3 +900,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   per frame: "fastest turn" 15-61 rad/s readings) feeding the damping, gain too high, and the slow/fast pan kink at
   half stick. Tuning 1: velocity per game frame, damping 120 ms, full stick at 0.6 rad, 0.01 rad dead band,
   fast_pan_input_threshold 0.5 -> 0.05; log counts stick reversals (wobble measure).
+- Run 2026-11-30 14:44 (yaw tuning 1): "still wobbles the same"; 20 stick reversals in 10 s - softer gain did not
+  change it, so the loop gain theory was wrong. Theory (unchecked): with accel/decel instant the camera copies every
+  per-poll jitter of the stick; the 0.75 ramp used to hide it. PARKED by the user (budget 4 runs, used ~10).
+  Default back to the joystick emulation for both axes; everything kept behind RawCameraExperimental = 0 (F1
+  checkbox). The tunables patch only runs when that is on. Next if resumed: one run with a direct mouse-speed ->
+  stick mode (no feedback) vs the loop with a per-frame trace.

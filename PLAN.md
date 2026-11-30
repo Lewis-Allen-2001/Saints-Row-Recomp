@@ -41,3 +41,8 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
 4. Parked: cutscene sleeve flicker (clothing ps 73D0D14B writes black some frames; not a CPU/GPU timing race).
    Next step when resumed: log the textures that shader reads in a good frame vs a bad one.
 5. Right-tile depth clear is a workaround: find why the game's own clear draw does not write depth.
+
+## Parked: raw mouse camera (2026-11-30)
+- Up/down raw works (0x827D98D8). Left/right: real heading not findable (two searches); feedback loop on the copy
+  0x83B92CC8 works only with camera_free.xtbl accel/decel patched, and then wobbles. Off by default
+  (RawCameraExperimental). Resume plan in FINDINGS.md.
