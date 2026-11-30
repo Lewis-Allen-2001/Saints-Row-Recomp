@@ -6,8 +6,7 @@ Last updated 2026-11-30. Detailed history and evidence: FINDINGS.md.
 
 - Boots, menus, Player Creation (both screen halves), intro cutscene, the city: walking, driving, first mission.
 - Keyboard and mouse (keybinds.ini). Compiled-shader cache. 
-- Sound: the game's mixed output plays through XAudio2; XMA decoding (FFmpeg) gives ambience and punch effects.
-  Missing: menu music, cutscene voices (no stereo XMA sound has ever played); what does play is choppy.
+- Sound: music, voices, ambience, car radio (XMA decoded with FFmpeg, played through XAudio2).
 
 ## Working rules (v2 - to stop loops)
 
@@ -23,26 +22,12 @@ Last updated 2026-11-30. Detailed history and evidence: FINDINGS.md.
 7. **Build check:** besides compiling each file, check that every function one file calls in another is not hidden
    inside an anonymous namespace (the F9 link error).
 
-## Current: sound (budget: 5 runs for music + voices, then check in)
+## Done: sound (2026-11-30, 3 of 5 budgeted runs)
+Menu music, cutscene voices, ambience, car radio. Keys: XMA register writes caught through PPC_MM_STORE_U32 and
+handled synchronously; kick masks are byte-reversed (stwbrx); output written in 128-sample subframes; context array
+4 MB aligned; FFmpeg XMA2 per 2 KB packet; packet-accurate loops (possible tiny click at loop points).
 
-Found by reading (no runs used):
-- The game's XMA kick / lock / clear writes are emitted as MMIO stores (PPC_MM_STORE_U32 in sub_8260F0C8,
-  sub_8260F2F0, sub_8260F5B0). The recompiler lets us define that macro, so we can see each write the moment it
-  happens instead of polling every 1 ms.
-- Xenia handles a kick synchronously: the write blocks until the chip has decoded, "so the game sees updated
-  context data". Our 1 ms polling breaks that: the game reads offsets we have not updated yet.
-- Xenia does ONE decode pass per kick (our "stay enabled" change goes the other way), sizes each pass by the
-  context's subframe_decode_count, and merges its write-back so fields the game changed meanwhile survive.
-
-Steps:
-1. **Run 1 (fix + logging):** catch XMA register writes through PPC_MM_STORE_U32 and decode synchronously, one pass
-   per kick; count for every context why each pass stopped (no output buffer / no input / ring full / decoder
-   open failed / packet fed). Expected: sound at least as before; the log says exactly where stereo contexts stop.
-2. **Run 2:** fix the stereo stop reason that run 1 shows. Expected: menu music.
-3. **Run 3:** choppiness - size passes by subframe_decode_count and merge write-backs as Xenia does.
-4. **Runs 4-5:** cutscene voices / loop accuracy, if not already working.
-
-## Backlog (after sound)
+## Backlog (next)
 
 1. Hair / eyebrow edges: alpha-to-coverage instead of a hard alpha test.
 2. Sampler tables: more than 64 different per frame in cutscenes / the city.

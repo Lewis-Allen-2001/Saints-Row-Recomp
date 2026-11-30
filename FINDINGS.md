@@ -758,3 +758,5 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   2. We wrote output in 512-sample frames (2048 bytes stereo = 8 blocks). A 30-block ring never fills exactly, so
      the write offset never met the read offset, "output valid" never dropped, and the game never took the audio.
      The hardware/Xenia work in 128-sample subframes (one 256-byte block per channel). Fix: write in subframes.
+- Run 2026-11-30 10:35: SOUND WORKS - menu music, cutscene voice lines, ambience and the car radio all play
+  correctly (user: "perfect"). Sound took 3 of the 5 budgeted runs under plan v2.
