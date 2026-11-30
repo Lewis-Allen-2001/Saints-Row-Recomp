@@ -52,6 +52,8 @@ struct Context
     int rate = 0, channels = 0;
     std::vector<int16_t> pending;                       // decoded, not yet written (host order, interleaved)
     uint64_t kicks = 0, framesOut = 0, packetsFed = 0, noOutput = 0, loops = 0;
+    uint64_t decoderFail = 0, ringFull = 0, noInput = 0, passes = 0;
+    bool stereo = false;
 #ifdef SR_HAVE_FFMPEG
     AVCodecContext* av = nullptr;
     AVPacket* pkt = nullptr;
@@ -126,7 +128,7 @@ bool OpenDecoder(Context& c, int id, int rate, int channels)
     c.av->extradata = (uint8_t*)av_mallocz(34 + AV_INPUT_BUFFER_PADDING_SIZE);
     c.av->extradata_size = 34;
     c.av->extradata[0] = 1;
-    if (avcodec_open2(c.av, codec, nullptr) < 0) { if (g_errors++ < 5) Log("!! XMA: context %d: decoder would not open\n", id); FreeDecoder(c); return false; }
+    if (int e = avcodec_open2(c.av, codec, nullptr); e < 0) { if (g_errors++ < 30) Log("!! XMA: context %d: decoder would not open for %d Hz, %d channels (error %d)\n", id, rate, channels, e); FreeDecoder(c); return false; }
     c.rate = rate; c.channels = channels; c.flushed = true;
     return true;
 }
@@ -160,8 +162,9 @@ void Work(int id)
     Data x; x.Load(addr);
     if (!x.OutValid() || !x.OutBlocks()) { c.noOutput++; return; }
     int channels = x.Stereo() ? 2 : 1;
+    c.passes++; c.stereo = channels == 2;
 #ifdef SR_HAVE_FFMPEG
-    if (!OpenDecoder(c, id, kRates[x.RateIndex()], channels)) return;
+    if (!OpenDecoder(c, id, kRates[x.RateIndex()], channels)) { c.decoderFail++; return; }
 #endif
     const uint32_t cap = x.OutBlocks() * kBlockBytes, frameBytes = kFrameSamples * 2 * channels;
     uint32_t w = x.OutWrite() * kBlockBytes, r = x.OutRead() * kBlockBytes;
@@ -185,7 +188,7 @@ void Work(int id)
             if (c.framesOut == 1) Log(">> XMA: context %d produced its first sound (%d Hz, %s)\n", id, kRates[x.RateIndex()], channels == 2 ? "stereo" : "mono");
             continue;
         }
-        if (space < frameBytes) break;
+        if (space < frameBytes) { c.ringFull++; break; }
         // need more samples: feed the next packet of the current input buffer
         int b = x.Current();
         if (!x.InputValid(b)) { if (x.InputValid(b ^ 1)) { x.SetCurrent(b ^ 1); x.SetReadOffset(kHeaderBits); continue; } }
@@ -203,6 +206,7 @@ void Work(int id)
                 continue;
             }
 #endif
+            c.noInput++;
             break;
         }
         uint32_t packets = x.PacketCount(b), idx = x.ReadOffset() / kPacketBits;
@@ -277,8 +281,7 @@ void XmaThread()
             }
         }
         for (int id = 0; id < kContexts; id++)
-            if (g_ctx[id].used && g_ctx[id].enabled) Work(id);   // stays on until the game locks it (hardware keeps
-                                                                   // decoding as the game frees output space)
+            if (g_ctx[id].used && g_ctx[id].enabled) { g_ctx[id].enabled = false; Work(id); }   // one pass per kick
         // diagnostics: every 10 s, the non-zero decoder registers and the contexts in use (what the game wrote)
         static int s_tick = 0, s_dumps = 0;
         if (++s_tick % 10000 == 0 && s_dumps++ < 18)
@@ -295,12 +298,14 @@ void XmaThread()
             for (int id = 0; id < kContexts; id++)
                 if (g_ctx[id].used && g_ctx[id].kicks) (g_ctx[id].framesOut ? sounding : silent)++;
             Log("-- XMA: %d kicked contexts in use produce sound, %d kicked ones have not yet\n", sounding, silent);
-            for (int id = 0; id < kContexts && shown < 8; id++)
+            for (int id = 0; id < kContexts && shown < 12; id++)
             {
-                if (!g_ctx[id].used || !g_ctx[id].kicks || g_ctx[id].framesOut) continue;   // the silent ones
+                if (!g_ctx[id].used || !g_ctx[id].kicks || (g_ctx[id].framesOut && !g_ctx[id].stereo)) continue;   // silent or stereo
                 shown++;
-                char b[400]; int o = snprintf(b, sizeof b, "--   XMA context %d (kicks %llu, no output buffer %llu, packets fed %llu, frames out %llu):", id,
-                                              (unsigned long long)g_ctx[id].kicks, (unsigned long long)g_ctx[id].noOutput,
+                char b[600]; int o = snprintf(b, sizeof b, "--   XMA context %d %s: kicks %llu passes %llu | stopped: no output buffer %llu, decoder failed %llu, ring full %llu, no input %llu | packets fed %llu, frames out %llu |", id,
+                                              g_ctx[id].stereo ? "stereo" : "mono", (unsigned long long)g_ctx[id].kicks, (unsigned long long)g_ctx[id].passes,
+                                              (unsigned long long)g_ctx[id].noOutput, (unsigned long long)g_ctx[id].decoderFail,
+                                              (unsigned long long)g_ctx[id].ringFull, (unsigned long long)g_ctx[id].noInput,
                                               (unsigned long long)g_ctx[id].packetsFed, (unsigned long long)g_ctx[id].framesOut);
                 for (int k = 0; k < 10; k++) o += snprintf(b + o, sizeof b - o, " %08X", LD32(g_array + id * 64 + k * 4));
                 Log("%s\n", b);
@@ -309,6 +314,45 @@ void XmaThread()
     }
 }
 } // namespace
+
+// A write to an XMA register, seen the moment the game makes it (through PPC_MM_STORE_U32). Like the hardware (and
+// Xenia), a kick is finished before the game's next instruction: the game reads the updated context right after.
+static void XmaRegisterWrite(uint32_t reg, uint32_t value)
+{
+    if (!value || !g_array) return;
+    std::lock_guard<std::mutex> lk(g_xmaMutex);
+    if (reg >= kRegKick && reg < kRegKick + kContexts / 32)
+    {
+        for (uint32_t v = value; v; v &= v - 1)
+        {
+            int id = (reg - kRegKick) * 32 + __builtin_ctz(v);
+            if (g_ctx[id].kicks++ == 0) Log("   XMA: context %d kicked for the first time\n", id);
+            if (g_ctx[id].used) Work(id);
+        }
+        ST32(RegAddr(reg), 0);
+    }
+    else if (reg >= kRegLock && reg < kRegLock + kContexts / 32)
+    {
+        for (uint32_t v = value; v; v &= v - 1) g_ctx[(reg - kRegLock) * 32 + __builtin_ctz(v)].enabled = false;
+        ST32(RegAddr(reg), 0);
+    }
+    else if (reg >= kRegClear && reg < kRegClear + kContexts / 32)
+    {
+        for (uint32_t v = value; v; v &= v - 1) ClearContext((reg - kRegClear) * 32 + __builtin_ctz(v));
+        ST32(RegAddr(reg), 0);
+    }
+}
+
+void GuestMmioStore32(uint8_t* base, uint32_t addr, uint32_t value)
+{
+    *(uint32_t*)(base + addr) = value;                        // as PPC_STORE_U32 (value already big-endian)
+    static std::atomic<uint32_t> s_seen{0};
+    if (addr >= kRegs && addr < kRegs + 0x10000)
+    {
+        if (s_seen++ == 0) Log("   XMA: register writes are now seen directly (first: %08X = %08X)\n", addr, __builtin_bswap32(value));
+        XmaRegisterWrite((addr - kRegs) / 4, __builtin_bswap32(value));
+    }
+}
 
 IMPL(XMACreateContext)   // (u32* contextOut) -> 0
 {

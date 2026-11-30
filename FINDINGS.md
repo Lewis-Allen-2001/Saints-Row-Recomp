@@ -735,3 +735,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   2 channels (avcodec_open2 result / FFmpeg XMA2 stereo setup with the 34-byte extradata - log it unconditionally),
   the output-space test for stereo (frame = 2048 bytes), and the input-buffer / current_buffer bits for this context.
   Choppiness of the mono sounds: next check the output ring accounting against the game's read offset.
+
+### 2026-11-30 - sound, plan v2 run 1
+- Reading (no runs): the game's XMA register writes are recompiled as PPC_MM_STORE_U32 (sub_8260F0C8 / 8260F2F0 /
+  8260F5B0), a macro we may define. Xenia completes a kick before the writing instruction returns and does one
+  decode pass per kick; our 1 ms polling let the game read stale context data, and "stay enabled" was not Xenia.
+- Change: ppc_overrides.h routes PPC_MM_STORE_U32 to GuestMmioStore32 (plain store + XMA register handling at once);
+  one pass per kick; polling kept only as a fallback. Per context: passes and why each stopped (no output buffer /
+  decoder failed / ring full / no input), packets fed, frames out; decoder-open failures logged with the error.
+- Expected: "register writes are now seen directly" in the log; sound at least as before; the 10 s dumps show where
+  the stereo contexts stop. (Changing ppc_overrides.h rebuilds all the recompiled code once: long build.)

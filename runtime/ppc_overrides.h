@@ -17,3 +17,8 @@ uint64_t GuestTimeBase();
 
 // Called by a switch statement whose value is outside its jump table (the game would crash here).
 void GuestBadSwitch(uint32_t address, uint64_t value);
+
+// MMIO stores (stores the recompiler marked as going to hardware registers): plain store as before, plus the XMA
+// audio decoder sees its register writes (kick / lock / clear) the moment they happen, as on the real chip.
+void GuestMmioStore32(uint8_t* base, uint32_t addr, uint32_t value);
+#define PPC_MM_STORE_U32(x, y) GuestMmioStore32(base, (uint32_t)(x), (uint32_t)(y))
