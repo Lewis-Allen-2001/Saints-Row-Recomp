@@ -861,6 +861,11 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetCubeTexture(const uint32_t* regs, uint32_t slot, 
     uint32_t phys = t.address & 0x1FFFF000u;
     static std::set<uint32_t> s_logged;
     bool first = s_logged.insert(phys).second && s_logged.size() < 64;
+    if (t.width != t.height)
+    {   // D3D12 cube faces must be square (seen: 05B23000 768x128 DXT1 in the intro) - keep it black rather than invalid
+        if (first) Log("   renderer: cube map %08X %ux%u format %u is not square - left black\n", phys, t.width, t.height, t.format);
+        return g.nullSrvCube;
+    }
 
     auto f0 = g.resolved.find(phys);
     if (f0 != g.resolved.end() && f0->second.res && !f0->second.depth)

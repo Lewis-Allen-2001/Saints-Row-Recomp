@@ -983,3 +983,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   resolved image, the 6 resolved faces are copied on the GPU into a cube (rebuilt when any face's write counter
   changes); otherwise faces are decoded from guest memory once (B8G8R8A8). Base level only. 3D textures still null
   but each distinct one is logged. Log: "renderer: cube map ... faces found" per cube (first 64).
+- Run 2026-11-30 21:49 (cube maps): works. User: "Julius's coat has more shine", otherwise little change (reflections
+  are subtle in SR1). Cube maps seen: 0F8B0000 128x128 and 0F7F0000 256x256 (resolved, all 6 faces), 0F8E0000
+  448x448 (resolved round-robin, 2 faces a frame - complete after 3 frames), 05B23000 768x128 DXT1 from disk (not
+  square - now left black instead of an invalid D3D12 cube; meaning unknown). No 3D textures used at all -> 3D
+  support not needed. Done (1 of 2 runs).

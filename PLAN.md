@@ -55,6 +55,6 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
 - Whole-scene lighting changes for single frames in cutscenes (sleeves were one case). Ruled out: CPU/GPU timing,
   stale / missing resolved images, missing / skipped draws. Open: per-draw constants or texture contents.
 ## Next candidates
-- Cube / 3D textures (null today; the game renders a reflection cube map every frame).
+- ~~Cube / 3D textures~~ Done 2026-11-30 (cube maps; the game uses no 3D textures).
 - Explosion / fire effects missing (user, intro cutscene car explosion).
 - Frame rate above 30 / micro-stutters.
