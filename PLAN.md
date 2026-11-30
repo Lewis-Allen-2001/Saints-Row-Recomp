@@ -33,10 +33,10 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
 ## Done: freezes (2026-11-30, 1 of 2 runs) - background shader compiles, pipeline cache on disk
 
 ## Backlog (next)
-- Frame rate: ~29 fps (the console runs at 30). Option: unlock / raise it, and find the micro-stutters.
 
-3. Invalid function pointer 0x8241CD70 called from 0x8241C040.
-5. Controls: smoother mouse look; check the key layout against the game's actions.
-6. Parked: cutscene sleeve flicker (clothing ps 73D0D14B writes black some frames; not a CPU/GPU timing race).
+1. Frame rate: ~29 fps (the console runs at 30). Option: unlock / raise it; find the micro-stutters.
+2. Invalid function pointer 0x8241CD70 called from 0x8241C040.
+3. Controls: smoother mouse look; check the key layout against the game's actions.
+4. Parked: cutscene sleeve flicker (clothing ps 73D0D14B writes black some frames; not a CPU/GPU timing race).
    Next step when resumed: log the textures that shader reads in a good frame vs a bad one.
-8. Right-tile depth clear is a workaround: find why the game's own clear draw does not write depth.
+5. Right-tile depth clear is a workaround: find why the game's own clear draw does not write depth.
