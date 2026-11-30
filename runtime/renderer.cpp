@@ -46,7 +46,9 @@ std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with t
 uint32_t g_dumpFrame = 0;
 uint32_t g_pixFrames = 1;
 bool g_depthClearWorkaround = false;
-static int g_logNextDraws = 0;         // diagnostics: the depth target of the draws after a logged clear rect   // --depth-clear-workaround: the 2026-11-27 extra ClearDepthStencilView after clear rects   // --pixel-frames N: pixel-log N consecutive frames (colour/depth only)
+static int g_logNextDraws = 0;
+static uint32_t g_tiledFrame = 0xFFFFFFFF;    // last frame in which a draw had a non-zero window offset (tiled rendering)
+static int g_tiledClearLogs = 0;         // diagnostics: the depth target of the draws after a logged clear rect   // --depth-clear-workaround: the 2026-11-27 extra ClearDepthStencilView after clear rects   // --pixel-frames N: pixel-log N consecutive frames (colour/depth only)
 uint32_t g_pixFrame = 0; int g_pixX = 0, g_pixY = 0, g_pixX2 = -1, g_pixY2 = -1;   // second pixel optional   // --pixel-log FRAME,X,Y: every draw's effect on one screen pixel   // --dump-draws N: log every draw / resolve of frame N (diagnostics)
 
 bool g_asyncShaders = true;   // --sync-shaders turns background shader compiling off (main.cpp)
@@ -1742,6 +1744,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         }
     }
     g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
+    { int wx = 0, wy = 0; WindowOffset(regs, wx, wy); if (wx || wy) g_tiledFrame = g.frameNumber; }
     if (g_logNextDraws > 0 && !rect)
     {
         g_logNextDraws--;
@@ -1757,6 +1760,40 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     if (rect && ((regs[0x2200] >> 1) & 1) && ((regs[0x2200] >> 2) & 1) && ((regs[0x2200] >> 4) & 7) == 7 && vsCode.hash == 0x1443297898A19A6Dull)
     {
         static int s_diag = 0;
+        bool tiled = g_tiledFrame + 1 >= g.frameNumber && g_tiledFrame != 0xFFFFFFFF && g.frameNumber > 300;
+        if (tiled && g_tiledClearLogs < 16)
+        {   // diagnostic run 2: the clear rects of tiled frames - where the rectangle's corners land vs its scissor
+            g_tiledClearLogs++;
+            g_logNextDraws = 2;
+            uint32_t f0 = regs[0x4800], f1 = regs[0x4801], vte = regs[0x2206];
+            float v[3][3] = {};
+            if ((f0 & 3) == 3)
+            {
+                const uint8_t* vp = GPtr(PhysAddr(f0 & 0x1FFFFFFCu));
+                for (int i = 0; i < 3; i++) for (int k = 0; k < 3; k++)
+                {
+                    uint32_t u; memcpy(&u, vp + 4 * (7 * i + k), 4); uint32_t e = f1 & 3;
+                    if (e == 1) u = ((u & 0x00FF00FFu) << 8) | ((u >> 8) & 0x00FF00FFu); else if (e == 2) u = _byteswap_ulong(u); else if (e == 3) u = (u << 16) | (u >> 16);
+                    memcpy(&v[i][k], &u, 4);
+                }
+            }
+            int wx = 0, wy = 0, sx0, sy0, sx1, sy1; WindowOffset(regs, wx, wy); Scissor(regs, sx0, sy0, sx1, sy1);
+            bool vtxWin = (regs[0x2205] >> 16) & 1;
+            float xs = (vte & 1) ? RegF(regs, 0x210F) : 1.0f, xo = (vte & 2) ? RegF(regs, 0x2110) : 0.0f;
+            float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+            float ys = (vte & 4) ? RegF(regs, 0x2111) : 1.0f, yo = (vte & 8) ? RegF(regs, 0x2112) : 0.0f;
+            for (int i = 0; i < 3; i++)
+            {
+                float x = v[i][0] * xs + xo + (vtxWin ? wx : 0), y = v[i][1] * ys + yo + (vtxWin ? wy : 0);
+                minx = std::min(minx, x); maxx = std::max(maxx, x); miny = std::min(miny, y); maxy = std::max(maxy, y);
+            }
+            bool overlap = maxx > sx0 && minx < sx1 && maxy > sy0 && miny < sy1;
+            Log(">> renderer: TILED clear rect (frame %u, draw %llu): mode %u mask %X depthctl %08X window %d,%d (vertex window offset %s, scissor TL bit31 %u) "
+                "scissor %d,%d-%d,%d | vte %08X verts (%g,%g,%g) (%g,%g,%g) (%g,%g,%g) -> rect %g,%g-%g,%g %s | depth target %p %ux%u\n",
+                g.frameNumber, (unsigned long long)g.draws, mode, colorMask, regs[0x2200], wx, wy, vtxWin ? "on" : "OFF", regs[0x2081] >> 31,
+                sx0, sy0, sx1, sy1, vte, v[0][0], v[0][1], v[0][2], v[1][0], v[1][1], v[1][2], v[2][0], v[2][1], v[2][2],
+                minx, miny, maxx, maxy, overlap ? "inside scissor" : "OUTSIDE THE SCISSOR - draws nothing", (void*)dt, dt->w, dt->h);
+        }
         if (s_diag < 12)
         {
             g_logNextDraws = 3;   // diagnostics (2026-11-30): everything that decides whether this rectangle can write depth

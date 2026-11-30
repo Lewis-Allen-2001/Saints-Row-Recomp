@@ -924,3 +924,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   computed and any collision is logged ("OLD PIPELINE KEY COLLISION"); the workaround is OFF by default
   (--depth-clear-workaround brings it back); each clear rect (first 12) logs mode, masks, alpha test, colour /
   depth target pointers + sizes, window, scissor, pso; the 3 draws after it log their depth target.
+- Run 2026-11-30 15:09 (diagnostic 1): right half broken again with the workaround off (screenshot: sky / black
+  where the far buildings and ground should be, from screen x ~800). NO old-key collisions logged -> the pipeline
+  key theory was wrong (the exact keys stay - they are correct anyway). The 12 logged clear rects were all loading-
+  screen frames (untiled, window 0,0), so they say nothing about the tile clear.
+- Diagnostic 2: in tiled frames (a draw with non-zero window offset this or last frame, after frame 300) the first 16
+  clear rects log their corners mapped to our target (VTE scale/offset, + window offset only if vtx_window_offset_
+  enable) against their scissor (which always gets the window offset). Theory to check: the corners land outside the
+  scissor, so the rect draws nothing, while the workaround clears the scissor itself and so works. Workaround is ON
+  again by default for this run (--no-depth-clear-workaround to test without).
