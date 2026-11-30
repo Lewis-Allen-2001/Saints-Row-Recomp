@@ -35,7 +35,7 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
 ## Backlog (next)
 
 1. Frame rate: ~29 fps (the console runs at 30). Option: unlock / raise it; find the micro-stutters.
-2. Invalid function pointer 0x8241CD70 called from 0x8241C040.
+2. ~~Invalid function pointer 0x8241CD70 called from 0x8241C040.~~ Fixed 2026-11-30 (missed switch case; two more found and fixed).
 3. Controls: layouts + F1 window done (run 1). Now: automatic on-foot / driving detection (budget 3, F10 memory
    search), then raw mouse camera (estimate 4 runs - check in before starting).
 4. Parked: cutscene sleeve flicker (clothing ps 73D0D14B writes black some frames; not a CPU/GPU timing race).

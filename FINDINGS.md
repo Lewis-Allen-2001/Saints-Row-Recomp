@@ -906,3 +906,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   Default back to the joystick emulation for both axes; everything kept behind RawCameraExperimental = 0 (F1
   checkbox). The tunables patch only runs when that is on. Next if resumed: one run with a direct mouse-speed ->
   stick mode (no feedback) vs the loop with a per-frame trace.
+- Invalid function pointer 0x8241CD70 (from 0x8241C040) - SOLVED by reading the code, no runs. sub_8241BE28 calls
+  sub_8241CD40(r3 = &out1, r4 = &out2, r5 = 0), a tail-jump switch: lwzx from the table at 0x8241CD58, mtctr, bctr.
+  The 6-entry table is followed by case 0's code (store 4 to *r3, 5 to *r4, return); XenonRecomp took table + code
+  as one bogus function sub_8241CD58, so 0x8241CD70 had no entry and every call was skipped. The caller then used
+  the never-written stack slot 84(r1) as an index for "stwx r24" - a stray memory write on every call (possible
+  source of random corruption). Scanning all 79 bctr tables in ppc/ found two more of the same shape (not yet seen
+  in logs): 0x8257AE90 (table 0x8257AE28, returns 405) and 0x823FD698 (table 0x823FD680, returns 0x82831C18).
+  Fix: main.cpp registers hand-written versions of the three cases in the function table at start-up (skipped if
+  a regenerated ppc/ already has them). The proper long-term fix is listing them in recomp/functions_fix.toml.

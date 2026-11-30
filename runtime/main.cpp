@@ -298,6 +298,26 @@ void GuestIndirectCall(PPCContext& ctx, uint8_t* base, uint32_t target)
     ctx.r3.u64 = 0;
 }
 
+// Switch "functions" the recompiler missed: a few tail-jump tables (lwzx from a table, mtctr, bctr) sit right after
+// their function, and the first case's code follows the table. The recompiler took table + code as one bogus
+// function starting at the table, so the first case address had no entry and the call was skipped (logged as
+// "invalid function pointer"). Found by scanning all bctr tables in ppc/ (2026-11-30); the case code is tiny.
+static void Case_8241CD70(PPCContext& ctx, uint8_t* base)   // table 0x8241CD58 (from sub_8241CD40), case 0
+{
+    PPC_STORE_U32(ctx.r3.u32 + 0, 4);    // li r11,4 / li r10,5 / stw r11,0(r3) / stw r10,0(r4) / blr
+    PPC_STORE_U32(ctx.r4.u32 + 0, 5);
+    ctx.r11.s64 = 4; ctx.r10.s64 = 5;
+}
+static void Case_8257AE90(PPCContext& ctx, uint8_t*)        // table 0x8257AE28 (from sub_8257AE10)
+{
+    ctx.r3.s64 = 405;                    // li r3,405 / blr
+}
+static void Case_823FD698(PPCContext& ctx, uint8_t*)        // table 0x823FD680 (from sub_823FD668)
+{
+    ctx.r11.s64 = (int32_t)0x82830000;   // lis r11,-32125 / addi r3,r11,7192 / blr
+    ctx.r3.s64 = (int32_t)0x82831C18;
+}
+
 static void FillFunctionTable()
 {
     size_t n = 0;
@@ -305,6 +325,14 @@ static void FillFunctionTable()
     {
         PPC_LOOKUP_FUNC(g_base, m->guest) = m->host;
         g_hostToGuest.push_back({ (uintptr_t)m->host, (uint32_t)m->guest });
+    }
+    const struct { uint32_t guest; PPCFunc* host; } missed[] = {
+        { 0x8241CD70, Case_8241CD70 }, { 0x8257AE90, Case_8257AE90 }, { 0x823FD698, Case_823FD698 } };
+    for (auto& m : missed)
+    {
+        if (PPC_LOOKUP_FUNC(g_base, m.guest)) continue;   // a regenerated ppc/ may have it already
+        PPC_LOOKUP_FUNC(g_base, m.guest) = m.host;
+        g_hostToGuest.push_back({ (uintptr_t)m.host, m.guest });
     }
     std::sort(g_hostToGuest.begin(), g_hostToGuest.end());
     Log("function table: %zu functions\n", n);
