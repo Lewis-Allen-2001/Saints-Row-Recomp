@@ -1001,3 +1001,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Diagnostic 2 (last): F9 over the place the fire should be. The F9 pixel log already lists every draw that COVERS
   the pixel (depth/stencil off) and whether the real depth/stencil test rejects it, plus the draws that changed the
   colour - an effect draw that covers but never changes the colour shows its blend / depth state.
+- Run 2026-11-30 22:06 (effects diagnostic 2): 4 F9 presses during the fire / explosion. No other point-list shader
+  pair appeared (points = occlusion queries only). At each fire pixel the draws that cover it but change nothing are
+  the same scene groups every time: depth-rejected world draws (depthctl 00708767), a stencil-EQUAL-0 group with
+  depth off (ECD7C7F2 / 8B4293E1 / 32E1EE5B / 408DD27B, depthctl 1C700261 - correctly rejected where geometry wrote
+  stencil) and a few that pass with ps 78C752EB. No unexplained draw identified -> cause NOT found; PARKED as agreed.
+  Leads if resumed: (1) a small 320-pitch surface (04000140) is rendered and resolved to 0FD2C000 three times a frame
+  and sampled 3 times, then composited onto the scene (ps 656E8E5A) - looks like a reduced-resolution effects /
+  particle buffer; the F9 pixel log maps screen pixels to full-size targets, so draws into that buffer were never
+  examined. (2) the probe list does not show blend state - add it, and look for additive-blended draws.
