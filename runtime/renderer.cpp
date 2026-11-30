@@ -829,6 +829,11 @@ D3D12_GPU_DESCRIPTOR_HANDLE SamplerTable(const uint64_t keys[32])
 static int g_resStatFrames = 0;
 struct ResStat { uint32_t addr; char kind; uint32_t n; };   // kind: W written, S sampled (fresh), O sampled OLD, I inside miss
 static std::vector<ResStat> g_resStats;
+// Diagnostic 2 (same 40 frames): which (vertex, pixel shader) pairs were drawn how often this frame, and the skip
+// reasons - logged as the change from the previous frame, so a one-frame flicker shows as a draw that is missing,
+// extra or skipped in exactly that frame.
+static std::map<std::pair<uint64_t, uint64_t>, uint32_t> g_drawCounts, g_drawCountsPrev;
+static uint32_t g_skipPrev[8] = {};
 static void ResStatAdd(uint32_t addr, char kind)
 {
     if (g_resStatFrames <= 0) return;
@@ -1800,6 +1805,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     }
     g.list->DrawIndexedInstanced((UINT)idx.size(), 1, 0, 0, 0);
     { int wx = 0, wy = 0; WindowOffset(regs, wx, wy); if (wx || wy) g_tiledFrame = g.frameNumber; }
+    if (g_resStatFrames > 0) g_drawCounts[{ vsCode.hash, psCode.hash }]++;
     if (g_logNextDraws > 0 && !rect)
     {
         g_logNextDraws--;
@@ -2025,6 +2031,19 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         std::sort(g_resStats.begin(), g_resStats.end(), [](const ResStat& a, const ResStat& c) { return a.addr != c.addr ? a.addr < c.addr : a.kind < c.kind; });
         for (auto& r : g_resStats) { snprintf(b, sizeof b, " %08X%c%u", r.addr, r.kind, r.n); line += b; }
         Log(">> resolves frame %u:%s\n", g.frameNumber, line.c_str());
+        {
+            std::string diff; char d[96]; int shown = 0, changed = 0; uint64_t total = 0;
+            for (auto& kv : g_drawCounts) total += kv.second;
+            auto note = [&](const std::pair<uint64_t, uint64_t>& k, uint32_t was, uint32_t now) {
+                changed++;
+                if (shown++ < 16) { snprintf(d, sizeof d, " %08X/%08X:%u->%u", (uint32_t)(k.first >> 32), (uint32_t)(k.second >> 32), was, now); diff += d; } };
+            for (auto& kv : g_drawCounts) { auto it = g_drawCountsPrev.find(kv.first); uint32_t was = it == g_drawCountsPrev.end() ? 0 : it->second; if (was != kv.second) note(kv.first, was, kv.second); }
+            for (auto& kv : g_drawCountsPrev) if (!g_drawCounts.count(kv.first)) note(kv.first, kv.second, 0);
+            std::string sk;
+            for (int r = 1; r < 8; r++) { uint32_t n = g.skipReasons[r] - g_skipPrev[r]; g_skipPrev[r] = g.skipReasons[r]; if (n) { snprintf(d, sizeof d, " skip%d:%u", r, n); sk += d; } }
+            Log(">> draws frame %u: %llu drawn, %d shader pairs changed%s |%s\n", g.frameNumber, (unsigned long long)total, changed, sk.c_str(), diff.c_str());
+            g_drawCountsPrev.swap(g_drawCounts); g_drawCounts.clear();
+        }
         g_resStats.clear();
         g_resStatFrames--;
     }

@@ -957,3 +957,12 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   resolved image written (W colour / D depth), sampled after this frame's copy (S) or BEFORE it (O = last frame's
   image), and textures pointing inside a resolved image (I = read from guest memory). F9 works even with the mouse
   captured (uses the window centre) and logs "F9 pressed".
+- Run 2026-11-30 15:57 (diagnostic 1, 14 F9 presses, 560 frames of resolve stats, video of the same run): NO frame
+  ever sampled a stale (O) resolved image or missed one (I). Video flickers at title frame ~4368 fall inside the
+  logged burst 4373-4412, whose resolve pattern is identical every frame -> the resolved-image theory is RULED OUT.
+  Side findings: (1) 6 resolves at 0F8B0000..0F8D8000 (32 KB apart = 6 cube faces) every 12 frames, never sampled
+  as 2D - GetTexture returns a null (black) texture for ALL cube and 3D textures ("not yet"), so reflections / any
+  cube-map lighting are missing entirely (constant, not the flicker; user also notes the car fire / explosion has no
+  effects - separate). (2) shot changes switch the shadow setup (112FA000 depth copy 1 -> 2 per frame).
+- Diagnostic 2 (last): same F9 bursts also log per frame the number of draws per (vs, ps) pair as the change from the
+  previous frame, plus skip reasons per frame. A flicker frame should show a lighting draw missing / extra / skipped.
