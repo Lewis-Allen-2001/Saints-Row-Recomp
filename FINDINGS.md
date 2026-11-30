@@ -1041,3 +1041,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Run 4 (user's final run, diagnostic): each census draw also gets a coverage query (same draw, depth / stencil and
   colour writes off) before the real one: "covers N, drawn M". covers > 0 and drawn 0 = killed by depth / stencil;
   covers 0 = it lands outside the target (position / window offset / culling problem).
+- Run 2026-11-30 22:59 (effects run 4, coverage census): the additive fire / glow candidates COVER NOTHING even with
+  depth / stencil off: 4B3528FF / ps 3E4E7BBD and / 7CB64DA9 (cover 0 in all 14 draws), 3C982A2B / 048BD108 (16
+  pixels over 55 draws), 18186029 / 76B811BB in the cube-face target (cover 0 in 583 draws), 790BE3AD, 132ADDE0.
+  So NOT depth: they are culled or land outside the target (the coverage pass keeps the draw's cull mode, so culling
+  is not excluded). Many other draws cover pixels but are fully depth-rejected (normal for hidden objects, e.g.
+  5C35E75C / A9564BE7, 908B8F03 / CF922E48) - not judged. User: fire light flickered and cast a buggy shadow; shadows
+  "look inverted". Budget used; next (needs a run): .\test.ps1 -Seconds 300 -Extra "--no-cull" - if the fire appears,
+  culling (winding) is the cause; if not, the positions are (vertex shader / viewport for these draws).
