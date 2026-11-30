@@ -823,3 +823,7 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   vehicle - then input.cpp just reads it. If only heap addresses survive, a pointer path is needed (more runs).
 - Raw mouse camera: later, its own budget (estimate 4 runs): the game turns the camera by stick x rate; feeding
   mouse deltas straight into the camera angles needs the camera's yaw / pitch found the same way (or via its code).
+- Run 2026-11-30 12:02 (F10 search, 8 snapshots): 2.2M candidates -> 124. Fixed addresses in the game's data section
+  that are exactly 0 on foot and 1 in a vehicle across all 8: 0x82911A84 and 0x8372CDBC (also 83B92A24; and
+  838BFF90.. / 83B92A1C are 1 on foot, 0 in a vehicle). Run 2 change: input.cpp follows 0x82911A84 every poll
+  (AutoDetect = 1, default); values other than 0/1 leave the layout alone; logs once if 0x8372CDBC disagrees.

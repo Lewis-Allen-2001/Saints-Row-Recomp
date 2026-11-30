@@ -121,7 +121,8 @@ struct Settings
     float sensitivity = 1.0f;        // mouse look: 1.0 = about 1000 mouse counts per second turns at full speed
     bool invertY = false;
     bool mouseEnabled = true;
-    int toggleKey = VK_CAPITAL;      // switch between the on-foot and driving layouts by hand
+    int toggleKey = VK_CAPITAL;      // switch between the on-foot and driving layouts by hand (when AutoDetect = 0)
+    bool autoDetect = true;          // follow the game's own in-vehicle flag
 };
 static Settings g_set;
 static std::mutex g_setMutex;        // the F1 window edits g_set from its own thread
@@ -165,10 +166,10 @@ static void SaveBindingsLocked()
                "; MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown Space Enter Escape Tab Backspace LeftShift\n"
                "; RightShift LeftCtrl RightCtrl CapsLock Up Down Left Right Insert Delete Home End PageUp PageDown Numpad0-9\n"
                "; F2-F8 F11 F12 Comma Period Slash Semicolon Quote LeftBracket RightBracket Backslash Minus Equals Backquote.\n"
-               "; Two layouts: [OnFoot] and [Driving]. Pressing the enter/exit vehicle key (Y) switches between them;\n"
-               "; ToggleMode switches by hand. Alt releases the mouse, F1 opens the settings window.\n\n"
-               "[General]\nVersion = 2\nToggleMode = %s\n\n[Mouse]\nEnabled = %d\nSensitivity = %.2f\nInvertY = %d\n",
-            KeyName(g_set.toggleKey).c_str(), g_set.mouseEnabled ? 1 : 0, g_set.sensitivity, g_set.invertY ? 1 : 0);
+               "; Two layouts: [OnFoot] and [Driving]. AutoDetect = 1 follows the game (in a vehicle or not); with 0, the\n"
+               "; enter/exit vehicle key (Y) or ToggleMode switch by hand. Alt releases the mouse, F1 opens the settings window.\n\n"
+               "[General]\nVersion = 2\nAutoDetect = %d\nToggleMode = %s\n\n[Mouse]\nEnabled = %d\nSensitivity = %.2f\nInvertY = %d\n",
+            g_set.autoDetect ? 1 : 0, KeyName(g_set.toggleKey).c_str(), g_set.mouseEnabled ? 1 : 0, g_set.sensitivity, g_set.invertY ? 1 : 0);
     for (int m = 0; m < 2; m++)
     {
         fprintf(f, "\n[%s]\n", kSections[m]);
@@ -206,6 +207,7 @@ static void LoadBindings()
                 else if (_stricmp(name.c_str(), "InvertY") == 0) g_set.invertY = atoi(value.c_str()) != 0;
                 else if (_stricmp(name.c_str(), "Enabled") == 0) g_set.mouseEnabled = atoi(value.c_str()) != 0;
                 else if (_stricmp(name.c_str(), "ToggleMode") == 0) { int k = ParseKey(value); if (k) g_set.toggleKey = k; }
+                else if (_stricmp(name.c_str(), "AutoDetect") == 0) g_set.autoDetect = atoi(value.c_str()) != 0;
                 continue;
             }
             if (version < 2) continue;
@@ -255,17 +257,31 @@ static bool KeyboardMousePad(XINPUT_GAMEPAD_& g)
         if (wheel > 0) g_wheelUpHold = 3; else if (wheel < 0) g_wheelDownHold = 3;
     }
 
-    // layout switching: the enter / exit vehicle key, or the toggle key, on the press (not while held)
+    // layout switching. Automatic: the game keeps "player is in a vehicle" at fixed addresses in its data section
+    // (found with the F10 memory search, 2026-11-30: 0x82911A84 and 0x8372CDBC both 0 on foot, 1 in a vehicle, over
+    // 8 snapshots). We follow 0x82911A84 and log once if the two ever disagree. Values other than 0 / 1 (before the
+    // game has set them up) leave the layout alone. With AutoDetect = 0: the enter / exit key or Caps Lock switch it.
     int mode = g_mode.load();
     static bool s_yWas = false, s_toggleWas = false;
     bool yNow = ControlDown(mode, C_Y), toggleNow = Key(g_set.toggleKey);
-    if ((yNow && !s_yWas) || (toggleNow && !s_toggleWas))
+    if (g_set.autoDetect)
+    {
+        uint32_t a = LD32(0x82911A84), b = LD32(0x8372CDBC);
+        if (a <= 1)
+        {
+            static bool s_warned = false;
+            if (a != b && b <= 1 && !s_warned) { s_warned = true; Log("   input: the two in-vehicle flags disagree (%u / %u) - following 0x82911A84\n", a, b); }
+            int want = a ? MODE_DRIVE : MODE_FOOT;
+            if (want != mode) { g_mode = want; Log("   input: %s - %s layout\n", want ? "in a vehicle" : "on foot", kModeNames[want]); }
+            mode = want;
+        }
+    }
+    else if ((yNow && !s_yWas) || (toggleNow && !s_toggleWas))
     {
         g_mode = mode ^ 1;
         Log("   input: keys switched to the %s layout (%s)\n", kModeNames[mode ^ 1], toggleNow && !s_toggleWas ? "toggle key" : "enter / exit vehicle");
     }
     s_yWas = yNow; s_toggleWas = toggleNow;
-    // the pad state uses the layout that was active when the key went down, so the Y press itself reaches the game
 
     for (int c = 0; c < C_COUNT; c++) if (kControlBits[c] && ControlDown(mode, (Control)c)) g.wButtons |= kControlBits[c];
     if (ControlDown(mode, C_LT)) g.bLeftTrigger = 255;
@@ -428,7 +444,7 @@ static void Thread()
     make("BUTTON", "On foot", BS_AUTORADIOBUTTON | WS_GROUP, 12, 10, 100, 22, ID_FOOT);
     make("BUTTON", "Driving", BS_AUTORADIOBUTTON, 120, 10, 100, 22, ID_DRIVE);
     SendMessageA(GetDlgItem(s_wnd, s_mode == MODE_FOOT ? ID_FOOT : ID_DRIVE), BM_SETCHECK, BST_CHECKED, 0);
-    make("STATIC", "The layout switches by itself when you press the enter / exit vehicle key; Caps Lock switches by hand.", 0, 230, 8, 390, 30, 0);
+    make("STATIC", "The game picks the layout itself: on foot or in a vehicle. Edit both here.", 0, 230, 8, 390, 30, 0);
     s_list = make("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_USETABSTOPS | LBS_NOINTEGRALHEIGHT, 12, 42, 600, 400, ID_LIST);
     int tabs[1] = { 170 }; SendMessageA(s_list, LB_SETTABSTOPS, 1, (LPARAM)tabs);
     make("BUTTON", "Set key", BS_PUSHBUTTON, 12, 450, 100, 28, ID_SET);
