@@ -966,3 +966,14 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   effects - separate). (2) shot changes switch the shadow setup (112FA000 depth copy 1 -> 2 per frame).
 - Diagnostic 2 (last): same F9 bursts also log per frame the number of draws per (vs, ps) pair as the change from the
   previous frame, plus skip reasons per frame. A flicker frame should show a lighting draw missing / extra / skipped.
+- Run 2026-11-30 16:06 (diagnostic 2, 19 F9 bursts = 760 frames, video): no draw was skipped in any logged frame
+  (skip counts all 0). Flickers found in the video (title frames ~4018, 4459, 2528, 4564, 4780, 2851, 3207); two fall
+  inside bursts: 4018 is a camera cut (draw list changes completely, expected) and 4560-4572 shows a perfectly regular
+  3-frame cycle with nothing extra or missing around 4564. So the draw list does not change on flicker frames -> the
+  difference is inside the draws (constants / texture contents), not which draws run. Theory still open.
+  Facts found: the game renders a cube map round-robin, 2 faces per frame (resolves 0F8E0000/0F942000,
+  0F9A4000/0FA06000, 0FA68000/0FACA000 in turn, drawn with vs 18186029 ps 76B811BB / 67ADA579), plus 6 faces every
+  12 frames (0F8B0000..0F8D8000); all cube / 3D textures are bound as null (black) today.
+- DECISION: both diagnostics used, cause not found -> lighting flicker PARKED (as agreed). Next feature suggested:
+  cube / 3D texture support (a known gap, visible payoff, may also matter for lighting). The F9 per-frame logs stay
+  (they only run after F9).

@@ -50,3 +50,11 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
 ## Parked: depth-clear workaround (2026-11-30)
 - Kept as the permanent fix for the right screen tile (both diagnostics used; pipeline-key and scissor theories ruled
   out). Lead if resumed: mode-5 (depth-only) draws - try no pixel shader for them. Details in FINDINGS.md.
+
+## Parked: lighting / shadow flicker (2026-11-30)
+- Whole-scene lighting changes for single frames in cutscenes (sleeves were one case). Ruled out: CPU/GPU timing,
+  stale / missing resolved images, missing / skipped draws. Open: per-draw constants or texture contents.
+## Next candidates
+- Cube / 3D textures (null today; the game renders a reflection cube map every frame).
+- Explosion / fire effects missing (user, intro cutscene car explosion).
+- Frame rate above 30 / micro-stutters.
