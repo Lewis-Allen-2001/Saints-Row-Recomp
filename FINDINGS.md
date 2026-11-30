@@ -815,3 +815,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   once. Mouse look: smoothing 40 ms -> 15 ms, smaller minimum movement.
 - Known limit: pressing the enter/exit key where it does not enter or exit (menus, "Begin game" in Player Creation)
   also flips the layout; Caps Lock flips it back.
+- Run 2026-11-30 11:55 (controls run 1): key layouts feel good; mouse sensitivity "feels off" (stick emulation);
+  switching layouts by hand mid-mission is too much. Asked for: raw mouse camera, and automatic on-foot / driving.
+- Next, vehicle detection (budget 3 runs): F10 memory search (memscan.cpp). Snapshots alternate on foot / in a
+  vehicle; candidates = 32-bit words different between the states and equal to their earlier value in the same state.
+  Best case: a word at a fixed address in the game's data section (0x82000000-0x84000000), 0 on foot, non-zero in a
+  vehicle - then input.cpp just reads it. If only heap addresses survive, a pointer path is needed (more runs).
+- Raw mouse camera: later, its own budget (estimate 4 runs): the game turns the camera by stick x rate; feeding
+  mouse deltas straight into the camera angles needs the camera's yaw / pitch found the same way (or via its code).

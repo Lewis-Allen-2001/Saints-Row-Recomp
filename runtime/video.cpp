@@ -278,6 +278,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             OpenBindingsWindow();
             return 0;
         }
+        if (wp == VK_F10 && !(lp & (1 << 30)))  // F10: memory search snapshot (memscan.cpp, diagnostics)
+        {
+            extern void MemorySearchSnapshot();
+            MemorySearchSnapshot();
+            return 0;
+        }
         if (wp == VK_F9 && !(lp & (1 << 30)))   // F9: log every draw at the pixel under the mouse (diagnostics)
         {
             POINT pt; GetCursorPos(&pt); ScreenToClient(hwnd, &pt);
