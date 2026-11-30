@@ -833,3 +833,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Run 3 change (fix + check): while driving, the mouse looks around only while the right mouse button is held
   (right click is free in the driving layout; F1 checkbox / DrivingMouseLookHold = 0 turns it off). Logged once a
   second while driving with the right stick moved: both sticks as sent - shows whether steering input came from us.
+- Run 2026-11-30 12:18: car still drifts while looking (right button held). Log, 11 samples while driving: LEFT stick
+  always 0,0 - right stick often at full deflection (+-32767). CONFIRMED: the steering comes from the game reacting
+  to the right stick (camera), not from our left stick. Our mouse emulation pushes the stick to full far more than a
+  thumb does. Proper fix = the raw mouse camera (move the camera angles directly, no stick). Vehicle detection DONE
+  (3 of 3 runs; the hold-right-button option stays as a stopgap).
