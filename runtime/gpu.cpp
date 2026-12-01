@@ -775,8 +775,8 @@ IMPL(VdSwap)   // (u32* buffer[64 dwords reserved for the swap packet], ...)
             extern void RendererProfileTake(uint64_t out[8]); uint64_t pr[8]; RendererProfileTake(pr);
             double per = n ? 1000.0 * n : 1.0;   // -> ms per frame
             static uint64_t s_wait0 = 0; uint64_t wait = g_gpuWaitUs.load();
-            Log(">> gpu-thread ms per frame: draws %.1f (shader/pipeline builds %.1f, constants+vertices %.1f), resolves %.1f, swap %.1f (waiting for the graphics card %.1f, Present %.1f), idle %.1f, waiting for the game (WAIT_REG_MEM) %.1f, other (command parsing etc.) %.1f\n",
-                pr[0] / per, pr[4] / per, pr[6] / per, pr[1] / per, pr[2] / per, pr[3] / per, pr[5] / per, (idle - winIdle0) / per, (wait - s_wait0) / per,
+            Log(">> gpu-thread ms per frame: draws %.1f (shader/pipeline builds %.1f [pipelines %.1f], constants+vertices %.1f), resolves %.1f, swap %.1f (waiting for the graphics card %.1f, Present %.1f), idle %.1f, waiting for the game (WAIT_REG_MEM) %.1f, other (command parsing etc.) %.1f\n",
+                pr[0] / per, pr[4] / per, pr[7] / per, pr[6] / per, pr[1] / per, pr[2] / per, pr[3] / per, pr[5] / per, (idle - winIdle0) / per, (wait - s_wait0) / per,
                 win * 1000.0 / n - (pr[0] + pr[1] + pr[2] + (idle - winIdle0) + (wait - s_wait0)) / per);
             s_wait0 = wait;
             Log(">> fps [%s pacing] frame %u: %.1f fps, frame avg %.1f ms max %.1f ms | <20ms %u, 20-36 %u, 36-52 %u, 52-100 %u, >100 %u | vblanks per frame %.2f | VdSwap sleep avg %.1f ms | GPU thread idle %.0f%%\n",

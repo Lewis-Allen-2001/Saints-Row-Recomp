@@ -311,6 +311,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 // outside the window (or mouse captured elsewhere): use the centre, the per-frame logs still run
                 if (pt.x < 0 || pt.y < 0 || pt.x >= rc.right || pt.y >= rc.bottom) { pt.x = rc.right / 2; pt.y = rc.bottom / 2; }
+                // while playing (mouse captured) the cursor is parked in the middle, on the player: use the ground in front
+                // of them instead - lower middle of the screen (shadows run 1)
+                if (g_mouseCaptured) { pt.x = rc.right / 2; pt.y = rc.bottom * 85 / 100; }
                 extern void RequestPixelLog(int x, int y);
                 RequestPixelLog(pt.x * 1280 / rc.right, pt.y * 720 / rc.bottom);
                 Log(">> F9 pressed: pixel log at %ld,%ld and 40 frames of resolve stats\n", pt.x * 1280 / rc.right, pt.y * 720 / rc.bottom);

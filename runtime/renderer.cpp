@@ -42,6 +42,11 @@ bool DecodeTexture(const TexInfo& t, std::vector<uint32_t>& out);      // video.
 std::vector<std::pair<uint64_t, uint32_t>> g_probeShaders;   // --probe-shader HASH:N[,HASH:N]
 std::vector<uint64_t> g_highlightShaders;   // --highlight-shader h1,h2: paint these pixel shaders solid colours
 uint64_t g_traceShader = 0;   // --trace-shader HASH (with --pixel-log)
+// Shadows run 1 (2026-12-01): every pixel shader that samples slot 15 (the shadow map) is built with the trace hooks,
+// so F9 records each instruction's result at one pixel for all of them (the ground shader included) in one frame.
+bool g_traceShadowShaders = true;
+static std::set<uint64_t> g_tracedPs;
+static std::vector<uint64_t> g_traceDrawPs;   // pixel shader of each traced draw (same order as g.traceDraws)
 std::vector<uint64_t> g_logTexShaders;   // --log-textures h1,h2
 std::vector<uint64_t> g_skipShaders;   // --skip-shader h1,h2: don't draw with these shaders (diagnostics)
 uint32_t g_dumpFrame = 0;
@@ -442,7 +447,8 @@ bool CompileShaderBlob(Shader& s, bool pixel, uint64_t hash, const std::string& 
     {
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         { std::lock_guard<std::mutex> lk(g_compileStatsMutex); g.shaderCompileMs += ms; g.shaderCompiles++; }
-        if (ms > 250) Log(">> renderer: compiling %s shader %016llX took %.0f ms\n", pixel ? "pixel" : "vertex", (unsigned long long)code.hash, ms);
+        static std::atomic<int> s_slowCompile{0};
+        if (ms > 15 && s_slowCompile++ < 60) Log(">> renderer: compiling %s shader %016llX took %.0f ms (frame %u)\n", pixel ? "pixel" : "vertex", (unsigned long long)code.hash, ms, g.frameNumber);
         HANDLE f = CreateFileA(cachePath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
         if (f != INVALID_HANDLE_VALUE) { DWORD w = 0; WriteFile(f, s.blob->GetBufferPointer(), (DWORD)s.blob->GetBufferSize(), &w, nullptr); CloseHandle(f); }
     }
@@ -487,6 +493,12 @@ Shader* GetShader(XeShaderCode code, bool pixel)
     {
         XenosOptions opt; opt.trace = pixel && g_traceShader == code.hash;
         s.info = TranslateXenosShader(code.words->data(), (uint32_t)code.words->size(), pixel, opt);
+        if (pixel && !opt.trace && g_traceShadowShaders && s.info.ok && s.info.hlsl.find("xe_tex15") != std::string::npos)
+        {
+            opt.trace = true;
+            s.info = TranslateXenosShader(code.words->data(), (uint32_t)code.words->size(), pixel, opt);
+        }
+        if (opt.trace) g_tracedPs.insert(code.hash);
         if (opt.trace)
         {
             char name[64]; snprintf(name, sizeof(name), "trace_%016llX.hlsl", (unsigned long long)code.hash);
@@ -730,7 +742,10 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     {
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp).count();
         g.psoMs += ms;
-        if (ms > 250) Log(">> renderer: creating a pipeline took %.0f ms\n", ms);
+        g_prof[7] += (uint64_t)(ms * 1000.0);
+        static int s_slowPso = 0;
+        if (ms > 15 && s_slowPso < 60) { s_slowPso++; Log(">> renderer: pipeline vs %016llX ps %016llX took %.0f ms (%s, frame %u)\n",
+            (unsigned long long)vsHash, (unsigned long long)psHash, ms, fresh ? "built new" : "from the pipeline cache", g.frameNumber); }
     }
     if (FAILED(hr))
     {
@@ -2036,12 +2051,12 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     }
     {
         uint32_t tr[4] = { 0, 0, 0, 0 };                                    // xe_trace: pixel x, y, byte offset, enabled
-        if (g_traceShader && g_traceShader == psCode.hash && g_pixFrame && g.frameNumber == g_pixFrame && TraceReady() && g.traceDraws.size() < 64)
+        if (((g_traceShader && g_traceShader == psCode.hash) || g_tracedPs.count(psCode.hash)) && g_pixFrame && g.frameNumber == g_pixFrame && TraceReady() && g.traceDraws.size() < 64)
         {
             int wx = 0, wy = 0;
             if ((regs[0x2205] >> 16) & 1) WindowOffset(regs, wx, wy);
             tr[0] = (uint32_t)(g_pixX + wx); tr[1] = (uint32_t)(g_pixY + wy); tr[2] = (uint32_t)g.traceDraws.size() * 16384u; tr[3] = 1;
-            g.traceDraws.push_back(g.draws);
+            g.traceDraws.push_back(g.draws); g_traceDrawPs.push_back(psCode.hash);
         }
         memcpy(fr.cpu + cSys + 96, tr, sizeof(tr));
     }
@@ -2589,8 +2604,8 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         uint8_t* p = nullptr; D3D12_RANGE all{ 0, 1u << 20 };
         if (SUCCEEDED(g.traceReadback->Map(0, &all, (void**)&p)))
         {
-            Log(">> shader trace of ps %016llX at screen pixel (%d, %d), frame %u: %zu draws (see trace_%016llX.hlsl for [instruction] numbers)\n",
-                (unsigned long long)g_traceShader, g_pixX, g_pixY, g_pixFrame, g.traceDraws.size(), (unsigned long long)g_traceShader);
+            Log(">> shader trace at screen pixel (%d, %d), frame %u: %zu traced draws (instruction numbers: trace_<ps hash>.hlsl)\n",
+                g_pixX, g_pixY, g_pixFrame, g.traceDraws.size());
             for (size_t d = 0; d < g.traceDraws.size(); d++)
             {
                 const uint8_t* base = p + d * 16384;
@@ -2599,14 +2614,14 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
                 {
                     uint32_t flag; memcpy(&flag, base + id * 32 + 16, 4);
                     if (flag != 1) continue;
-                    if (!any) { Log("   draw #%llu:\n", (unsigned long long)g.traceDraws[d]); any = true; }
+                    if (!any) { Log("   draw #%llu, ps %016llX:\n", (unsigned long long)g.traceDraws[d], (unsigned long long)(d < g_traceDrawPs.size() ? g_traceDrawPs[d] : 0)); any = true; }
                     float v[4]; memcpy(v, base + id * 32, 16);
                     Log("     [%u] %s = %g %g %g %g\n", id / 2, (id & 1) ? "scalar" : "vector", v[0], v[1], v[2], v[3]);
                 }
             }
             D3D12_RANGE none{ 0, 0 }; g.traceReadback->Unmap(0, &none);
         }
-        g.traceDraws.clear();
+        g.traceDraws.clear(); g_traceDrawPs.clear();
     }
     // log a short report now and then
     if (g.frameNumber == 1 || g.frameNumber % 300 == 0)

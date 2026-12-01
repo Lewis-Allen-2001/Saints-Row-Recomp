@@ -100,3 +100,11 @@ FRAME RATE PARKED after 3 of 3 runs. Next leads (in order):
 2. Precompile shaders/pipelines from the saved shader folder at startup - would remove the 100-450 ms hitches.
 3. Longer term: move draw translation off the command-processor thread (two threads).
 Kept: the yield-not-sleep and constant-reuse changes (harmless, slightly less work).
+
+## New priority (2026-12-01, user): shaders, cube maps, lighting and shadows - fixed and optimised. No fixed run budgets,
+## but no loops: every run must either fix something or measure exactly what the next fix needs.
+Order: 1 shadows, 2 lighting flicker (likely same bug), 3 cube maps + 3D textures, 4 shader/pipeline stutters.
+Shadows run 1 (measure): every pixel shader that samples slot 15 is built with trace hooks; F9 (while playing it now
+picks the ground in front of the player, lower middle of the screen) records every instruction result of each such
+draw at that pixel -> receiver depth, shadow UV, the fetched texels, the compare and the final light, for the real
+ground shader. Batched for item 4: each pipeline build / shader compile over 15 ms is logged (new vs cache, frame).
