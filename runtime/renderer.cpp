@@ -90,7 +90,6 @@ inline float RegF(const uint32_t* regs, uint32_t i) { float f; memcpy(&f, &regs[
 static std::atomic<uint64_t> g_prof[6];
 struct ProfScope { int i; std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
     ~ProfScope() { g_prof[i] += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t).count(); } };
-void RendererProfileTake(uint64_t out[6]) { for (int i = 0; i < 6; i++) out[i] = g_prof[i].exchange(0); }
 inline uint32_t FloatBits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 
 struct Shader
@@ -1653,6 +1652,8 @@ bool TraceReady()
 }
 
 } // namespace
+// outside the anonymous namespace so gpu.cpp can link to it
+void RendererProfileTake(uint64_t out[6]) { for (int i = 0; i < 6; i++) out[i] = g_prof[i].exchange(0); }
 
 void RequestPixelLog(int x, int y) { g_pixRequestY = y; g_pixRequestX = x; g_resStatFrames = 40; }   // F9 (video.cpp)
 
