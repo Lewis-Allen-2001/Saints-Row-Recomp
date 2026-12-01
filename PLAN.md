@@ -227,3 +227,9 @@ Phase 1 progress: SDK v0.10.0 stock built (VS 2026 clang found), project in rex/
 functions (+19 vtable-only ones), exe built. First launch: black window, log "no GPU emulation loaded (gpu_plugin
 not set)". Fix: our app defaults gpu_plugin to "xenos"; rex_setup copies rexgpu-xenos.dll next to the exe.
 Game log: rex\out\build\win-amd64-release\logs\saintsrow_NNN.log.
+MILESTONE 2026-12-01 20:46: with the Xenos GPU plugin on, the STOCK SDK + our project is PLAYABLE from the start
+(user: "more than what we had in the past week"). Log is clean apart from ~13k "texture fetch constant invalid"
+warnings (unset texture slots the game samples - Saints Reborn makes those read as white).
+Next: (a) user lists what's wrong vs the Saints Reborn trial; (b) our own fixes in priority order; (c) bring over
+single-pass rendering, mouse camera, settings (resolution / fps), 60 fps. Old runtime\ can be retired once rex\
+covers everything it did.
