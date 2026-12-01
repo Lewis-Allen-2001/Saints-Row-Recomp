@@ -145,3 +145,15 @@ THEORY: the sun position is not being brought into each object's own space (c10 
 space is rotated (terrain) get the sun from the side/below. That is game CPU code (possibly a recompiled vector-
 math routine). Run 4 (measure, decisive): every ground draw of 2 whole frames: c2, c10, c4 row, c20 row.
 If this doesn't lead to a fix -> park lighting/shadows with notes and move to cube maps.
+Run 4 RESULT: theory disproved - c2 (sun) IS converted per object (x/z rotate, y ~3420-3725 = yaw-only objects).
+LIGHTING/SHADOWS PARKED (as agreed: no loop). What is known for next time:
+- shadow map is correct now (run 3 fix); shadow compare logic works.
+- near-ground grey = tangent-space sun vector in the ground pixel shader has the wrong orientation (L.N = -0.64 with
+  the sun high). VS maths, vertex decode and constants all check out individually. Next lead: trace the VERTEX
+  shader outputs for the ground (no VS trace tool yet), and compare interpolants o3/o5 (both are written from r1 in
+  VS A18F7D66 - two different interpolants with the same value is suspicious; check against Xenia's disassembly).
+Run 5 = two fixes:
+- cube maps stored as 6-face strips (768x128 / 128x768 DXT1) were black: now cut into 6 faces (+X -X +Y -Y +Z -Z).
+- shader stutter: pipelines not in the disk cache are built on the background threads; the draw is skipped until
+  ready instead of freezing the frame for 120-290 ms.
+Diagnostics for lighting removed from the draw path.

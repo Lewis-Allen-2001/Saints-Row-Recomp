@@ -618,6 +618,11 @@ D3D12_BLEND_OP XeBlendOp(uint32_t o)
                  case 4: return D3D12_BLEND_OP_REV_SUBTRACT; default: return D3D12_BLEND_OP_ADD; }
 }
 
+// Shader-stutter fix (2026-12-01): a pipeline that isn't in the disk cache took 120-290 ms to build, right in the
+// middle of a frame. Those builds now run on the background compile threads; the draw is skipped until it's ready
+// (an object can appear a few frames late the very first time, instead of the whole game freezing).
+static std::mutex g_psoAsyncMutex;
+static std::unordered_map<State::PsoState, ID3D12PipelineState*, State::PsoStateHash> g_psoDone, g_psoPending;
 ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t psHash, D3D12_PRIMITIVE_TOPOLOGY_TYPE topo,
                             bool rect, uint32_t blend, uint32_t depthCtl, uint32_t colorMask, uint32_t cull, uint32_t stencilMasks, DXGI_FORMAT rtFmt, int depthBias, float slopeBias)
 {
@@ -632,6 +637,11 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
     st.slope = FloatBits(slopeBias);
     auto it = g.psos.find(st);
     if (it != g.psos.end()) return it->second;
+    {
+        std::lock_guard<std::mutex> lk(g_psoAsyncMutex);
+        if (auto dn = g_psoDone.find(st); dn != g_psoDone.end()) { ID3D12PipelineState* p = dn->second; g_psoDone.erase(dn); g.psos[st] = p; return p; }
+        if (g_psoPending.count(st)) return nullptr;
+    }
     {
         auto [ok, inserted] = g.oldKeys.try_emplace(key, st);
         if (!inserted && !(ok->second == st) && g.psoOldKeyCollisions++ < 10)
@@ -728,7 +738,33 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
         if (SUCCEEDED(hr)) g.psoCacheHits++; else pso = nullptr;   // e.g. a new driver: build it again below
     }
     bool fresh = FAILED(hr);
-    if (fresh) hr = g.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso));
+    if (fresh)
+    {   // not in the disk cache: build it in the background (see above) and skip this draw meanwhile
+        { std::lock_guard<std::mutex> lk(g_psoAsyncMutex); g_psoPending[st] = nullptr; }
+        std::string path = psoPath;
+        QueueShaderCompile([d, st, path, vsHash, psHash]() mutable {
+            auto t0 = std::chrono::steady_clock::now();
+            ID3D12PipelineState* p = nullptr;
+            HRESULT h = g.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&p));
+            if (FAILED(h)) { p = nullptr; static std::atomic<int> s_f{0}; if (s_f++ < 10) Log("!! renderer: pipeline state for vs %016llX ps %016llX failed (0x%08lX)\n", (unsigned long long)vsHash, (unsigned long long)psHash, (unsigned long)h); }
+            else
+            {
+                ID3DBlob* blob = nullptr;
+                if (SUCCEEDED(p->GetCachedBlob(&blob)) && blob)
+                {
+                    HANDLE f = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+                    if (f != INVALID_HANDLE_VALUE) { DWORD w = 0; WriteFile(f, blob->GetBufferPointer(), (DWORD)blob->GetBufferSize(), &w, nullptr); CloseHandle(f); }
+                    blob->Release();
+                }
+            }
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            static std::atomic<int> s_logs{0};
+            if (ms > 15 && s_logs++ < 40) Log(">> renderer: pipeline vs %016llX ps %016llX built in the background in %.0f ms\n", (unsigned long long)vsHash, (unsigned long long)psHash, ms);
+            std::lock_guard<std::mutex> lk(g_psoAsyncMutex);
+            g_psoPending.erase(st); g_psoDone[st] = p;
+        });
+        return nullptr;
+    }
     if (fresh && SUCCEEDED(hr))
     {
         ID3DBlob* blob = nullptr;
@@ -899,14 +935,30 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetCubeTexture(const uint32_t* regs, uint32_t slot, 
     uint32_t phys = t.address & 0x1FFFF000u;
     static std::set<uint32_t> s_logged;
     bool first = s_logged.insert(phys).second && s_logged.size() < 64;
+    // Cube maps stored as one strip of 6 square faces (seen: 768x128 and 128x768 DXT1): decode the strip as a 2D
+    // texture and cut it into the 6 faces in strip order (+X -X +Y -Y +Z -Z). Other non-square sizes stay black.
+    std::vector<std::vector<uint32_t>> stripFaces;
     if (t.width != t.height)
-    {   // D3D12 cube faces must be square (seen: 05B23000 768x128 DXT1 in the intro) - keep it black rather than invalid
-        if (first) Log("   renderer: cube map %08X %ux%u format %u is not square - left black\n", phys, t.width, t.height, t.format);
-        return g.nullSrvCube;
+    {
+        bool horiz = t.width == t.height * 6, vert = t.height == t.width * 6;
+        std::vector<uint32_t> strip;
+        if (!(horiz || vert) || !DecodeTexture(t, strip) || strip.size() < (size_t)t.width * t.height)
+        {
+            if (first) Log("   renderer: cube map %08X %ux%u format %u is not square - left black\n", phys, t.width, t.height, t.format);
+            return g.nullSrvCube;
+        }
+        uint32_t sz = horiz ? t.height : t.width;
+        stripFaces.assign(6, std::vector<uint32_t>((size_t)sz * sz));
+        for (uint32_t k = 0; k < 6; k++)
+            for (uint32_t y = 0; y < sz; y++)
+                for (uint32_t x = 0; x < sz; x++)
+                    stripFaces[k][(size_t)y * sz + x] = horiz ? strip[(size_t)y * t.width + k * sz + x] : strip[((size_t)k * sz + y) * t.width + x];
+        if (first) Log("   renderer: cube map %08X %ux%u format %u is a %s strip of 6 faces - cut into %ux%u faces\n", phys, t.width, t.height, t.format, horiz ? "horizontal" : "vertical", sz, sz);
+        t.width = t.height = sz;
     }
 
     auto f0 = g.resolved.find(phys);
-    if (f0 != g.resolved.end() && f0->second.res && !f0->second.depth)
+    if (stripFaces.empty() && f0 != g.resolved.end() && f0->second.res && !f0->second.depth)
     {
         // faces from resolves
         DXGI_FORMAT fmt = f0->second.fmt;
@@ -982,7 +1034,8 @@ D3D12_CPU_DESCRIPTOR_HANDLE GetCubeTexture(const uint32_t* regs, uint32_t slot, 
     uint32_t pitchBlocks = ((std::max(t.pitch, t.width) + bw - 1) / bw + rowAlign - 1) / rowAlign * rowAlign;
     uint32_t stride = (pitchBlocks * bpb * Align32((t.height + bw - 1) / bw) + 4095) & ~4095u;
     std::vector<std::vector<uint32_t>> faces(6);
-    for (uint32_t k = 0; k < 6; k++)
+    if (!stripFaces.empty()) faces = std::move(stripFaces);
+    else for (uint32_t k = 0; k < 6; k++)
     {
         TexInfo ft = t; ft.address = t.address + k * stride;
         if (!DecodeTexture(ft, faces[k]))
@@ -2117,53 +2170,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
             Log(">> renderer: alpha-to-mask draw, ps %016llX, colorcontrol %08X, %s\n", (unsigned long long)psCode.hash,
                 regs[0x2202], opaque ? "opaque -> blended by coverage" : "game blend kept");
     }
-    {   // Lighting run 2 (2026-12-01): the ground's sun term came out 0 (N.L = -0.73) where the shadow test said "lit".
-        // The light vector comes from the ground vertex shaders: tangent-space (c2 - position), view vector from c10.
-        // Log those constants every 30 frames so looking down (lit) and looking ahead (grey) can be compared.
-        static uint32_t s_lastLog[2] = { ~0u, ~0u };
-        int which = vsCode.hash == 0xA18F7D666DCBB1E7ull ? 0 : vsCode.hash == 0x19E83850624041FAull ? 1 : -1;
-        // run 4: every ground draw of two whole frames - does c2 (sun) change per object the way c10 (camera) does?
-        // c10 is object-space (it differs per object); if c2 stays the same world value for every object, the sun
-        // is never brought into the object's space and rotated objects (z-up terrain pieces) get it from the side.
-        static int s_frameDraws = 0;
-        if (which >= 0 && (g.frameNumber == 1800 || g.frameNumber == 3600) && s_frameDraws < 300)
-        {
-            s_frameDraws++;
-            Log(">> ground draw (frame %u, vs %d): c2 %.1f %.1f %.1f | c10 %.2f %.2f %.2f | c4 %.3f %.3f %.3f %.2f | c20 %.4f %.4f %.4f %.3f\n",
-                g.frameNumber, which, RegF(regs, 0x4000 + 8), RegF(regs, 0x4000 + 9), RegF(regs, 0x4000 + 10),
-                RegF(regs, 0x4000 + 40), RegF(regs, 0x4000 + 41), RegF(regs, 0x4000 + 42),
-                RegF(regs, 0x4000 + 16), RegF(regs, 0x4000 + 17), RegF(regs, 0x4000 + 18), RegF(regs, 0x4000 + 19),
-                RegF(regs, 0x4000 + 80), RegF(regs, 0x4000 + 81), RegF(regs, 0x4000 + 82), RegF(regs, 0x4000 + 83));
-        }
-        if (which >= 0 && g.frameNumber % 30 == 0 && s_lastLog[which] != g.frameNumber)
-        {
-            s_lastLog[which] = g.frameNumber;
-            auto C = [&](uint32_t base, int i, char* b, size_t n) { snprintf(b, n, "(%.3f %.3f %.3f %.3f)", RegF(regs, base + i * 4), RegF(regs, base + i * 4 + 1), RegF(regs, base + i * 4 + 2), RegF(regs, base + i * 4 + 3)); };
-            char v2[64], v10[64], v4[64], v5[64], v6[64], v7[64], p5[64], p40[64], p254[64];
-            C(0x4000, 2, v2, 64); C(0x4000, 10, v10, 64); C(0x4000, 4, v4, 64); C(0x4000, 5, v5, 64); C(0x4000, 6, v6, 64); C(0x4000, 7, v7, 64);
-            C(0x4400, 5, p5, 64); C(0x4400, 40, p40, 64); C(0x4400, 254, p254, 64);
-            Log(">> ground light consts (frame %u, vs %016llX ps %016llX): vs c2 %s c10 %s | vs c4-7 %s %s %s %s | ps c5 %s c40 %s c254 %s\n",
-                g.frameNumber, (unsigned long long)vsCode.hash, (unsigned long long)psCode.hash, v2, v10, v4, v5, v6, v7, p5, p40, p254);
-            if (which == 0)
-            {   // run 2 found: tangent-space sun vector (L.T, L.B, L.N) = (-0.07, 0.76, -0.64) on flat ground with the sun
-                // high above -> the fetched "normal" (2_10_10_10 at dword 3) looks horizontal and the binormal vertical.
-                // Log the raw vertex dwords and our decode, to see whether the data or our decode is wrong.
-                uint32_t d0 = regs[0x4800 + 95 * 2], d1 = regs[0x4800 + 95 * 2 + 1], endian = d1 & 3;
-                const uint8_t* vp = GPtr(PhysAddr(d0 & 0x1FFFFFFCu));
-                auto sw = [&](uint32_t u) { return endian == 1 ? (((u & 0x00FF00FFu) << 8) | ((u >> 8) & 0x00FF00FFu)) : endian == 2 ? _byteswap_ulong(u) : endian == 3 ? ((u << 16) | (u >> 16)) : u; };
-                auto s10 = [](uint32_t v) { int x = (int)(v << 22) >> 22; float f = x / 511.0f; return f < -1.0f ? -1.0f : f; };
-                for (int vtx = 0; vtx < 3; vtx++)
-                {
-                    uint32_t w[8]; for (int k = 0; k < 8; k++) { uint32_t u; memcpy(&u, vp + (vtx * 8 + k) * 4, 4); w[k] = sw(u); }
-                    float px, py, pz; memcpy(&px, &w[0], 4); memcpy(&py, &w[1], 4); memcpy(&pz, &w[2], 4);
-                    Log(">>   vertex %d (endian %u): raw %08X %08X %08X %08X %08X %08X %08X %08X | pos %.2f %.2f %.2f | dword3 as signed 10:10:10 %.3f %.3f %.3f (w %u) | dword4 %.3f %.3f %.3f (w %u)\n",
-                        vtx, endian, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], px, py, pz,
-                        s10(w[3] & 0x3FF), s10((w[3] >> 10) & 0x3FF), s10((w[3] >> 20) & 0x3FF), w[3] >> 30,
-                        s10(w[4] & 0x3FF), s10((w[4] >> 10) & 0x3FF), s10((w[4] >> 20) & 0x3FF), w[4] >> 30);
-                }
-            }
-        }
-    }
+    // (lighting runs 2-4 logged the ground shaders' constants / vertex data here - findings in PLAN.md, removed)
     ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, blendCtl, regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt, depthBias, slopeBias);
     if (!pso) { Skip(6); return; }
     D3D12_GPU_DESCRIPTOR_HANDLE samplers = SamplerTable(samplerKeys);
