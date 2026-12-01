@@ -1079,3 +1079,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   CPU-side particle code computes 0 - possibly a recompiled instruction behaving differently (VMX / float maths).
   Run 3 (diagnostic): hardware data breakpoints (DR2 / DR3, both views of physical memory) on one particle size
   dword; every write logs the value and the writing game function's call stack (first 80).
+- Run 2026-12-01 01:22 (effects run 3; log in saintsrow_log_1.txt - a second 2-second launch overwrote
+  saintsrow_log.txt): the particle vertices are written by sub_82248360 (called from 8217D5C8 <- 82190058 ...,
+  several game threads). Reading it: 4 vertex types (stride 20 / 28 / 24 ...); per particle it reads a 32-byte input
+  record (+0 pointer to the particle's geometry, +8 colour bytes, +12 SIZE float, +20 a float compared against
+  thresholds) and copies the size straight into the vertex -> the size is already 0 in the input record, i.e. the
+  particle simulation upstream produces 0. (For 4B3528FF the packed 2_10_10_10 normal is also 0 - computed here from
+  vrfin / vctsxs / vslw / vsel; a second suspect if the size is fixed.)
+- Run 4 (diagnostic): effects_diag.cpp overrides sub_82248360 - logs type, record array, count and the first 3
+  records of the first 12 calls, and on the third call puts a hardware write watch on record 0's size field
+  (WatchGuestWrite) to name the code that computes it.

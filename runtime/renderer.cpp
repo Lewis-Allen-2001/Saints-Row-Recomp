@@ -1698,8 +1698,6 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
                     if (endian == 2) w = _byteswap_ulong(w);
                     float f; memcpy(&f, &w, 4);
                     g_lateChecks.push_back({ vsCode.hash, a, endian, g.frameNumber, f });
-                    extern void WatchParticleWrite(uint32_t phys);
-                    WatchParticleWrite(a & 0x1FFFFFFFu);
                 }
             }
             for (uint32_t k = 0; k < 6 && k < n; k++)

@@ -521,14 +521,15 @@ static void ArmWatch(HANDLE h)
 // particle vertex buffer through both views of physical memory (0xA0000000 and 0xC0000000 - the game may write
 // through either); each write is logged with its value and the writing game function's call stack.
 static std::atomic<uint32_t> g_vbWatchPhys{0};
-static void ArmVbWatch(HANDLE h, uint32_t phys)
+static std::atomic<uint32_t> g_watchGuest{0};   // the guest address being watched (for reading the value back)
+static void ArmVbWatch(HANDLE h, uint64_t a2, uint64_t a3)
 {
     if (SuspendThread(h) == (DWORD)-1) return;
     CONTEXT c{}; c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
     if (GetThreadContext(h, &c))
     {
-        c.Dr2 = (DWORD64)(g_base + 0xA0000000ull + phys);
-        c.Dr3 = (DWORD64)(g_base + 0xC0000000ull + phys);
+        c.Dr2 = (DWORD64)(g_base + a2);
+        c.Dr3 = (DWORD64)(g_base + a3);
         c.Dr7 = (c.Dr7 & ~0xFF0000F0ull) | 0x10ull | 0x40ull                 // L2, L3
               | (0x1ull << 24) | (0x3ull << 26)                             // DR2: write, 4 bytes
               | (0x1ull << 28) | (0x3ull << 30);                            // DR3: write, 4 bytes
@@ -542,8 +543,27 @@ void WatchParticleWrite(uint32_t phys)   // renderer.cpp, once
     if (!g_vbWatchPhys.compare_exchange_strong(expected, phys)) return;
     std::lock_guard<std::mutex> lk(g_tiMutex);
     DWORD self = GetCurrentThreadId();
-    for (auto* ti : g_threads) if (ti->alive && ti->host && GetThreadId(ti->host) != self) ArmVbWatch(ti->host, phys);
+    g_watchGuest = 0xA0000000u + phys;
+    for (auto* ti : g_threads) if (ti->alive && ti->host && GetThreadId(ti->host) != self) ArmVbWatch(ti->host, 0xA0000000ull + phys, 0xC0000000ull + phys);
     Log(">> watching writes to particle size dword at physical %08X (both views)\n", phys);
+}
+// effects run 4: watch a guest address (plus its other physical view when it is in 0xA0000000-0xDFFFFFFF)
+void WatchGuestWrite(uint32_t guest)
+{
+    uint32_t expected = 0;
+    if (!g_vbWatchPhys.compare_exchange_strong(expected, 1)) return;
+    uint64_t a3 = guest;
+    if (guest >= 0xA0000000u && guest < 0xC0000000u) a3 = guest + 0x20000000ull;
+    else if (guest >= 0xC0000000u && guest < 0xE0000000u) a3 = guest - 0x20000000ull;
+    g_watchGuest = guest;
+    std::lock_guard<std::mutex> lk(g_tiMutex);
+    DWORD self = GetCurrentThreadId();
+    for (auto* ti : g_threads) if (ti->alive && ti->host && GetThreadId(ti->host) != self) ArmVbWatch(ti->host, guest, a3);
+    // the calling thread (a game thread) is armed through its own context on the next exception-free path: arm it via a helper thread
+    HANDLE me = nullptr;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &me, THREAD_ALL_ACCESS, FALSE, 0);
+    std::thread([me, guest, a3] { ArmVbWatch(me, guest, a3); CloseHandle(me); }).join();
+    Log(">> watching writes to guest %08X (and %08llX)\n", guest, (unsigned long long)a3);
 }
 static LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* ep)
 {
@@ -551,13 +571,13 @@ static LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* ep)
     {
         ep->ContextRecord->Dr6 = 0;
         static std::atomic<int> s_vlogs{0};
-        uint32_t phys = g_vbWatchPhys;
-        uint32_t v = LD32(0xA0000000u + phys); float f; memcpy(&f, &v, 4);
+        uint32_t phys = g_watchGuest;
+        uint32_t v = LD32(phys); float f; memcpy(&f, &v, 4);
         if (s_vlogs++ < 80)
         {
             uint32_t st[12]; int n = GuestStackFromContext(ep->ContextRecord, st, 12);
             char buf[200] = ""; for (int i = 0; i < n; i++) sprintf(buf + strlen(buf), "%s%08X", i ? " <- " : "", st[i]);
-            Log(">> particle size dword %08X written: %08X (%g), game thread %u, in %s\n", phys, v, (double)f, t_threadId, buf);
+            Log(">> watched dword %08X written: %08X (%g), game thread %u, in %s\n", phys, v, (double)f, t_threadId, buf);
         }
         return EXCEPTION_CONTINUE_EXECUTION;
     }
