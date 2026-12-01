@@ -8,10 +8,26 @@
 // reach) and put back afterwards, so the turn is exactly what the mouse moved.
 // The cursor is captured (hidden, kept in the window) while the game window has focus; Alt+Tab releases it.
 #include "generated/default/saintsrow_init.h"
-#include <windows.h>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+
+// Win32 calls declared by hand: <windows.h> clashes with names in the SDK / generated headers.
+extern "C" {
+struct SrPoint { long x, y; };
+struct SrRect { long left, top, right, bottom; };
+__declspec(dllimport) void* __stdcall GetForegroundWindow();
+__declspec(dllimport) unsigned long __stdcall GetWindowThreadProcessId(void*, unsigned long*);
+__declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
+__declspec(dllimport) int __stdcall IsIconic(void*);
+__declspec(dllimport) int __stdcall GetClientRect(void*, SrRect*);
+__declspec(dllimport) int __stdcall GetWindowRect(void*, SrRect*);
+__declspec(dllimport) int __stdcall ClientToScreen(void*, SrPoint*);
+__declspec(dllimport) int __stdcall GetCursorPos(SrPoint*);
+__declspec(dllimport) int __stdcall SetCursorPos(int, int);
+__declspec(dllimport) int __stdcall ClipCursor(const SrRect*);
+__declspec(dllimport) int __stdcall ShowCursor(int);
+}
 
 namespace {
 constexpr uint32_t kCamera = 0x827D9778, kSlowPanH = 0x827D9348, kSlowPanV = 0x827D934C, kFastPanThreshold = 0x827D9350;
@@ -21,9 +37,9 @@ bool g_captured = false;
 float LoadF(uint8_t* base, uint32_t a) { uint32_t u = PPC_LOAD_U32(a); float f; memcpy(&f, &u, 4); return f; }
 void StoreF(uint8_t* base, uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); PPC_STORE_U32(a, u); }
 
-HWND OurFocusedWindow() {
-  HWND w = GetForegroundWindow();
-  DWORD pid = 0;
+void* OurFocusedWindow() {
+  void* w = GetForegroundWindow();
+  unsigned long pid = 0;
   if (w) GetWindowThreadProcessId(w, &pid);
   return pid == GetCurrentProcessId() ? w : nullptr;
 }
@@ -31,20 +47,20 @@ HWND OurFocusedWindow() {
 // Mouse movement since the last call, in counts; re-centres the cursor. 0,0 when the window isn't focused.
 void ReadMouse(double& dx, double& dy) {
   dx = dy = 0;
-  HWND w = OurFocusedWindow();
+  void* w = OurFocusedWindow();
   if (!w || IsIconic(w)) {
     if (g_captured) { ClipCursor(nullptr); g_captured = false; }
     return;
   }
-  RECT rc; GetClientRect(w, &rc);
-  POINT c{ (rc.right - rc.left) / 2, (rc.bottom - rc.top) / 2 };
+  SrRect rc; GetClientRect(w, &rc);
+  SrPoint c{ (rc.right - rc.left) / 2, (rc.bottom - rc.top) / 2 };
   ClientToScreen(w, &c);
-  POINT p; GetCursorPos(&p);
+  SrPoint p; GetCursorPos(&p);
   if (g_captured) { dx = p.x - c.x; dy = p.y - c.y; }
-  RECT clip; GetWindowRect(w, &clip);
+  SrRect clip; GetWindowRect(w, &clip);
   ClipCursor(&clip);
   SetCursorPos(c.x, c.y);
-  if (!g_captured) { g_captured = true; while (ShowCursor(FALSE) >= 0) {} }
+  if (!g_captured) { g_captured = true; while (ShowCursor(0) >= 0) {} }
 }
 }  // namespace
 
