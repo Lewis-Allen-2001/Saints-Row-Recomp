@@ -209,3 +209,17 @@ Run T3 RESULT: user "0 changes" (log_1 236 s run had the override active). Fully
 city -> the occlusion-count theory is WRONG for the grey look. T2 / T3 felt worse than T1. Override switched OFF by
 default (--query-override turns it on). Lighting parked again; single-pass rendering (T1) kept - it helped.
 Next: the ReXGlue trial (Xenia's GPU code handles queries, resolves, EDRAM properly).
+
+## DIRECTION CHANGE 2026-12-01 20:19 - our own port on the ReXGlue SDK
+Trial: Saints Reborn (ReXGlue + their fixes) "plays like a finished product" on the user's PC (resolution and fps
+options, everything works). User wants this to be THEIR OWN port -> move our project onto the ReXGlue SDK.
+Old runtime (runtime\, test.ps1) stays as it is until the new one passes it.
+Phases:
+1. Stock SDK v0.10.0 (known to build with VS2022 clang on this PC) + a fresh `rexglue init` project in .\rex from
+   the user's default.xex. Fix analysis errors in our manifest. Goal: how far does the stock SDK get? (rex_setup.ps1)
+2. Boot fixes of our own (sign-in, frame flags for VdSwap, ...) - written by us, using Saints Reborn's notes as a
+   map; small pieces reused only with credit (THIRD_PARTY_NOTICES.md).
+3. Graphics: the SDK fixes Saints Row needs (nested indirect buffers, waits on memory, unbound textures white,
+   occlusion queries) - our own patch to the SDK, kept small.
+4. Bring over our game work: single-pass rendering, mouse camera (camera-update hook), input, settings.
+5. Features: resolution / fps options, 60 fps (frame-time pair 0x827AA6D8 + Havok step), then upgrade the SDK.

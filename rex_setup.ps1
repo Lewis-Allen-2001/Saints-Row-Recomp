@@ -1,0 +1,103 @@
+# rex_setup.ps1 - our own Saints Row port on the ReXGlue SDK, phase 1 (2026-12-01).
+#
+# Builds the STOCK ReXGlue SDK (no Saints Reborn patch) and a fresh project of our own in .\rex, from your
+# default.xex, then starts it. Goal of phase 1: see how far the unmodified SDK gets with this game (and which
+# analysis errors / fixes our manifest needs). Our old runtime (runtime\, test.ps1) is untouched.
+#
+# Usage (from the SR-PC-Kit folder):
+#   .\rex_setup.ps1                 SDK (first time only) + project + build + run
+#   .\rex_setup.ps1 -NoRun          stop after building
+#   -Seconds <n>                    run time before the game is closed (default 300)
+#   -Sdk <folder>                   SDK source folder (default ..\rex-sdk)
+#   -Game <folder>                  extracted game (default ..\Saints Row (World) (En,Fr,De,Es,It))
+# Needs: Visual Studio 2022 / Build Tools with "Desktop development with C++" + "C++ Clang Compiler for Windows"
+# (the same as the Saints Reborn trial, which already built on this PC). Logs: rex_setup_log.txt, rex\run_log.txt.
+
+param(
+    [string]$Sdk  = (Join-Path (Split-Path -Parent $PSScriptRoot) "rex-sdk"),
+    [string]$Game = (Join-Path (Split-Path -Parent $PSScriptRoot) "Saints Row (World) (En,Fr,De,Es,It)"),
+    [string]$SdkCommit = "c94f5ebdcb3c9d1a460ca48e04f9758448f8d518",   # ReXGlue SDK v0.10.0 - builds with VS2022 clang
+    [int]$Seconds = 300,
+    [switch]$NoRun
+)
+$ErrorActionPreference = "Continue"
+$Kit = $PSScriptRoot
+$Proj = Join-Path $Kit "rex"
+$SdkInstall = Join-Path $Sdk "out\install\win-amd64"
+Start-Transcript -Path (Join-Path $Kit "rex_setup_log.txt") -Force | Out-Null
+function Say($t) { Write-Host "`n== $t ==" -ForegroundColor Cyan }
+function Stop-Here($t) { Write-Host "`nSTOPPED: $t" -ForegroundColor Red; Stop-Transcript | Out-Null; exit 1 }
+function Must($exe, [string[]]$a) { & $exe @a; if ($LASTEXITCODE -ne 0) { Stop-Here "'$exe $($a -join ' ')' failed (exit $LASTEXITCODE)" } }
+
+# ---- 1. compiler environment (Visual Studio x64 + its clang) ----
+Say "1/5 Loading the Visual Studio build environment"
+$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+if (-not (Test-Path $vswhere)) { Stop-Here "Visual Studio Installer not found" }
+$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath
+if (-not $vs) { Stop-Here "No Visual Studio with 'C++ Clang Compiler for Windows' found" }
+cmd /c "`"$(Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat')`" >nul 2>&1 && set" | ForEach-Object {
+    if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($matches[1])" -Value $matches[2] }
+}
+$env:PATH = (Join-Path $vs "VC\Tools\Llvm\x64\bin") + ";" + $env:PATH
+foreach ($t in "git", "clang", "clang++", "cmake", "ninja") { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { Stop-Here "'$t' not found" } }
+Write-Host "Visual Studio: $vs"
+if (-not (Test-Path (Join-Path $Game "default.xex"))) { Stop-Here "default.xex not found in '$Game' (use -Game)" }
+
+# ---- 2. stock SDK (once) ----
+$stamp = Join-Path $Sdk ".built-$SdkCommit"
+if (-not (Test-Path $stamp)) {
+    Say "2/5 Building the ReXGlue SDK (stock, $($SdkCommit.Substring(0,7))) - first time only, 15-40 minutes"
+    if (-not (Test-Path (Join-Path $Sdk ".git"))) { Must "git" @("clone", "https://github.com/rexglue/rexglue-sdk.git", $Sdk) }
+    Push-Location $Sdk
+    Must "git" @("-c", "advice.detachedHead=false", "checkout", "--force", $SdkCommit)
+    & git submodule update --init --recursive --force --depth 1
+    if ($LASTEXITCODE -ne 0) { Must "git" @("submodule", "update", "--init", "--recursive", "--force") }
+    # Windows git checks out libmspack's symlinks as tiny text files holding the link target: copy the real files.
+    $ms = Join-Path $Sdk "thirdparty\libmspack\cabextract\mspack"
+    if (Test-Path $ms) {
+        Get-ChildItem $ms -File | Where-Object { $_.Length -lt 300 } | ForEach-Object {
+            $rel = (Get-Content -Raw $_.FullName).Trim()
+            if ($rel -match '^(\.\./)+[\w./\\-]+$') { $src = [IO.Path]::GetFullPath((Join-Path $_.DirectoryName $rel)); if (Test-Path $src) { Copy-Item -Force $src $_.FullName } }
+        }
+    }
+    Must "cmake" @("--preset", "win-amd64")
+    Must "cmake" @("--build", "out/build/win-amd64", "--target", "install", "--config", "Release")
+    Pop-Location
+    New-Item -ItemType File -Force $stamp | Out-Null
+} else { Say "2/5 ReXGlue SDK already built - skipped" }
+$rexglue = Join-Path $SdkInstall "bin\rexglue.exe"
+if (-not (Test-Path $rexglue)) { Stop-Here "rexglue.exe not found at $rexglue" }
+$env:CMAKE_PREFIX_PATH = $SdkInstall
+
+# ---- 3. our project (once) ----
+if (-not (Test-Path (Join-Path $Proj "CMakePresets.json"))) {
+    Say "3/5 Creating our ReXGlue project in .\rex"
+    $assets = Join-Path $Kit "rex_init_tmp"
+    New-Item -ItemType Directory -Force $assets | Out-Null
+    Copy-Item -Force (Join-Path $Game "default.xex") $assets
+    Must $rexglue @("init", "--project-name", "saintsrow", "--xex-path", (Join-Path $assets "default.xex"), "--project-root", $Kit)
+    if ((Test-Path (Join-Path $Kit "saintsrow")) -and -not (Test-Path $Proj)) { Rename-Item (Join-Path $Kit "saintsrow") "rex" }
+    Remove-Item -Recurse -Force $assets
+} else { Say "3/5 Project .\rex already exists - skipped" }
+
+# ---- 4. codegen + build ----
+Say "4/5 Recompiling and building (the first time compiles ~34,000 functions: 15-60 minutes)"
+Push-Location $Proj
+Must "cmake" @("--preset", "win-amd64")
+& cmake --build out/build/win-amd64 --config Release 2>&1 | Tee-Object -FilePath (Join-Path $Kit "rex_build_log.txt")
+$buildCode = $LASTEXITCODE
+Pop-Location
+if ($buildCode -ne 0) { Stop-Here "build failed - first errors are in rex_build_log.txt (analysis errors list missing functions to add to the manifest)" }
+$exe = Get-ChildItem -Recurse (Join-Path $Proj "out\build\win-amd64") -Filter "saintsrow.exe" | Select-Object -First 1
+if (-not $exe) { Stop-Here "saintsrow.exe not found after the build" }
+Write-Host "Built: $($exe.FullName)"
+
+# ---- 5. run ----
+if ($NoRun) { Stop-Transcript | Out-Null; exit 0 }
+Say "5/5 Running for $Seconds s (close the window to stop early)"
+$p = Start-Process -FilePath $exe.FullName -ArgumentList @("--game_data_root=`"$Game`"") -WorkingDirectory $exe.DirectoryName `
+     -RedirectStandardOutput (Join-Path $Proj "run_log.txt") -RedirectStandardError (Join-Path $Proj "run_err.txt") -PassThru
+if (-not $p.WaitForExit($Seconds * 1000)) { Stop-Process -Id $p.Id -Force; Write-Host "Closed after $Seconds s." }
+else { Write-Host "Exited by itself after $([int]($p.ExitTime - $p.StartTime).TotalSeconds) s, exit code $($p.ExitCode)" }
+Write-Host "Logs: rex\run_log.txt, rex\run_err.txt"
+Stop-Transcript | Out-Null

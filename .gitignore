@@ -32,3 +32,13 @@ shaders/
 *.bin
 shadercache/
 psocache/
+
+# ReXGlue project build output
+rex/out/
+rex/generated/
+rex/run_log.txt
+rex/run_err.txt
+rex_setup_log.txt
+rex_build_log.txt
+rex_init_tmp/
+rexglue_trial_log.txt
