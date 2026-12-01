@@ -28,7 +28,7 @@ PPC_FUNC(sub_82248360)
             }
             Log("%s\n", line);
         }
-        if (s_logs == 3) WatchGuestWrite(arr + 12);   // the first record's size, on the third logged call
+        // (run 4 put a hardware write watch on record 0's size here - removed: every write to it then trapped)
     }
     __imp__sub_82248360(ctx, base);
 }

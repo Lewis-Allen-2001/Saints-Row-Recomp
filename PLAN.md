@@ -57,5 +57,6 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
 ## Next candidates
 - ~~Cube / 3D textures~~ Done 2026-11-30 (cube maps; the game uses no 3D textures).
 - Explosion / fire effects missing - PARKED 2026-11-30: the effect draws reach the renderer but their vertices land
-  off screen (not depth, not culling). Next: inspect one effect draw's vertex shader / fetch (FINDINGS).
+  off screen (not depth, not culling). Traced (2026-12-01): particle sizes come out 0.3-12 mm from sub_8217D5C8 (envelope * emitter[+68]); emitter
+  data / age maths next (FINDINGS).
 - Frame rate above 30 / micro-stutters.

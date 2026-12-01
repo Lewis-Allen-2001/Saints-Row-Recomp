@@ -1089,3 +1089,13 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
 - Run 4 (diagnostic): effects_diag.cpp overrides sub_82248360 - logs type, record array, count and the first 3
   records of the first 12 calls, and on the third call puts a hardware write watch on record 0's size field
   (WatchGuestWrite) to name the code that computes it.
+- Run 2026-12-01 01:29 (effects run 4): input records (32 bytes): +0 8, +4 pointer, +8 colour bytes (FFFFFFxx),
+  +12 SIZE, +16 -0.0, +20 1.0. The sizes are NOT zero here but tiny: 0.0003 - 0.012 (world units = metres, so 0.3 -
+  12 mm quads -> no pixels). Writer: sub_8217D5C8 (particle update, several game threads):
+  size = envelope(age) * emitter[+68], envelope = fade in / out from emitter[+96] / [+100] against the particle age
+  (f29), 0..1. So either the emitter's size parameter (+68) is ~100x too small or the age / envelope maths is off -
+  the earlier "0" sizes are particles at age 0 (envelope 0). Emitter data comes from binary effect files
+  (data\maps\Effects, "$Emitter" lists), not a text table we can check by eye. Cause not pinned down with 4 of the 5
+  budgeted runs; PARKED. Next if resumed: log the emitter block (r28 in sub_8217D5C8: +68 size, +96 / +100 fade
+  times, +104 / +108) and the particle age, and compare with Xenia (installed next to the kit) - e.g. a Xenia run
+  dumping the same record memory. The hardware watch is removed (it trapped on every write); the record log stays.
