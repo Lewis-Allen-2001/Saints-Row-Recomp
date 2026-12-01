@@ -44,7 +44,7 @@ std::vector<uint64_t> g_highlightShaders;   // --highlight-shader h1,h2: paint t
 uint64_t g_traceShader = 0;   // --trace-shader HASH (with --pixel-log)
 // Shadows run 1 (2026-12-01): every pixel shader that samples slot 15 (the shadow map) is built with the trace hooks,
 // so F9 records each instruction's result at one pixel for all of them (the ground shader included) in one frame.
-bool g_traceShadowShaders = true;
+bool g_traceShadowShaders = false;   // run 1c done (trace found); off again - the hooks make those shaders slow to build
 static std::set<uint64_t> g_tracedPs;
 static std::vector<uint64_t> g_traceDrawPs;   // pixel shader of each traced draw (same order as g.traceDraws)
 std::vector<uint64_t> g_logTexShaders;   // --log-textures h1,h2
@@ -2116,6 +2116,22 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         if (s_seen.size() < 24 && s_seen.insert(psCode.hash).second)
             Log(">> renderer: alpha-to-mask draw, ps %016llX, colorcontrol %08X, %s\n", (unsigned long long)psCode.hash,
                 regs[0x2202], opaque ? "opaque -> blended by coverage" : "game blend kept");
+    }
+    {   // Lighting run 2 (2026-12-01): the ground's sun term came out 0 (N.L = -0.73) where the shadow test said "lit".
+        // The light vector comes from the ground vertex shaders: tangent-space (c2 - position), view vector from c10.
+        // Log those constants every 30 frames so looking down (lit) and looking ahead (grey) can be compared.
+        static uint32_t s_lastLog[2] = { ~0u, ~0u };
+        int which = vsCode.hash == 0xA18F7D666DCBB1E7ull ? 0 : vsCode.hash == 0x19E83850624041FAull ? 1 : -1;
+        if (which >= 0 && g.frameNumber % 30 == 0 && s_lastLog[which] != g.frameNumber)
+        {
+            s_lastLog[which] = g.frameNumber;
+            auto C = [&](uint32_t base, int i, char* b, size_t n) { snprintf(b, n, "(%.3f %.3f %.3f %.3f)", RegF(regs, base + i * 4), RegF(regs, base + i * 4 + 1), RegF(regs, base + i * 4 + 2), RegF(regs, base + i * 4 + 3)); };
+            char v2[64], v10[64], v4[64], v5[64], v6[64], v7[64], p5[64], p40[64], p254[64];
+            C(0x4000, 2, v2, 64); C(0x4000, 10, v10, 64); C(0x4000, 4, v4, 64); C(0x4000, 5, v5, 64); C(0x4000, 6, v6, 64); C(0x4000, 7, v7, 64);
+            C(0x4400, 5, p5, 64); C(0x4400, 40, p40, 64); C(0x4400, 254, p254, 64);
+            Log(">> ground light consts (frame %u, vs %016llX ps %016llX): vs c2 %s c10 %s | vs c4-7 %s %s %s %s | ps c5 %s c40 %s c254 %s\n",
+                g.frameNumber, (unsigned long long)vsCode.hash, (unsigned long long)psCode.hash, v2, v10, v4, v5, v6, v7, p5, p40, p254);
+        }
     }
     ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, blendCtl, regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt, depthBias, slopeBias);
     if (!pso) { Skip(6); return; }

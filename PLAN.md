@@ -118,3 +118,14 @@ are 800 wide, so the hook waited for pixel (640,612) while the pixel log shows t
 (b) only the first 64 shadow-shader draws per frame could be traced; (c) the buffer wasn't cleared between traces.
 Pixel log did show the final ground draw: ps 87262D797251F454 -> grey 0.173 (that's the shader to read).
 Run 1c: pixel mapping as the pixel log, 1024 draws, buffer cleared after each trace, 4 traces (frames 1800-4500).
+Run 1c RESULT (trace worked). Ground pixel in front of the player, two frames:
+- frame 2701, ps 34AD5E04: shadow coords (0.57, 0.48), receiver depth 0.276, map texels 0.364-0.372 -> d < t -> "in
+  shadow"; fade 1 (22 units away) -> sun term x0. Something sits in the map above the ground there (map is ~36 draws:
+  characters/props only), or depth conventions differ - open.
+- frame 4501, ps F18339A3 (vs A18F7D66): shadow test says LIT (texels 0), but the sun term was already 0 before it:
+  N.L = dot(normal-map normal, normalize(light vector interpolant)) = -0.725 -> max(0) = 0. So the ground faces AWAY
+  from the sun by our numbers. This is the bigger bug: it removes the sun even with no shadow.
+- VS A18F7D66: light vector = tangent-space (c2.xyz - world pos), view vector = (c10 - world pos). Both constants come
+  from the game's CPU code each draw. Theory: one of them changes with camera pitch (lit looking down, not ahead).
+Run 2 (measure, decisive): log vs c2/c10/c4-7 and ps c5/c40/c254 for the two ground vertex shaders every 30 frames.
+Trace hooks switched off again (slow builds).
