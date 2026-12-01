@@ -58,7 +58,10 @@ if (-not (Test-Path $stamp)) {
     if ($LASTEXITCODE -ne 0) { Must "git" @("submodule", "update", "--init", "--recursive", "--force") }
     foreach ($pt in $patches) {
         Write-Host "Applying our SDK patch $($pt.Name)"
-        Must "git" @("apply", "--whitespace=nowarn", $pt.FullName)
+        # Git on Windows may check the .patch out with CRLF line endings; the SDK sources are LF. Apply an LF copy.
+        $lf = Join-Path $env:TEMP $pt.Name
+        [IO.File]::WriteAllText($lf, ([IO.File]::ReadAllText($pt.FullName) -replace "`r`n", "`n"))
+        Must "git" @("apply", "--whitespace=nowarn", "--ignore-whitespace", $lf)
     }
     Get-ChildItem $Sdk -Filter ".built-*" -Force | Remove-Item -Force
     # Windows git checks out libmspack's symlinks as tiny text files holding the link target: copy the real files.
