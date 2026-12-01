@@ -1,0 +1,6 @@
+# Third-party notices
+
+## Saints Reborn by Whompay
+https://github.com/whompay/SaintsReborn - Apache License 2.0.
+Ideas and game addresses from Saints Reborn are used in this project (see SAINTSREBORN_NOTES.md), currently:
+- runtime/tiling.cpp - single-pass rendering (render configs at 0x827D6D38, hook on sub_82183008).

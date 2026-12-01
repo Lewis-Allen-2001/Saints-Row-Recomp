@@ -184,3 +184,10 @@ correct data exists; next = capture tool comparing a lit and a grey frame draw-b
 command parsing ~30 ms/frame in busy streets), fire/explosion effects (particle size from emitter data).
 Still in the code as diagnostics: per-frame ">> frame N: drawn/skipped/copies" lines (frames 1500-9000), fps/gpu-thread
 lines every 5 s, F12 pacing toggle. Remove or keep when resuming.
+
+## RESUMED 2026-12-01 16:00 - Saints Reborn notes (SAINTSREBORN_NOTES.md)
+Run T1 (fix): single-pass rendering - all 9 render configs rewritten to 1x / one full-screen tile before
+sub_82183008 lays them out (idea from Saints Reborn, credited in THIRD_PARTY_NOTICES.md). --keep-tiling = old.
+Expected: no 800-wide strips (log: "single-pass rendering: N render configs changed"), no seam, the scene drawn once
+per frame (draw count per frame should roughly halve in the city), maybe steadier lighting. Risk: our renderer has
+strip-specific code (resolve remap, depth-clear workaround, pixel-log mapping) that may now misbehave.
