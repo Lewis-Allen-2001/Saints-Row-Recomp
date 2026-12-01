@@ -1334,6 +1334,19 @@ void Resolve(const uint32_t* regs)
             uint32_t size = pitchA * heightA * kv.second.bpp;
             if (destRaw > kv.first && destRaw < kv.first + size)
             {
+                // Only a later tile of the SAME image: same pitch and same kind (depth / colour). Without this check
+                // (until 2026-12-01) the scene's depth copy, whose destination lies inside the 960x960 shadow map's
+                // memory, was redirected INTO the shadow map image every frame - shaders then compared against camera
+                // depth and found everything lit (no character shadows).
+                bool sameImage = pitchA == ((dw + 31) & ~31u) && kv.second.depth == (src == 4);
+                static int s_remapLogs = 0;
+                if (s_remapLogs < 20 && g.frameNumber > 600)
+                {
+                    s_remapLogs++;
+                    Log(">> resolve to %08X lies inside image %08X (%ux%u %s): dest pitch %u, source %u -> %s\n", destRaw, kv.first, kv.second.w, kv.second.h,
+                        kv.second.depth ? "depth" : "colour", dw, src, sameImage ? "treated as a tile of it" : "NOT the same image - kept separate");
+                }
+                if (!sameImage) continue;
                 uint32_t tileBytes = 32 * 32 * kv.second.bpp, idx = (destRaw - kv.first) / tileBytes, perRow = pitchA / 32;
                 dx = (int)(idx % perRow) * 32; dy = (int)(idx / perRow) * 32;
                 dest = kv.first;

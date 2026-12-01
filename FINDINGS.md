@@ -1122,3 +1122,9 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   960 shadow-map copy is skipped or reads the wrong depth target, so the shaders compare against scene depth ->
   everything "lit". Run 3 (diagnostic): log EVERY depth resolve after frame 600 (first 40) - registers, rect, the
   size reference and depth target it resolves to, draw counts, and whether it was copied or SKIPPED.
+- User (02:08): too many test runs, not enough fixes - fair: rule 3 says 2 diagnostics then a fix. Run 3 is now the
+  FIX (batched with the resolve log, rule 4). Read: resolves whose destination lies inside an existing resolved image
+  are redirected into it as a "tile" (written for the 2-tile colour copies). Nothing checked that it is the same
+  image, so the scene depth copy whose destination falls inside the 960x960 shadow map's 3.6 MB was redirected into
+  112FA000 - matching run 2 (112FA000 receiving 800-wide scene tiles). Fix: redirect only when the destination pitch
+  and kind (depth / colour) match; every redirect decision after frame 600 is logged (first 20).
