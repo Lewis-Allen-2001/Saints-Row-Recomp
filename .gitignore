@@ -43,3 +43,4 @@ rex_build_log.txt
 rex_init_tmp/
 rexglue_trial_log.txt
 rex/assets/
+rex_test_summary.txt
