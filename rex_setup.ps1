@@ -108,6 +108,8 @@ Pop-Location
 if ($buildCode -ne 0) { Stop-Here "build failed - first errors are in rex_build_log.txt (analysis errors list missing functions to add to the manifest)" }
 $exe = Get-ChildItem -Recurse (Join-Path $Proj "out\build\win-amd64-release") -Filter "saintsrow.exe" | Select-Object -First 1
 if (-not $exe) { Stop-Here "saintsrow.exe not found after the build" }
+# The GPU plugin (rexgpu-xenos.dll) isn't copied by the build - only rexruntime.dll is.
+foreach ($dll in Get-ChildItem (Join-Path $SdkInstall "bin") -Filter "*.dll") { Copy-Item -Force $dll.FullName $exe.DirectoryName }
 Write-Host "Built: $($exe.FullName)"
 
 # ---- 5. run ----
@@ -116,6 +118,6 @@ Say "5/5 Running for $Seconds s (close the window to stop early)"
 $p = Start-Process -FilePath $exe.FullName -ArgumentList @("--game_data_root=`"$Game`"") -WorkingDirectory $exe.DirectoryName `
      -RedirectStandardOutput (Join-Path $Proj "run_log.txt") -RedirectStandardError (Join-Path $Proj "run_err.txt") -PassThru
 if (-not $p.WaitForExit($Seconds * 1000)) { Stop-Process -Id $p.Id -Force; Write-Host "Closed after $Seconds s." }
-else { Write-Host "Exited by itself after $([int]($p.ExitTime - $p.StartTime).TotalSeconds) s, exit code $($p.ExitCode)" }
-Write-Host "Logs: rex\run_log.txt, rex\run_err.txt"
+else { Write-Host "Exited by itself, exit code $($p.ExitCode)" }
+Write-Host "Logs: $(Join-Path $exe.DirectoryName 'logs')"
 Stop-Transcript | Out-Null

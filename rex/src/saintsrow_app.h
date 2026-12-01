@@ -18,7 +18,12 @@ class SaintsrowApp : public rex::ReXApp {
 
   // Override virtual hooks for customization:
   // void OnPostInitLogging() override {}
-  // void OnPreSetup(rex::RuntimeConfig& config) override {}
+  // The stock app only loads a GPU when the gpu_plugin setting names one, and its default is empty - which gave a
+  // black window with "no GPU emulation loaded" in the log. Saints Row needs the Xenos GPU (rexgpu-xenos.dll, copied
+  // next to the exe by rex_setup.ps1). --gpu_plugin=<name> on the command line still overrides this.
+  void OnPreSetup(rex::RuntimeConfig& config) override {
+    if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
+  }
   // void OnLoadXexImage(std::string& xex_image) override {}
   // void OnPostLoadXexImage() override {}
   // void OnPostSetup() override {}

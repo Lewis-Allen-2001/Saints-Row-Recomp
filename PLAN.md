@@ -223,3 +223,7 @@ Phases:
    occlusion queries) - our own patch to the SDK, kept small.
 4. Bring over our game work: single-pass rendering, mouse camera (camera-update hook), input, settings.
 5. Features: resolution / fps options, 60 fps (frame-time pair 0x827AA6D8 + Havok step), then upgrade the SDK.
+Phase 1 progress: SDK v0.10.0 stock built (VS 2026 clang found), project in rex/, codegen passed after adding 2
+functions (+19 vtable-only ones), exe built. First launch: black window, log "no GPU emulation loaded (gpu_plugin
+not set)". Fix: our app defaults gpu_plugin to "xenos"; rex_setup copies rexgpu-xenos.dll next to the exe.
+Game log: rex\out\build\win-amd64-release\logs\saintsrow_NNN.log.
