@@ -1099,3 +1099,10 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   budgeted runs; PARKED. Next if resumed: log the emitter block (r28 in sub_8217D5C8: +68 size, +96 / +100 fade
   times, +104 / +108) and the particle age, and compare with Xenia (installed next to the kit) - e.g. a Xenia run
   dumping the same record memory. The hardware watch is removed (it trapped on every write); the record log stays.
+- Shadows (option 2, user budget 5 runs), 2026-12-01. User video (intro -> first mission, 301 s): in gameplay the
+  characters cast NO shadow on the ground at all (player standing on the street / in the park), scenes look flat;
+  the shadow maps ARE rendered (960x960 depth, copied every frame to R32_FLOAT images 112FA000 / 10BCA000 and
+  sampled). So the shadow test in the sampling shaders comes out "lit" (or the map holds the wrong values).
+  Run 1 (diagnostic): every distinct (pixel shader, slot) that samples a depth copy is logged with its fetch
+  constant (format, clamp, filter), and the first depth copies after frame 600 are read back: min / max / mean,
+  % exactly 0 / 1, and the middle row - to compare with the comparison maths in those shaders (read here after).

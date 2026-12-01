@@ -185,6 +185,7 @@ struct State
     struct Probe { uint64_t draw, vs, ps; uint32_t depthCtl, stencil; };
     std::vector<Probe> probes;
     bool traceCopyPending = false, probeCopyPending = false;
+    struct DepthRb { ID3D12Resource* res = nullptr; UINT64 size = 0; bool pending = false; uint32_t slot = 0, frame = 0, dest = 0, w = 0, h = 0, pitch = 0, depthCtl = 0; int x0 = 0, y0 = 0; } depthRb;
     // effects diagnostic (2026-11-30 run 2): on the F9 frame, every see-through draw (depth writes off, blended) into a
     // full-size target gets an occlusion query around the real draw: 0 samples = nothing survived depth/stencil
     struct EffDraw { uint64_t draw, vs, ps; uint32_t blend, depthCtl, colorCtl; float alphaRef; uint32_t prim, count; std::string tex; uint32_t surf = 0; };
@@ -1441,6 +1442,35 @@ void Resolve(const uint32_t* regs)
                     d2.pResource = r.res; d2.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
                     D3D12_BOX box{ (UINT)rx0, (UINT)ry0, 0, (UINT)rx0 + cw, (UINT)ry0 + ch, 1 };
                     g.list->CopyTextureRegion(&d2, (UINT)tx, (UINT)ty, 0, &s2, &box);
+                    static int s_rb = 0;
+                    if (s_rb < 6 && !g.depthRb.pending && g.frameNumber > 600)
+                    {   // shadow diagnostic: read back this depth copy (values the game will compare against)
+                        s_rb++;
+                        D3D12_RESOURCE_DESC sd = dt->scratch->GetDesc();
+                        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{}; UINT64 total = 0;
+                        g.dev->GetCopyableFootprints(&sd, 0, 1, 0, &fp, nullptr, nullptr, &total);
+                        if (!g.depthRb.res || g.depthRb.size < total)
+                        {
+                            if (g.depthRb.res) g.frames[g.frame].tempUploads.push_back(g.depthRb.res);
+                            D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
+                            D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = total; bd.Height = 1;
+                            bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                            g.depthRb.res = nullptr;
+                            g.dev->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g.depthRb.res));
+                            g.depthRb.size = total;
+                        }
+                        if (g.depthRb.res)
+                        {
+                            D3D12_TEXTURE_COPY_LOCATION rs{}, rd2{};
+                            rs.pResource = dt->scratch; rs.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                            rd2.pResource = g.depthRb.res; rd2.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; rd2.PlacedFootprint = fp;
+                            rd2.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R32_FLOAT;
+                            g.list->CopyTextureRegion(&rd2, 0, 0, 0, &rs, nullptr);
+                            g.depthRb.pending = true; g.depthRb.slot = g.frame; g.depthRb.frame = g.frameNumber; g.depthRb.dest = dest;
+                            g.depthRb.w = (UINT)(rx1 - rx0); g.depthRb.h = (UINT)(ry1 - ry0); g.depthRb.x0 = rx0; g.depthRb.y0 = ry0;
+                            g.depthRb.pitch = fp.Footprint.RowPitch; g.depthRb.depthCtl = regs[0x2200];
+                        }
+                    }
                 }
                 D3D12_RESOURCE_BARRIER b3[2] = {
                     Transition(dt->scratch, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
@@ -1837,6 +1867,16 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         uint32_t dim = (ps->info.textureMask & (1u << slot)) ? ps->info.textureDim[slot] : vs->info.textureDim[slot];
         bool fromResolve = false;
         D3D12_CPU_DESCRIPTOR_HANDLE s = used ? GetTexture(regs, slot, dim, &fromResolve) : g.nullSrv2D;
+        if (used && fromResolve)
+        {   // shadow diagnostic (2026-12-01): every distinct (pixel shader, slot) that samples a DEPTH copy (shadow maps)
+            const uint32_t* f = &regs[0x4800 + slot * 6];
+            auto it = g.resolved.find(f[1] & 0x1FFFF000u);
+            static std::set<std::pair<uint64_t, uint32_t>> s_shadowUsers;
+            if (it != g.resolved.end() && it->second.depth && s_shadowUsers.size() < 24 && s_shadowUsers.insert({ psCode.hash, slot }).second)
+                Log(">> shadow map sampled: ps %016llX vs %016llX slot %u image %08X %ux%u fetch %08X %08X %08X %08X %08X %08X (format %u, clamp %u/%u, filter mag %u min %u)\n",
+                    (unsigned long long)psCode.hash, (unsigned long long)vsCode.hash, slot, it->first, it->second.w, it->second.h,
+                    f[0], f[1], f[2], f[3], f[4], f[5], f[1] & 0x3F, (f[0] >> 10) & 7, (f[0] >> 13) & 7, (f[3] >> 19) & 3, (f[3] >> 21) & 3);
+        }
         if (used) samplerKeys[slot] = SamplerKey(&regs[0x4800 + slot * 6]);
         if (used && EffCensusFrame())
         {
@@ -2385,6 +2425,28 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     nf.tempUploads.clear();
     nf.alloc->Reset();
     g.list->Reset(nf.alloc, nullptr);
+    if (g.depthRb.pending && g.depthRb.slot == g.frame)
+    {   // the frame that copied it has finished on the GPU (fence waited above)
+        g.depthRb.pending = false;
+        float* p = nullptr; D3D12_RANGE all{ 0, (SIZE_T)g.depthRb.size };
+        if (SUCCEEDED(g.depthRb.res->Map(0, &all, (void**)&p)))
+        {
+            auto at = [&](int x, int y) { return *(const float*)((const uint8_t*)p + (size_t)y * g.depthRb.pitch + (size_t)x * 4); };
+            float mn = 1e30f, mx = -1e30f; double sum = 0; uint64_t n = 0, zeros = 0, ones = 0;
+            for (UINT y = 0; y < g.depthRb.h; y += 2)
+                for (UINT x = 0; x < g.depthRb.w; x += 2)
+                {
+                    float v = at(g.depthRb.x0 + x, g.depthRb.y0 + y);
+                    mn = std::min(mn, v); mx = std::max(mx, v); sum += v; n++; zeros += v == 0.0f; ones += v == 1.0f;
+                }
+            std::string row; char b[24];
+            for (int k = 0; k < 9; k++) { snprintf(b, sizeof b, " %.4f", at(g.depthRb.x0 + (int)(g.depthRb.w * (k + 0.5f) / 9), g.depthRb.y0 + (int)g.depthRb.h / 2)); row += b; }
+            Log(">> shadow map depth copy %08X (frame %u, %ux%u, depthctl of its draws %08X): min %.5f max %.5f mean %.5f, exactly 0: %llu%%, exactly 1: %llu%% | middle row:%s\n",
+                g.depthRb.dest, g.depthRb.frame, g.depthRb.w, g.depthRb.h, g.depthRb.depthCtl, mn, mx, n ? sum / n : 0.0,
+                n ? zeros * 100 / n : 0, n ? ones * 100 / n : 0, row.c_str());
+            D3D12_RANGE none{ 0, 0 }; g.depthRb.res->Unmap(0, &none);
+        }
+    }
     if (g.effCopyPending)
     {
         g.effCopyPending = false;
