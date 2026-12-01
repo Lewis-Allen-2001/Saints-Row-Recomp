@@ -417,7 +417,7 @@ int main(int argc, char** argv)
         }
         else if (a == "--sync-shaders") { extern bool g_asyncShaders; g_asyncShaders = false; Log("sync-shaders: new shaders compile on the GPU thread (freezes instead of pop-in)\n"); }
         else if (a == "--gpu-lag") { extern bool g_gpuLag; g_gpuLag = true; Log("gpu-lag: the GPU thread starts a frame only after the game has finished it\n"); }
-        else if (a == "--query-original") { extern bool g_queryOriginal; g_queryOriginal = true; Log("query-original: the game's own occlusion query GetData\n"); }
+        else if (a == "--query-override") { extern bool g_queryOriginal; g_queryOriginal = false; Log("query-override: occlusion queries all report fully visible\n"); }
         else if (a == "--keep-tiling") { extern bool g_keepTiling; g_keepTiling = true; Log("keep-tiling: the game's own tiled (strip) render configs\n"); }
         else if (a == "--gpu-sync") { extern bool g_gpuSync; g_gpuSync = true; Log("gpu-sync: each swap waits until the GPU thread has caught up\n"); }
         else if (a == "--no-depth-clear-workaround") { extern bool g_depthClearWorkaround; g_depthClearWorkaround = false; Log("renderer: depth-clear workaround off\n"); }

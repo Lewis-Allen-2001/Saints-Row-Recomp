@@ -16,7 +16,7 @@
 #include <atomic>
 #include <chrono>
 
-bool g_queryOriginal = false;   // --query-original (main.cpp): the game's own GetData
+bool g_queryOriginal = true;    // 2026-12-01: override OFF by default again (runs T2/T3 made the lighting worse, not better); --query-override turns it on
 static std::atomic<uint64_t> s_ready{0}, s_pending{0}, s_zero{0};
 
 extern "C" PPC_FUNC(__imp__sub_825D4748);

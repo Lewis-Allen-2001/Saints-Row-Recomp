@@ -205,3 +205,7 @@ step back; video 16-23-10 has fewer flicker jumps but a flat grey look). So the 
 visible / expected = how much of a light is seen, scaling its brightness), and our made-up counts are too small.
 Run T3 (fix): every occlusion query reports 1280x720 visible samples (fully visible, every frame, consistent).
 Expected: lighting steadily LIT. Possible side effect: lights / flares through walls (real GPU queries later).
+Run T3 RESULT: user "0 changes" (log_1 236 s run had the override active). Fully-visible answers did not light the
+city -> the occlusion-count theory is WRONG for the grey look. T2 / T3 felt worse than T1. Override switched OFF by
+default (--query-override turns it on). Lighting parked again; single-pass rendering (T1) kept - it helped.
+Next: the ReXGlue trial (Xenia's GPU code handles queries, resolves, EDRAM properly).
