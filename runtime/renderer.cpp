@@ -2122,6 +2122,19 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         // Log those constants every 30 frames so looking down (lit) and looking ahead (grey) can be compared.
         static uint32_t s_lastLog[2] = { ~0u, ~0u };
         int which = vsCode.hash == 0xA18F7D666DCBB1E7ull ? 0 : vsCode.hash == 0x19E83850624041FAull ? 1 : -1;
+        // run 4: every ground draw of two whole frames - does c2 (sun) change per object the way c10 (camera) does?
+        // c10 is object-space (it differs per object); if c2 stays the same world value for every object, the sun
+        // is never brought into the object's space and rotated objects (z-up terrain pieces) get it from the side.
+        static int s_frameDraws = 0;
+        if (which >= 0 && (g.frameNumber == 1800 || g.frameNumber == 3600) && s_frameDraws < 300)
+        {
+            s_frameDraws++;
+            Log(">> ground draw (frame %u, vs %d): c2 %.1f %.1f %.1f | c10 %.2f %.2f %.2f | c4 %.3f %.3f %.3f %.2f | c20 %.4f %.4f %.4f %.3f\n",
+                g.frameNumber, which, RegF(regs, 0x4000 + 8), RegF(regs, 0x4000 + 9), RegF(regs, 0x4000 + 10),
+                RegF(regs, 0x4000 + 40), RegF(regs, 0x4000 + 41), RegF(regs, 0x4000 + 42),
+                RegF(regs, 0x4000 + 16), RegF(regs, 0x4000 + 17), RegF(regs, 0x4000 + 18), RegF(regs, 0x4000 + 19),
+                RegF(regs, 0x4000 + 80), RegF(regs, 0x4000 + 81), RegF(regs, 0x4000 + 82), RegF(regs, 0x4000 + 83));
+        }
         if (which >= 0 && g.frameNumber % 30 == 0 && s_lastLog[which] != g.frameNumber)
         {
             s_lastLog[which] = g.frameNumber;

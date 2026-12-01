@@ -137,3 +137,11 @@ All shader maths in between checks out (cross product, dots), so either the vert
 we think, or our 2_10_10_10 decode is wrong. "Looks lit when looking down" = likely a different ground shader
 (distance LOD) that doesn't use these vertex normals.
 Run 3 (measure, one shot): raw vertex dwords + our decode of dwords 3/4 for the ground vertex shader A18F7D66.
+Run 3 RESULT: our vertex decode is right (props: flat top -> normal (0,1,0), side -> (1,0,0); 2_10_10_10 signed).
+Ground mesh normals are tilted ((0.23,0.75,0.62), (0.26,-0.40,0.88)) - looks like z-up object space for terrain.
+Run 2's constants fit that: c10 (camera, object space) has z ~ 0.7-1.7 (camera height!) for many draws, while c2
+(sun) always has y ~3500 as if every object were y-up, and barely changes between objects.
+THEORY: the sun position is not being brought into each object's own space (c10 is, c2 isn't) - so objects whose
+space is rotated (terrain) get the sun from the side/below. That is game CPU code (possibly a recompiled vector-
+math routine). Run 4 (measure, decisive): every ground draw of 2 whole frames: c2, c10, c4 row, c20 row.
+If this doesn't lead to a fix -> park lighting/shadows with notes and move to cube maps.
