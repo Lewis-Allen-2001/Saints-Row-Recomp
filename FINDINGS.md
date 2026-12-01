@@ -1114,3 +1114,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   If the 960 map held only its clear value (0 = far in reversed Z) every fragment would be "lit" - the symptom.
   Run 2 (diagnostic): read back 112FA000 itself; at each depth copy log how many depth-tested / depth-writing draws
   went into that depth target since its last copy; log bool 128 and c254 at the shadow-sampling draws.
+- Run 2026-12-01 02:05 (shadows run 2): bool 128 is ON at every shadow-sampling draw (shadows enabled). The copies
+  that reached 112FA000 after frame 600 came from the SCENE depth target (EDRAM base 920, 800x736, tile rects
+  0-800 / 0-480, "0 depth-writing draws since last copy") - the read-back holds scene depth (0.002-0.077), not a
+  shadow map. The real shadow-map resolve (seen once early: RB_SURFACE_INFO 0F0003C0 = pitch 960, RB_DEPTH_INFO
+  00010000 = EDRAM base 0, dest 112FA000 pitch 960) did not show up among the logged copies. Theory: in gameplay the
+  960 shadow-map copy is skipped or reads the wrong depth target, so the shaders compare against scene depth ->
+  everything "lit". Run 3 (diagnostic): log EVERY depth resolve after frame 600 (first 40) - registers, rect, the
+  size reference and depth target it resolves to, draw counts, and whether it was copied or SKIPPED.

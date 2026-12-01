@@ -1384,6 +1384,20 @@ void Resolve(const uint32_t* regs)
     }
     // depth resolve (source 4): e.g. the shadow map, later sampled as k_24_8_FLOAT. Depth planes can only be copied
     // whole, so copy into a full-size R32 scratch first, then the rectangle into the destination image (R32_FLOAT).
+    if (src == 4)
+    {   // shadow diagnostic run 3: EVERY depth resolve after frame 600 (first 40), taken or not, with what it would copy
+        static int s_all = 0;
+        if (g.frameNumber > 600 && s_all < 40)
+        {
+            s_all++;
+            State::ColorTarget* sr = (command < 2 && dest && dw && dh) ? GetColorTarget(regs[0x2001] & 0x1FFF, pitch, tw, th, HostColorFormat((regs[0x2001] >> 16) & 0xF)) : nullptr;
+            State::DepthTarget* d2 = sr ? GetDepthTarget(regs[0x2002] & 0x1FFF, sr->w, sr->h, 0.0f) : nullptr;
+            Log(">> depth resolve (frame %u): surface %08X colour info %08X depth info %08X -> dest %08X %ux%u, command %u, rect %d,%d-%d,%d, size ref %ux%u, depth target %p (%ux%u, %u z-draws / %u z-writes since its copy) %s\n",
+                g.frameNumber, regs[0x2000], regs[0x2001], regs[0x2002], dest, dw, dh, command, rx0, ry0, rx1, ry1, sr ? sr->w : 0, sr ? sr->h : 0,
+                (void*)d2, d2 ? d2->w : 0, d2 ? d2->h : 0, d2 ? d2->zDraws : 0, d2 ? d2->zWriteDraws : 0,
+                (command < 2 && dest && dw && dh && rx1 > rx0 && ry1 > ry0 && d2) ? "copied" : "SKIPPED");
+        }
+    }
     if (src == 4 && command < 2 && dest && dw && dh && rx1 > rx0 && ry1 > ry0)
     {
         State::ColorTarget* sizeRef = GetColorTarget(regs[0x2001] & 0x1FFF, pitch, tw, th, HostColorFormat((regs[0x2001] >> 16) & 0xF));   // the size draws used
