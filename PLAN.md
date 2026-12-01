@@ -64,3 +64,4 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
 ## Option 2 shadows - run log (budget 5)
 1-2 diagnostics; 3 fix (shadow map no longer overwritten: worked); 4 fix (white stand-in for unset slot-14 light mask).
 If run 4 fails: 1 run left - then park and move to option 3 (frame rate, 3 runs).
+Run 4 failed (bool130 is 0; reverted). Shadows PARKED after 4 of 5 runs - no third guess. Next: option 3, frame rate (3 runs).

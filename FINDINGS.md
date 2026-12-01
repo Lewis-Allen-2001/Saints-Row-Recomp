@@ -1139,3 +1139,14 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   null view -> mask 0 -> no sun near the camera. Far ground (camera pulled back when looking down) is past the fade -> lit.
 - Fix (run 4): unset 2D fetch in slot 14 gets a 1x1 WHITE stand-in (= no attenuation). Logs bool130 and c14.
   Theory status: strong (explains view-dependence), confirmed or not by this run.
+
+## Shadows run 4 result - PARKED (2026-12-01)
+- Run 4 (white stand-in for slot 14) did nothing: log shows bool130 = 0 for every one of those shaders, so the
+  slot-14 mask branch never runs. Theory disproved; change reverted.
+- What run 4's log DID explain: the bool128 shadow test is faded by c14 = (60, 125, 0.25, 0.057):
+  fade = saturate(0.25 * (60 - r7.z)) -> full strength within ~56 units of the camera, off beyond 60.
+  So "looking down = lit" is just the ground being > 60 units away (shadow test switched off), and "looking ahead =
+  dark" means the shadow test returns IN SHADOW for nearly all near ground, though 93% of the map is cleared (0).
+- Kept: run 3 fix (shadow map no longer overwritten by scene depth) - real gain.
+- Next lead when resumed: per-pixel readback for one near ground pixel of ps 5BA08A82/448FC2F7: receiver d
+  (r5.y), shadow UV (r5.z, r5.x) and the 4 texels it fetched. That says directly whether d, the UV or the map is wrong.

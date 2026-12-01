@@ -168,9 +168,6 @@ struct State
     struct CubeTex { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; uint64_t stamp = ~0ull; DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN; UINT w = 0, h = 0; };
     std::unordered_map<uint64_t, CubeTex> cubes;   // cube maps (6 faces), from resolves (rebuilt when a face changes) or guest memory
     D3D12_CPU_DESCRIPTOR_HANDLE nullSrv2D{}, nullSrv3D{}, nullSrvCube{}, nullBuffer{};
-    D3D12_CPU_DESCRIPTOR_HANDLE whiteSrv2D{};   // 1x1 white: stand-in for the never-set light-mask slot 14 (see BindTextures)
-    ID3D12Resource* whiteTex = nullptr;
-    uint64_t whiteMaskDraws = 0;
     // statistics for the window title
     uint64_t draws = 0, drawn = 0, skipped = 0;
     uint32_t skipReasons[8] = {};
@@ -287,27 +284,6 @@ bool Init()
     nv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; nv.Texture2D.MipLevels = 1; g.nullSrv2D = CpuSrv(); g.dev->CreateShaderResourceView(nullptr, &nv, g.nullSrv2D);
     nv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D; nv.Texture3D.MipLevels = 1; g.nullSrv3D = CpuSrv(); g.dev->CreateShaderResourceView(nullptr, &nv, g.nullSrv3D);
     nv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE; nv.TextureCube.MipLevels = 1; g.nullSrvCube = CpuSrv(); g.dev->CreateShaderResourceView(nullptr, &nv, g.nullSrvCube);
-    {   // 1x1 white texture (CPU-written custom heap, no upload needed). Falls back to the black null view if unsupported.
-        D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_CUSTOM; hp.CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_BACK; hp.MemoryPoolPreference = D3D12_MEMORY_POOL_L0;
-        D3D12_RESOURCE_DESC wd{}; wd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; wd.Width = 1; wd.Height = 1; wd.DepthOrArraySize = 1; wd.MipLevels = 1;
-        wd.Format = DXGI_FORMAT_R8G8B8A8_UNORM; wd.SampleDesc.Count = 1; wd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-        g.whiteSrv2D = g.nullSrv2D;
-        if (SUCCEEDED(g.dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &wd, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&g.whiteTex)))
-            && SUCCEEDED(g.whiteTex->Map(0, nullptr, nullptr)))
-        {
-            const uint32_t white = 0xFFFFFFFFu;
-            HRESULT whr = g.whiteTex->WriteToSubresource(0, nullptr, &white, 4, 4);
-            g.whiteTex->Unmap(0, nullptr);
-            if (SUCCEEDED(whr))
-            {
-                D3D12_SHADER_RESOURCE_VIEW_DESC wv{}; wv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; wv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-                wv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; wv.Texture2D.MipLevels = 1;
-                g.whiteSrv2D = CpuSrv(); g.dev->CreateShaderResourceView(g.whiteTex, &wv, g.whiteSrv2D);
-            }
-            Log("   renderer: white stand-in texture %s\n", SUCCEEDED(whr) ? "ready" : "FAILED (slot 14 stays black)");
-        }
-        else Log("   renderer: white stand-in texture could not be created (slot 14 stays black)\n");
-    }
     nv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER; nv.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; nv.Buffer.NumElements = 1; g.nullBuffer = CpuSrv(); g.dev->CreateShaderResourceView(nullptr, &nv, g.nullBuffer);
 
     // root signature: b0 VS floats, b0 PS floats, b1 bool/loop, b2 fetch, b3 system, table t0..t41, 32 static samplers
@@ -1929,18 +1905,6 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         uint32_t dim = (ps->info.textureMask & (1u << slot)) ? ps->info.textureDim[slot] : vs->info.textureDim[slot];
         bool fromResolve = false;
         D3D12_CPU_DESCRIPTOR_HANDLE s = used ? GetTexture(regs, slot, dim, &fromResolve) : g.nullSrv2D;
-        if (used && slot == 14 && dim == 1 && (regs[0x4800 + 14 * 6] & 3) != 2 && s.ptr == g.nullSrv2D.ptr)
-        {   // Shadows fix (2026-12-01): 28 lit-surface pixel shaders multiply the sun by a projected mask in slot 14
-            // ("sun *= 1 - fade * (1 - mask)", the fade growing toward the camera). The game never sets slot 14
-            // (fetch constant type 0), so the black stand-in made the mask 0 = "no sun" on everything near the camera:
-            // ground looked unlit when looking ahead, lit only when the camera was far from it (looking down).
-            // An unset mask is "no attenuation", i.e. white. Only this slot and only for unset 2D fetches.
-            s = g.whiteSrv2D; g.whiteMaskDraws++;
-            static int s_maskLogs = 0;
-            if (s_maskLogs < 12) { s_maskLogs++; Log(">> slot 14 unset for ps %016llX: white light mask used (bool130 %u, c14 %.3f %.3f %.3f %.3f)\n",
-                (unsigned long long)psCode.hash, (regs[0x4904] >> 2) & 1, RegF(regs, 0x4400 + 14 * 4), RegF(regs, 0x4400 + 14 * 4 + 1),
-                RegF(regs, 0x4400 + 14 * 4 + 2), RegF(regs, 0x4400 + 14 * 4 + 3)); }
-        }
         if (used && fromResolve)
         {   // shadow diagnostic (2026-12-01): every distinct (pixel shader, slot) that samples a DEPTH copy (shadow maps)
             const uint32_t* f = &regs[0x4800 + slot * 6];
