@@ -2493,6 +2493,13 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         if (g.frameNumber >= c.frame + 2) g_lateChecks.erase(g_lateChecks.begin() + i); else i++;
     }
     g.frameNumber++;
+    // Shadows run 1b: the F9 press was missed last run, so the trace also runs by itself every 450 frames from frame
+    // 1500 to 6000 (10 traces), on the ground in front of the player (lower middle of the screen).
+    if (g_traceShadowShaders && g.frameNumber >= 1500 && g.frameNumber <= 6000 && g.frameNumber % 450 == 0 && g_pixRequestX.load() < 0)
+    {
+        Log(">> automatic shadow trace (frame %u)\n", g.frameNumber);
+        RequestPixelLog(640, 612);
+    }
     if (int rx = g_pixRequestX.exchange(-1); rx >= 0 && g.pix.empty() && g.probes.empty())
     {
         g_pixX = rx; g_pixY = g_pixRequestY; g_pixX2 = -1; g_pixY2 = -1;

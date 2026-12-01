@@ -108,3 +108,8 @@ Shadows run 1 (measure): every pixel shader that samples slot 15 is built with t
 picks the ground in front of the player, lower middle of the screen) records every instruction result of each such
 draw at that pixel -> receiver depth, shadow UV, the fetched texels, the compare and the final light, for the real
 ground shader. Batched for item 4: each pipeline build / shader compile over 15 ms is logged (new vs cache, frame).
+Shadows run 1 result: no F9 in the log (run ended at 89 s), so no trace. Seen instead: the 40 traced shaders took
+3-13 s EACH to compile (the trace hooks make the HLSL huge) -> draws skipped meanwhile -> textures late / see-through.
+They're in the shader cache now, so run 1b loads normally. Run 1b: the trace also fires by itself every 450 frames
+(frames 1500-6000) on the ground in front of the player - no key press needed.
+Note for item 4: normal (untraced) slow builds are pipelines 120-290 ms when built new.
