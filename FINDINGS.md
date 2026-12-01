@@ -1106,3 +1106,11 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   Run 1 (diagnostic): every distinct (pixel shader, slot) that samples a depth copy is logged with its fetch
   constant (format, clamp, filter), and the first depth copies after frame 600 are read back: min / max / mean,
   % exactly 0 / 1, and the middle row - to compare with the comparison maths in those shaders (read here after).
+- Run 2026-12-01 01:54 (shadows run 1): 24 pixel shaders sample the shadow map 112FA000 (960x960) in slot 15, fetch
+  format 23 (k_24_8), clamp-to-border, linear. Read 448FC2F7 (translated locally): inside "if (XeBool(128))" it
+  takes the fragment's light-space depth d = max(r5.y, c254.x) and 4 taps t of the map's .x, lit = (d >= t) each,
+  blended bilinearly -> reversed-Z convention (larger = nearer the light). Our R32 copy gives the depth in .x, as
+  the shader expects. The read-back went to the wrong image (10BCA000 = the 800x720 scene depth, 0.001-0.077, fine).
+  If the 960 map held only its clear value (0 = far in reversed Z) every fragment would be "lit" - the symptom.
+  Run 2 (diagnostic): read back 112FA000 itself; at each depth copy log how many depth-tested / depth-writing draws
+  went into that depth target since its last copy; log bool 128 and c254 at the shadow-sampling draws.

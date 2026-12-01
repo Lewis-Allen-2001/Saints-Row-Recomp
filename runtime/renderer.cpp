@@ -108,7 +108,8 @@ struct State
     ID3D12DescriptorHeap* dsvHeap = nullptr;
     UINT rtvInc = 0, dsvInc = 0, rtvUsed = 2, dsvUsed = 0;
     struct ColorTarget { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE rtv{}; UINT w = 0, h = 0; DXGI_FORMAT fmt = kColorFormat; };
-    struct DepthTarget { ID3D12Resource* res = nullptr; ID3D12Resource* scratch = nullptr; ID3D12Resource* pixScratch = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE dsv{}; UINT w = 0, h = 0; };
+    struct DepthTarget { ID3D12Resource* res = nullptr; ID3D12Resource* scratch = nullptr; ID3D12Resource* pixScratch = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE dsv{}; UINT w = 0, h = 0;
+                         uint32_t zWriteDraws = 0, zDraws = 0; };   // shadow diagnostic: draws into it since its last copy
     struct Resolved { ID3D12Resource* res = nullptr; D3D12_CPU_DESCRIPTOR_HANDLE srv{}; UINT w = 0, h = 0, bpp = 4; bool depth = false; DXGI_FORMAT fmt = kColorFormat;
                       uint32_t lastWrite = 0xFFFFFFFF; uint32_t writes = 0; };   // writes: cube maps rebuilt from changed faces   // frame of the last copy into it (lighting flicker diagnostic)
     std::unordered_map<uint64_t, ColorTarget> colorTargets;   // (EDRAM base, pitch)
@@ -1402,6 +1403,16 @@ void Resolve(const uint32_t* regs)
             }
             auto& r = g.resolved[dest];
             r.lastWrite = g.frameNumber; ResStatAdd(dest, 'D');   // depth copy
+            {
+                static int s_dl = 0;
+                if (g.frameNumber > 600 && s_dl < 16)
+                {
+                    s_dl++;
+                    Log(">> depth copy -> %08X (frame %u): depth target %p %ux%u base %u, since its last copy: %u depth-tested draws, %u depth-writing draws; rect %d,%d-%d,%d\n",
+                        dest, g.frameNumber, (void*)dt, dt->w, dt->h, regs[0x2002] & 0x1FFF, dt->zDraws, dt->zWriteDraws, rx0, ry0, rx1, ry1);
+                }
+                dt->zDraws = dt->zWriteDraws = 0;
+            }
             r.bpp = 4;
             if (dt->scratch && (!r.res || r.w < dw || r.h < dh || !r.depth))
             {
@@ -1443,7 +1454,7 @@ void Resolve(const uint32_t* regs)
                     D3D12_BOX box{ (UINT)rx0, (UINT)ry0, 0, (UINT)rx0 + cw, (UINT)ry0 + ch, 1 };
                     g.list->CopyTextureRegion(&d2, (UINT)tx, (UINT)ty, 0, &s2, &box);
                     static int s_rb = 0;
-                    if (s_rb < 6 && !g.depthRb.pending && g.frameNumber > 600)
+                    if (s_rb < 6 && !g.depthRb.pending && g.frameNumber > 600 && dest == 0x112FA000)
                     {   // shadow diagnostic: read back this depth copy (values the game will compare against)
                         s_rb++;
                         D3D12_RESOURCE_DESC sd = dt->scratch->GetDesc();
@@ -1873,9 +1884,10 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
             auto it = g.resolved.find(f[1] & 0x1FFFF000u);
             static std::set<std::pair<uint64_t, uint32_t>> s_shadowUsers;
             if (it != g.resolved.end() && it->second.depth && s_shadowUsers.size() < 24 && s_shadowUsers.insert({ psCode.hash, slot }).second)
-                Log(">> shadow map sampled: ps %016llX vs %016llX slot %u image %08X %ux%u fetch %08X %08X %08X %08X %08X %08X (format %u, clamp %u/%u, filter mag %u min %u)\n",
+                Log(">> shadow map sampled: ps %016llX vs %016llX slot %u image %08X %ux%u fetch %08X %08X %08X %08X %08X %08X (format %u, clamp %u/%u, filter mag %u min %u) bool128 %u, c254 %.4f\n",
                     (unsigned long long)psCode.hash, (unsigned long long)vsCode.hash, slot, it->first, it->second.w, it->second.h,
-                    f[0], f[1], f[2], f[3], f[4], f[5], f[1] & 0x3F, (f[0] >> 10) & 7, (f[0] >> 13) & 7, (f[3] >> 19) & 3, (f[3] >> 21) & 3);
+                    f[0], f[1], f[2], f[3], f[4], f[5], f[1] & 0x3F, (f[0] >> 10) & 7, (f[0] >> 13) & 7, (f[3] >> 19) & 3, (f[3] >> 21) & 3,
+                    regs[0x4904] & 1, RegF(regs, 0x4400 + 254 * 4));
         }
         if (used) samplerKeys[slot] = SamplerKey(&regs[0x4800 + slot * 6]);
         if (used && EffCensusFrame())
@@ -2114,6 +2126,11 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
                 g.probes.push_back({ g.draws, vsCode.hash, psCode.hash, regs[0x2200], regs[0x210D] });
             }
         }
+    }
+    if (dt)
+    {
+        uint32_t dc = regs[0x2200];
+        if ((dc >> 1) & 1) { dt->zDraws++; if ((dc >> 2) & 1) dt->zWriteDraws++; }
     }
     bool effQuery = false;
     {
