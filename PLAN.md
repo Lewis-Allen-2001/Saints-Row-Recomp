@@ -242,3 +242,9 @@ Run R2: white null textures did NOT remove the black squares (user: still visibl
 matches Saints Reborn); squares need a screenshot / timestamp to find. Keyboard & mouse: SDK v0.10 has an mnk driver
 (mnk_mode / mnk_mouse cvars, keybind_* settings, LMB/RMB/MMB key names), off by default -> switched on in our app with
 a PC layout (rex/src/saintsrow_app.h). Mouse = right stick for now; the direct camera hook comes next.
+Run R3: keys work, the MOUSE doesn't (SDK mnk mouse = right-stick emulation via window capture; didn't move the
+camera). Black squares: user screenshots show small dark RECTANGULAR blocks along character silhouettes (head / hat /
+shoulder edges) - edge-only, block-shaped -> theory: MSAA edge samples (the game renders 2x/4x MSAA in strips).
+Run R4: (1) single-pass rendering ported (rex/src/tiling.cpp: 1x, one tile) - also our planned item; (2) our own mouse
+camera (rex/src/mouse_camera.cpp): cursor captured while focused, deltas written as turn input in the camera update
+(sub_8210D518) with the game's stick acceleration off during the call; SDK mnk_mouse off (keyboard stays on).

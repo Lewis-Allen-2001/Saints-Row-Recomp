@@ -1,0 +1,25 @@
+// Single-pass rendering (2026-12-01) - our port of runtime/tiling.cpp to the ReXGlue project.
+// Idea and addresses from Saints Reborn by Whompay (Apache License 2.0), see THIRD_PARTY_NOTICES.md.
+//
+// The game's 9 render configs (156 bytes each at 0x827D6D38: +0 MSAA mode, +12 tile count, +20..+32 tile rect) use
+// 2x / 4x MSAA split into strips ("predicated tiling"). Before sub_82183008 lays them out, every config becomes 1x
+// with one full-screen tile. Theory for this port: the black squares on character edges are MSAA edge samples
+// coming out wrong, and they go away without MSAA.
+#include "generated/default/saintsrow_init.h"
+#include <cstdint>
+
+extern "C" void __imp__sub_82183008(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_82183008) {
+  constexpr uint32_t kConfigs = 0x827D6D38, kCount = 9, kSize = 156;
+  const uint32_t x2 = PPC_LOAD_U32(kConfigs + 28), y2 = PPC_LOAD_U32(kConfigs + 32);
+  for (uint32_t i = 0; i < kCount; i++) {
+    const uint32_t e = kConfigs + i * kSize;
+    PPC_STORE_U32(e, 0);        // no MSAA
+    PPC_STORE_U32(e + 12, 1);   // one tile
+    PPC_STORE_U32(e + 20, 0);   // covering the whole screen
+    PPC_STORE_U32(e + 24, 0);
+    PPC_STORE_U32(e + 28, x2);
+    PPC_STORE_U32(e + 32, y2);
+  }
+  __imp__sub_82183008(ctx, base);
+}

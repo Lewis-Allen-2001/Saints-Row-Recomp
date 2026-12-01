@@ -34,7 +34,7 @@ class SaintsrowApp : public rex::ReXApp {
   static void SetupKeyboardMouse() {
     using rex::cvar::SetFlagByName;
     SetFlagByName("mnk_mode", "true");
-    SetFlagByName("mnk_mouse", "true");
+    SetFlagByName("mnk_mouse", "false");   // the mouse drives the camera directly (mouse_camera.cpp), not the stick
     SetFlagByName("keybind_lstick_up", "W");          // move
     SetFlagByName("keybind_lstick_down", "S");
     SetFlagByName("keybind_lstick_left", "A");

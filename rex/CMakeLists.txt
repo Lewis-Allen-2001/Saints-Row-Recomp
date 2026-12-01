@@ -13,6 +13,8 @@ include(generated/rexglue.cmake)
 # Sources
 set(SAINTSROW_SOURCES
     src/main.cpp
+    src/tiling.cpp
+    src/mouse_camera.cpp
 )
 
 if(WIN32)

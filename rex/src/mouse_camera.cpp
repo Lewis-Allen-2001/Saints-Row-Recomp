@@ -1,0 +1,68 @@
+// Mouse camera (2026-12-01): the mouse turns the on-foot / vehicle camera directly, instead of pretending to be a
+// thumbstick. Our own code; the camera addresses come from Saints Reborn's notes (Apache License 2.0, see
+// SAINTSREBORN_NOTES.md item 5 and THIRD_PARTY_NOTICES.md).
+//
+// sub_8210D518 updates the third-person camera once per frame, f1 = frame time in seconds. The camera object is at
+// 0x827D9778: +320 horizontal and +336 vertical turn input. While it runs, the game's stick-style acceleration is
+// switched off (slow-pan multipliers at 0x827D9348 / 0x827D934C set to 1, fast-pan threshold at 0x827D9350 set out of
+// reach) and put back afterwards, so the turn is exactly what the mouse moved.
+// The cursor is captured (hidden, kept in the window) while the game window has focus; Alt+Tab releases it.
+#include "generated/default/saintsrow_init.h"
+#include <windows.h>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+namespace {
+constexpr uint32_t kCamera = 0x827D9778, kSlowPanH = 0x827D9348, kSlowPanV = 0x827D934C, kFastPanThreshold = 0x827D9350;
+double g_sensitivity = 1.0;   // --mouse_sensitivity later; 1.0 = 0.001 rad per mouse count
+bool g_captured = false;
+
+float LoadF(uint8_t* base, uint32_t a) { uint32_t u = PPC_LOAD_U32(a); float f; memcpy(&f, &u, 4); return f; }
+void StoreF(uint8_t* base, uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); PPC_STORE_U32(a, u); }
+
+HWND OurFocusedWindow() {
+  HWND w = GetForegroundWindow();
+  DWORD pid = 0;
+  if (w) GetWindowThreadProcessId(w, &pid);
+  return pid == GetCurrentProcessId() ? w : nullptr;
+}
+
+// Mouse movement since the last call, in counts; re-centres the cursor. 0,0 when the window isn't focused.
+void ReadMouse(double& dx, double& dy) {
+  dx = dy = 0;
+  HWND w = OurFocusedWindow();
+  if (!w || IsIconic(w)) {
+    if (g_captured) { ClipCursor(nullptr); g_captured = false; }
+    return;
+  }
+  RECT rc; GetClientRect(w, &rc);
+  POINT c{ (rc.right - rc.left) / 2, (rc.bottom - rc.top) / 2 };
+  ClientToScreen(w, &c);
+  POINT p; GetCursorPos(&p);
+  if (g_captured) { dx = p.x - c.x; dy = p.y - c.y; }
+  RECT clip; GetWindowRect(w, &clip);
+  ClipCursor(&clip);
+  SetCursorPos(c.x, c.y);
+  if (!g_captured) { g_captured = true; while (ShowCursor(FALSE) >= 0) {} }
+}
+}  // namespace
+
+extern "C" void __imp__sub_8210D518(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_8210D518) {
+  double dx, dy;
+  ReadMouse(dx, dy);
+  const double dt = ctx.f1.f64 > 1e-4 ? ctx.f1.f64 : 1.0 / 30.0;
+  const float slowH = LoadF(base, kSlowPanH), slowV = LoadF(base, kSlowPanV), fast = LoadF(base, kFastPanThreshold);
+  if (dx != 0 || dy != 0) {
+    StoreF(base, kSlowPanH, 1.0f);
+    StoreF(base, kSlowPanV, 1.0f);
+    StoreF(base, kFastPanThreshold, 10.0f);
+    StoreF(base, kCamera + 320, float(dx * 0.001 * g_sensitivity / dt));
+    StoreF(base, kCamera + 336, float(dy * 0.001 * g_sensitivity / dt));
+  }
+  __imp__sub_8210D518(ctx, base);
+  StoreF(base, kSlowPanH, slowH);
+  StoreF(base, kSlowPanV, slowV);
+  StoreF(base, kFastPanThreshold, fast);
+}
