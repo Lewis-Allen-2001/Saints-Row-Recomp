@@ -60,3 +60,7 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
   off screen (not depth, not culling). Traced (2026-12-01): particle sizes come out 0.3-12 mm from sub_8217D5C8 (envelope * emitter[+68]); emitter
   data / age maths next (FINDINGS).
 - Frame rate above 30 / micro-stutters.
+
+## Option 2 shadows - run log (budget 5)
+1-2 diagnostics; 3 fix (shadow map no longer overwritten: worked); 4 fix (white stand-in for unset slot-14 light mask).
+If run 4 fails: 1 run left - then park and move to option 3 (frame rate, 3 runs).

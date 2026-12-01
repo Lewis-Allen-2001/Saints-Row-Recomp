@@ -1128,3 +1128,14 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   image, so the scene depth copy whose destination falls inside the 960x960 shadow map's 3.6 MB was redirected into
   112FA000 - matching run 2 (112FA000 receiving 800-wide scene tiles). Fix: redirect only when the destination pitch
   and kind (depth / colour) match; every redirect decision after frame 600 is logged (first 20).
+
+## Shadows run 3 result + run 4 fix (2026-12-01)
+- Run 3 (a02dbf1) WORKED for the shadow map itself: 112FA000 is now a real 960x960 light-depth image from its own
+  960x960 depth target (41 z-writes; 93% cleared to 0, casters up to 0.73). No more 800-wide scene tiles in it.
+- User video: ground is lit (warm) with shadows when looking down; looking ahead, nearby ground is grey/unlit.
+- Read 448FC2F7 (and siblings): besides the slot-15 shadow test (bool128), a bool130 block multiplies the sun term by
+  `1 - saturate(c14.w*(c14.y - r7.z)) * (1 - tex14.x)` - a projected mask whose effect fades in toward the camera.
+- Log: slot 14 is NEVER set by the game (fetch 00000000 ... type 0) for 28 of these shaders -> we bound the black
+  null view -> mask 0 -> no sun near the camera. Far ground (camera pulled back when looking down) is past the fade -> lit.
+- Fix (run 4): unset 2D fetch in slot 14 gets a 1x1 WHITE stand-in (= no attenuation). Logs bool130 and c14.
+  Theory status: strong (explains view-dependence), confirmed or not by this run.
