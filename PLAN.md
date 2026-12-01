@@ -85,3 +85,9 @@ idle / command parsing. Expected: one bucket dominates -> run 3 fixes that bucke
 Run 2 result (city, ~36 ms frames): draws 13-18 ms, command parsing/other 14-19 ms, resolves 1.8, swap 1.3,
 waiting for the graphics card 0.0, shader/pipeline builds ~0. -> Purely CPU cost on our GPU thread, split evenly
 between the draw path and the command processor. Graphics card is NOT the limit. Run 3 = fix in those two paths.
+Run 3 (FIX, last of budget): code read showed (a) every WAIT_REG_MEM poll and every empty-ring poll used sleep(),
+which is >= 1 ms with the 1 ms timer - charged to "other"; (b) 8 KB of vertex+pixel constants written to the
+write-combined upload buffer on every draw (~16 MB/frame). Fixes: yield instead of sleep for the first 2 ms of a
+wait / 4 ms after the last work; reuse an identical constant block within the frame. Logging now also splits
+out WAIT_REG_MEM time and constants+vertex/index copies. Expected: fewer dips below 30, "other" clearly lower.
+If not: park frame rate with the new split as the next lead.

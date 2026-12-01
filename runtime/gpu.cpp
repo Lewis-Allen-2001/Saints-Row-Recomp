@@ -161,7 +161,8 @@ static void InterruptThread()
     }
 }
 // Frame-rate diagnostics (2026-12-01): vblanks generated, GPU-thread idle time, and the VdSwap pacing switch (F12)
-static std::atomic<uint64_t> g_vblankCount{0}, g_gpuIdleUs{0};
+static std::atomic<uint64_t> g_vblankCount{0}, g_gpuIdleUs{0}, g_gpuWaitUs{0};
+static std::chrono::steady_clock::time_point g_lastGpuWork{};   // command-processor thread only
 std::atomic<bool> g_swapPacing{true};
 void ToggleSwapPacing()
 {
@@ -442,8 +443,12 @@ static uint32_t ExecutePacket(auto&& read, uint32_t i, int depth)
                                          mem ? "memory" : "register", addr, cur(), fn, ref, mask);
                     break;
                 }
-                std::this_thread::sleep_for(std::chrono::microseconds(50));
+                // Frame-rate fix (2026-12-01): with a 1 ms timer, every sleep here took >= 1 ms however short the wait
+                // really was. Yield for the first 2 ms (the CPU usually answers within microseconds), sleep after that.
+                if (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(2)) { _mm_pause(); SwitchToThread(); }
+                else std::this_thread::sleep_for(std::chrono::microseconds(50));
             }
+            g_gpuWaitUs += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
             GpuTrace("GPU: wait over after %lld ms (value %08X)",
                      (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(), cur());
             break;
@@ -595,7 +600,10 @@ static void CommandProcessorThread()
         if (!base || !size || wptr == rptr || wptr >= size)
         {
             auto i0 = std::chrono::steady_clock::now();
-            Sleep(0); std::this_thread::sleep_for(std::chrono::microseconds(200));
+            // Frame-rate fix (2026-12-01): a sleep is >= 1 ms, so new commands waited up to ~1-2 ms each time the ring
+            // ran dry (many times a frame). Within 4 ms of the last work, only yield; sleep once the game is quiet.
+            if (i0 - g_lastGpuWork < std::chrono::milliseconds(4)) { _mm_pause(); SwitchToThread(); }
+            else { Sleep(0); std::this_thread::sleep_for(std::chrono::microseconds(200)); }
             g_gpuIdleUs += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - i0).count();
             continue;
         }
@@ -612,6 +620,7 @@ static void CommandProcessorThread()
             }
             pendingSince = std::chrono::steady_clock::time_point{};
         }
+        g_lastGpuWork = std::chrono::steady_clock::now();
         uint32_t ring = Phys(base);
         auto read = [&](uint32_t k) { return LD32(ring + ((k % size) * 4)); };
         g_wptrMoves++;
@@ -763,11 +772,13 @@ IMPL(VdSwap)   // (u32* buffer[64 dwords reserved for the swap packet], ...)
         if (win >= 5.0)
         {
             uint64_t idle = g_gpuIdleUs.load();
-            extern void RendererProfileTake(uint64_t out[6]); uint64_t pr[6]; RendererProfileTake(pr);
+            extern void RendererProfileTake(uint64_t out[8]); uint64_t pr[8]; RendererProfileTake(pr);
             double per = n ? 1000.0 * n : 1.0;   // -> ms per frame
-            Log(">> gpu-thread ms per frame: draws %.1f (shader/pipeline builds %.1f), resolves %.1f, swap %.1f (waiting for the graphics card %.1f, Present %.1f), idle %.1f, other (command parsing etc.) %.1f\n",
-                pr[0] / per, pr[4] / per, pr[1] / per, pr[2] / per, pr[3] / per, pr[5] / per, (idle - winIdle0) / per,
-                win * 1000.0 / n - (pr[0] + pr[1] + pr[2] + (idle - winIdle0)) / per);
+            static uint64_t s_wait0 = 0; uint64_t wait = g_gpuWaitUs.load();
+            Log(">> gpu-thread ms per frame: draws %.1f (shader/pipeline builds %.1f, constants+vertices %.1f), resolves %.1f, swap %.1f (waiting for the graphics card %.1f, Present %.1f), idle %.1f, waiting for the game (WAIT_REG_MEM) %.1f, other (command parsing etc.) %.1f\n",
+                pr[0] / per, pr[4] / per, pr[6] / per, pr[1] / per, pr[2] / per, pr[3] / per, pr[5] / per, (idle - winIdle0) / per, (wait - s_wait0) / per,
+                win * 1000.0 / n - (pr[0] + pr[1] + pr[2] + (idle - winIdle0) + (wait - s_wait0)) / per);
+            s_wait0 = wait;
             Log(">> fps [%s pacing] frame %u: %.1f fps, frame avg %.1f ms max %.1f ms | <20ms %u, 20-36 %u, 36-52 %u, 52-100 %u, >100 %u | vblanks per frame %.2f | VdSwap sleep avg %.1f ms | GPU thread idle %.0f%%\n",
                 g_swapPacing ? "ON" : "OFF", f, n / win, sumMs / n, maxMs, hist[0], hist[1], hist[2], hist[3], hist[4],
                 n ? (double)winVb / n : 0.0, paceMs / n, (idle - winIdle0) / 1e4 / win);

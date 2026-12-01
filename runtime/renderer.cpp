@@ -87,7 +87,7 @@ inline float RegF(const uint32_t* regs, uint32_t i) { float f; memcpy(&f, &regs[
 // Frame-rate run 2 (2026-12-01): where the GPU thread's time goes. 0 draws, 1 resolves, 2 swap (whole), 3 swap waiting
 // for the graphics card, 4 shader compiles + pipeline builds (inside draws), 5 Present. Microseconds, read and reset
 // every 5 s by the fps line in gpu.cpp.
-static std::atomic<uint64_t> g_prof[6];
+static std::atomic<uint64_t> g_prof[8];   // 6 = constants + vertex/index copies (inside draws)
 struct ProfScope { int i; std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
     ~ProfScope() { g_prof[i] += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t).count(); } };
 inline uint32_t FloatBits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
@@ -1653,7 +1653,7 @@ bool TraceReady()
 
 } // namespace
 // outside the anonymous namespace so gpu.cpp can link to it
-void RendererProfileTake(uint64_t out[6]) { for (int i = 0; i < 6; i++) out[i] = g_prof[i].exchange(0); }
+void RendererProfileTake(uint64_t out[8]) { for (int i = 0; i < 8; i++) out[i] = g_prof[i].exchange(0); }
 
 void RequestPixelLog(int x, int y) { g_pixRequestY = y; g_pixRequestX = x; g_resStatFrames = 40; }   // F9 (video.cpp)
 
@@ -1734,6 +1734,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     // ---- indices: read the game's (or 0, 1, 2, ...), convert fans / quads, upload as 32-bit ----
     uint32_t n = draw.indexCount;
     if (!n) return;
+    auto tCopy0 = std::chrono::steady_clock::now();
     std::vector<uint32_t> src(n);
     if (draw.sourceSelect == 0)
     {
@@ -1838,6 +1839,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
         fetch[slot * 2] = (uint32_t)off | (d0 & 3);                 // offset inside this frame's upload buffer
     }
 
+    g_prof[6] += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - tCopy0).count();
     // ---- the surface being drawn to ----
     UINT tw, th; TargetSize(regs, tw, th);
     State::ColorTarget* ct = GetColorTarget(regs[0x2001] & 0x1FFF, regs[0x2000] & 0x3FFF, tw, th, HostColorFormat((regs[0x2001] >> 16) & 0xF));
@@ -1853,9 +1855,22 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
 
     // ---- constants ----
     UINT64 cVs, cPs, cBool, cFetch, cSys;
-    if (!Alloc(4096, 256, cVs) || !Alloc(4096, 256, cPs) || !Alloc(256, 256, cBool) || !Alloc(768, 256, cFetch) || !Alloc(256, 256, cSys)) { Skip(4); return; }
-    memcpy(fr.cpu + cVs, &regs[0x4000], 4096);
-    memcpy(fr.cpu + cPs, &regs[0x4400], 4096);
+    {   // Frame-rate fix (2026-12-01): the 4 KB vertex / pixel constant blocks were written to the (write-combined)
+        // upload buffer on every draw (~16 MB a frame). Most draws don't change them: reuse this frame's last copy
+        // when the block is identical (compared against a CPU-side copy, never by reading the upload buffer).
+        ProfScope profConst{6};
+        static uint32_t s_lastC[2][1024]; static UINT64 s_lastOff[2] = {}; static uint32_t s_lastFrame[2] = { ~0u, ~0u };
+        UINT64* outs[2] = { &cVs, &cPs };
+        for (int k = 0; k < 2; k++)
+        {
+            const uint32_t* src = &regs[k ? 0x4400 : 0x4000];
+            if (s_lastFrame[k] == g.frameNumber && memcmp(src, s_lastC[k], 4096) == 0) { *outs[k] = s_lastOff[k]; continue; }
+            if (!Alloc(4096, 256, *outs[k])) { Skip(4); return; }
+            memcpy(fr.cpu + *outs[k], src, 4096);
+            memcpy(s_lastC[k], src, 4096); s_lastOff[k] = *outs[k]; s_lastFrame[k] = g.frameNumber;
+        }
+    }
+    if (!Alloc(256, 256, cBool) || !Alloc(768, 256, cFetch) || !Alloc(256, 256, cSys)) { Skip(4); return; }
     memcpy(fr.cpu + cBool, &regs[0x4900], 40 * 4);
     memcpy(fr.cpu + cFetch, fetch, sizeof(fetch));
     {
