@@ -2540,6 +2540,19 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
             (unsigned long long)c.vs, c.addr, c.atDraw, c.frame, f, g.frameNumber);
         if (g.frameNumber >= c.frame + 2) g_lateChecks.erase(g_lateChecks.begin() + i); else i++;
     }
+    {   // Lighting flicker run (2026-12-01): one frame in many is lit correctly. Per frame from 1500 on: draws done,
+        // draws skipped by reason, copies (resolves) - so the lit frames (window title shows the frame number) can be
+        // compared with the grey ones. Hypothesis: a darkening pass is skipped / changed on the lit frames.
+        static uint64_t s_d0 = 0, s_s0 = 0, s_r0 = 0; static uint32_t s_k0[8] = {};
+        if (g.frameNumber >= 1500 && g.frameNumber < 9000)
+        {
+            char k[96] = ""; int o = 0;
+            for (int r = 0; r < 8; r++) { uint32_t dn = g.skipReasons[r] - s_k0[r]; if (dn) o += snprintf(k + o, sizeof k - o, " s%d:%u", r, dn); }
+            Log(">> frame %u: drawn %llu skipped %llu%s copies %llu\n", g.frameNumber, (unsigned long long)(g.drawn - s_d0),
+                (unsigned long long)(g.skipped - s_s0), k, (unsigned long long)(g.resolvesDone - s_r0));
+        }
+        s_d0 = g.drawn; s_s0 = g.skipped; s_r0 = g.resolvesDone; memcpy(s_k0, g.skipReasons, sizeof s_k0);
+    }
     g.frameNumber++;
     // Shadows run 1b: the F9 press was missed last run, so the trace also runs by itself every 450 frames from frame
     // 1500 to 6000 (10 traces), on the ground in front of the player (lower middle of the screen).

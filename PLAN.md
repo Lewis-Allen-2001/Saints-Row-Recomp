@@ -171,3 +171,8 @@ the game's CPU threads writing per-frame data (constants loaded from memory, lig
 reading it later. The earlier frame-1-in-N "foliage" frames are the same thing.
 Run 7 (no code change): .\test.ps1 -Seconds 300 -Extra "--gpu-sync" (each VdSwap waits for the GPU thread to catch
 up). Expected if race: lighting correct most/all frames. If still grey: try --gpu-lag next.
+Run 7 RESULT (--gpu-sync): no change - correctly-lit single frames still appear (e.g. video 15-25-01 at 193.4 s,
+window frame ~5118). CPU/GPU-thread timing race (that direction) unlikely.
+New hypothesis: the grey look is ADDED by a pass (a darkening/fog/shadow pass) and the lit frames are frames where
+that pass is skipped or different. Run 8: one log line per frame (drawn / skipped by reason / copies), normal timing,
+with a video: match the lit frames (frame number in the window title) to their log lines.
