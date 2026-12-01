@@ -517,8 +517,50 @@ static void ArmWatch(HANDLE h)
     }
     ResumeThread(h);
 }
+// Effects diagnostic (2026-12-01): the particle vertex "size" is written as 0.0. DR2 / DR3 watch one size dword of a
+// particle vertex buffer through both views of physical memory (0xA0000000 and 0xC0000000 - the game may write
+// through either); each write is logged with its value and the writing game function's call stack.
+static std::atomic<uint32_t> g_vbWatchPhys{0};
+static void ArmVbWatch(HANDLE h, uint32_t phys)
+{
+    if (SuspendThread(h) == (DWORD)-1) return;
+    CONTEXT c{}; c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    if (GetThreadContext(h, &c))
+    {
+        c.Dr2 = (DWORD64)(g_base + 0xA0000000ull + phys);
+        c.Dr3 = (DWORD64)(g_base + 0xC0000000ull + phys);
+        c.Dr7 = (c.Dr7 & ~0xFF0000F0ull) | 0x10ull | 0x40ull                 // L2, L3
+              | (0x1ull << 24) | (0x3ull << 26)                             // DR2: write, 4 bytes
+              | (0x1ull << 28) | (0x3ull << 30);                            // DR3: write, 4 bytes
+        SetThreadContext(h, &c);
+    }
+    ResumeThread(h);
+}
+void WatchParticleWrite(uint32_t phys)   // renderer.cpp, once
+{
+    uint32_t expected = 0;
+    if (!g_vbWatchPhys.compare_exchange_strong(expected, phys)) return;
+    std::lock_guard<std::mutex> lk(g_tiMutex);
+    DWORD self = GetCurrentThreadId();
+    for (auto* ti : g_threads) if (ti->alive && ti->host && GetThreadId(ti->host) != self) ArmVbWatch(ti->host, phys);
+    Log(">> watching writes to particle size dword at physical %08X (both views)\n", phys);
+}
 static LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* ep)
 {
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_SINGLE_STEP && (ep->ContextRecord->Dr6 & 0xC))
+    {
+        ep->ContextRecord->Dr6 = 0;
+        static std::atomic<int> s_vlogs{0};
+        uint32_t phys = g_vbWatchPhys;
+        uint32_t v = LD32(0xA0000000u + phys); float f; memcpy(&f, &v, 4);
+        if (s_vlogs++ < 80)
+        {
+            uint32_t st[12]; int n = GuestStackFromContext(ep->ContextRecord, st, 12);
+            char buf[200] = ""; for (int i = 0; i < n; i++) sprintf(buf + strlen(buf), "%s%08X", i ? " <- " : "", st[i]);
+            Log(">> particle size dword %08X written: %08X (%g), game thread %u, in %s\n", phys, v, (double)f, t_threadId, buf);
+        }
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(ep->ContextRecord->Dr6 & 3))
         return EXCEPTION_CONTINUE_SEARCH;
     bool counterHit = (ep->ContextRecord->Dr6 & 2) != 0;

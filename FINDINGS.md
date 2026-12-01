@@ -1074,3 +1074,8 @@ Xenia source used: xenia-canary `src/xenia/gpu` (shallow clone, 2026-11-26).
   half-written (e.g. pos 0 / 4.3e-41 / 2). Theory: the game writes particle sizes (or the whole buffer) AFTER
   submitting the draw, and we copy the vertex data when we process the draw - too early (on the 360 the GPU reads it
   later). Run 2 (diagnostic): re-read the size dword at the end of that frame and the next two.
+- Run 2026-12-01 01:15 (effects run 2): the size dword stays 0.0 through the end of its frame and the next one (then
+  the ring buffer reuses the memory for other data) -> NOT a timing problem: the game itself writes 0 sizes. So the
+  CPU-side particle code computes 0 - possibly a recompiled instruction behaving differently (VMX / float maths).
+  Run 3 (diagnostic): hardware data breakpoints (DR2 / DR3, both views of physical memory) on one particle size
+  dword; every write logs the value and the writing game function's call stack (first 80).
