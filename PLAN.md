@@ -176,3 +176,11 @@ window frame ~5118). CPU/GPU-thread timing race (that direction) unlikely.
 New hypothesis: the grey look is ADDED by a pass (a darkening/fog/shadow pass) and the lit frames are frames where
 that pass is skipped or different. Run 8: one log line per frame (drawn / skipped by reason / copies), normal timing,
 with a video: match the lit frames (frame number in the window title) to their log lines.
+
+## PAUSED 2026-12-01 15:42 (user: park everything, will say when to continue)
+Done today: shadow map no longer overwritten; cube-map strips decoded (car shine); background pipeline builds.
+Parked with notes above: lighting/shadows (grey near ground + one-frame correctly-lit flashes = same bug, the
+correct data exists; next = capture tool comparing a lit and a grey frame draw-by-draw), frame rate (draw path +
+command parsing ~30 ms/frame in busy streets), fire/explosion effects (particle size from emitter data).
+Still in the code as diagnostics: per-frame ">> frame N: drawn/skipped/copies" lines (frames 1500-9000), fps/gpu-thread
+lines every 5 s, F12 pacing toggle. Remove or keep when resuming.
