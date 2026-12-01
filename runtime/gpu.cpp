@@ -160,6 +160,14 @@ static void InterruptThread()
         if ((src & 0xFF) == 1) GpuTrace("CPU: interrupt handler done, word %08X", LD32(Phys(sb)));
     }
 }
+// Frame-rate diagnostics (2026-12-01): vblanks generated, GPU-thread idle time, and the VdSwap pacing switch (F12)
+static std::atomic<uint64_t> g_vblankCount{0}, g_gpuIdleUs{0};
+std::atomic<bool> g_swapPacing{true};
+void ToggleSwapPacing()
+{
+    g_swapPacing = !g_swapPacing;
+    Log(">> F12: VdSwap 60 Hz pacing sleep is now %s\n", g_swapPacing ? "ON (old behaviour)" : "OFF (test)");
+}
 static void VBlankThread()
 {
     auto next = std::chrono::steady_clock::now();
@@ -168,6 +176,7 @@ static void VBlankThread()
         next += std::chrono::microseconds(16667);
         std::this_thread::sleep_until(next);
         QueueInterrupt(0);                                   // source 0 = vertical blank
+        g_vblankCount++;
     }
 }
 
@@ -583,7 +592,13 @@ static void CommandProcessorThread()
         uint32_t wptr = LD32(MMIO + REG_CP_RB_WPTR * 4);
         static bool firstWork = true;
         if (firstWork && base && wptr) { firstWork = false; Log("   GPU: first commands arrived (write pointer %u)\n", wptr); }
-        if (!base || !size || wptr == rptr || wptr >= size) { Sleep(0); std::this_thread::sleep_for(std::chrono::microseconds(200)); continue; }
+        if (!base || !size || wptr == rptr || wptr >= size)
+        {
+            auto i0 = std::chrono::steady_clock::now();
+            Sleep(0); std::this_thread::sleep_for(std::chrono::microseconds(200));
+            g_gpuIdleUs += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - i0).count();
+            continue;
+        }
         if (g_gpuLag)
         {   // --gpu-lag (experiment): only start on a frame's commands once the game has finished that frame (called
             // VdSwap for it), like real hardware running behind the CPU; give up waiting after 30 ms (the game may be
@@ -722,13 +737,37 @@ IMPL(VdSwap)   // (u32* buffer[64 dwords reserved for the swap packet], ...)
             std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
     // Present at TV rate: wait for the next 60 Hz slot (the real kernel syncs swaps to vblank).
+    // Frame-rate run 1: F12 turns this sleep off. Theory: the game already waits for vblanks itself, and this second,
+    // unsynchronised 60 Hz clock can make it miss every other vblank (30 fps instead of up to 60).
     static std::mutex paceMutex; static auto nextSlot = std::chrono::steady_clock::now();
+    auto paceStart = std::chrono::steady_clock::now();
+    if (g_swapPacing)
     {
         std::lock_guard<std::mutex> lk(paceMutex);
         auto now = std::chrono::steady_clock::now();
         if (nextSlot < now - std::chrono::milliseconds(50)) nextSlot = now;   // don't try to catch up after a stall
         nextSlot += std::chrono::microseconds(16667);
         std::this_thread::sleep_until(nextSlot);
+    }
+    {   // stats, one line per 5 seconds: frame times, vblanks per frame, time in this sleep, GPU thread idle share
+        using namespace std::chrono;
+        static auto lastSwap = steady_clock::now(), winStart = steady_clock::now();
+        static uint64_t lastVb = g_vblankCount.load(), winVb = 0, winIdle0 = g_gpuIdleUs.load();
+        static uint32_t n = 0, hist[5] = {}; static double sumMs = 0, maxMs = 0, paceMs = 0;
+        auto now = steady_clock::now();
+        double ms = duration<double, std::milli>(now - lastSwap).count(); lastSwap = now;
+        uint64_t vb = g_vblankCount.load(); winVb += vb - lastVb; lastVb = vb;
+        n++; sumMs += ms; maxMs = ms > maxMs ? ms : maxMs; paceMs += duration<double, std::milli>(now - paceStart).count();
+        hist[ms < 20 ? 0 : ms < 36 ? 1 : ms < 52 ? 2 : ms < 100 ? 3 : 4]++;
+        double win = duration<double>(now - winStart).count();
+        if (win >= 5.0)
+        {
+            uint64_t idle = g_gpuIdleUs.load();
+            Log(">> fps [%s pacing] frame %u: %.1f fps, frame avg %.1f ms max %.1f ms | <20ms %u, 20-36 %u, 36-52 %u, 52-100 %u, >100 %u | vblanks per frame %.2f | VdSwap sleep avg %.1f ms | GPU thread idle %.0f%%\n",
+                g_swapPacing ? "ON" : "OFF", f, n / win, sumMs / n, maxMs, hist[0], hist[1], hist[2], hist[3], hist[4],
+                n ? (double)winVb / n : 0.0, paceMs / n, (idle - winIdle0) / 1e4 / win);
+            winStart = now; n = 0; sumMs = maxMs = paceMs = 0; winVb = 0; winIdle0 = idle; for (auto& h : hist) h = 0;
+        }
     }
     RET(0);
 }

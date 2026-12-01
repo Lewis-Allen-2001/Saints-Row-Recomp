@@ -297,6 +297,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             MemorySearchSnapshot();
             return 0;
         }
+        if (wp == VK_F12 && !(lp & (1 << 30)))  // F12: frame-rate test - VdSwap pacing sleep on/off (gpu.cpp)
+        {
+            extern void ToggleSwapPacing();
+            ToggleSwapPacing();
+            return 0;
+        }
         if (wp == VK_F9 && !(lp & (1 << 30)))   // F9: log every draw at the pixel under the mouse (diagnostics)
         {
             POINT pt; GetCursorPos(&pt); ScreenToClient(hwnd, &pt);

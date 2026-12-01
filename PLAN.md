@@ -65,3 +65,14 @@ handled synchronously; kick masks are byte-reversed (stwbrx); output written in 
 1-2 diagnostics; 3 fix (shadow map no longer overwritten: worked); 4 fix (white stand-in for unset slot-14 light mask).
 If run 4 fails: 1 run left - then park and move to option 3 (frame rate, 3 runs).
 Run 4 failed (bool130 is 0; reverted). Shadows PARKED after 4 of 5 runs - no third guess. Next: option 3, frame rate (3 runs).
+
+## Option 3 frame rate - run log (budget 3)
+Measured: ~30 fps in the city (5700 frames / 192 s).
+Code read: VdSwap sleeps to its own 60 Hz slot, on a clock separate from the 60 Hz vblank thread the game waits on.
+Theory: double pacing -> the game can miss every other vblank -> 30 fps. Real VdSwap does not sleep.
+Run 1 (fix + measurement): F12 toggles the VdSwap sleep; one log line per 5 s with fps, frame-time histogram,
+time in the sleep, GPU thread idle %. Expected:
+- OFF gives clearly more fps at normal game speed -> run 2 makes OFF the default (fix).
+- OFF stays ~30 with 33 ms frames -> the game caps itself at 30 (presentation interval 2) -> 60 needs a game patch (stretch).
+- OFF goes too fast / game speeds up -> keep a limiter but tie it to the vblank clock (run 2).
+- GPU thread idle near 0% -> our renderer is the bottleneck instead.
