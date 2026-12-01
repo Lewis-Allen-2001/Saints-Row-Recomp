@@ -91,3 +91,12 @@ write-combined upload buffer on every draw (~16 MB/frame). Fixes: yield instead 
 wait / 4 ms after the last work; reuse an identical constant block within the frame. Logging now also splits
 out WAIT_REG_MEM time and constants+vertex/index copies. Expected: fewer dips below 30, "other" clearly lower.
 If not: park frame rate with the new split as the next lead.
+Run 3 result: no real change. WAIT_REG_MEM is only 0.2 ms/frame and constants+vertex copies ~1.2 ms, so neither
+was the cost. Busy city: draws 16-23 ms (excluding copies ~15-21 ms), "other" 12-18 ms, idle ~1-2%.
+Also seen: two hitches with 23 ms and 42 ms of shader/pipeline builds per frame (new shaders compiled mid-game).
+FRAME RATE PARKED after 3 of 3 runs. Next leads (in order):
+1. Split RendererDraw further (state/PSO lookup, texture lookups + descriptor copies, per-draw diagnostics) and
+   split "other" (shader loads/hashing in IM_LOAD, register writes, per-draw maps like g_shaderPairs/CollectTextures).
+2. Precompile shaders/pipelines from the saved shader folder at startup - would remove the 100-450 ms hitches.
+3. Longer term: move draw translation off the command-processor thread (two threads).
+Kept: the yield-not-sleep and constant-reuse changes (harmless, slightly less work).
