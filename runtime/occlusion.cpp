@@ -29,6 +29,25 @@ PPC_FUNC(sub_825D4748)
     auto le32 = [](uint32_t a) { uint32_t v; memcpy(&v, g_base + a, 4); return v; };
     uint32_t last = LD32(query + (tiles + 5) * 4);
     bool pending = last && LD32(last) == 0xFFFFFEEDu && LD32(last + 8) == 0xFFFFFEEDu && LD32(last + 16) == 0xFFFFFEEDu && LD32(last + 24) == 0xFFFFFEEDu;
+    // Run T3: run T2 answered "not ready" with 1 sample and the city went steadily grey (user: "a step back"),
+    // so the game uses the COUNT, not just visible / hidden (most likely visible samples / expected samples = how much
+    // of a light, e.g. the sun, can be seen, scaling its brightness). Our counts are made up anyway (no real
+    // occlusion yet), so every occlusion query now reports a full screen of visible samples: lights fully visible,
+    // always, the same every frame. (Lights may show through walls until we measure real visibility.)
+    if (!g_queryOriginal)
+    {
+        if (pending) s_pending++; else s_ready++;
+        ST32(out, 1280u * 720u);
+        ctx.r3.u64 = 0;
+        static auto s_next2 = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        if (std::chrono::steady_clock::now() > s_next2)
+        {
+            s_next2 = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            Log(">> occlusion queries (10 s): %llu finished, %llu not ready - all reported fully visible\n",
+                (unsigned long long)s_ready.exchange(0), (unsigned long long)s_pending.exchange(0));
+        }
+        return;
+    }
     uint32_t sum = 1;
     if (pending) s_pending++;
     else

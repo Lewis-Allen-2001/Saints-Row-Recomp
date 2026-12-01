@@ -199,3 +199,9 @@ so GetData often finds the result "not ready" -> light hidden -> grey frame; on 
 GPU thread faster -> lit more often (fits the user's observation).
 Run T2 (fix + check): override GetData (sub_825D4748): not ready -> report visible; ready -> real (end - begin).
 Logs finished / not-ready counts every 10 s. --query-original = the game's own. Expected: lighting steady.
+Run T2 RESULT: theory half-confirmed - 20-30 % of occlusion queries were NOT ready when the game asked (e.g. 7072
+finished / 2931 not ready per 10 s). But answering "not ready" with 1 sample made the city steadily GREY (user: a
+step back; video 16-23-10 has fewer flicker jumps but a flat grey look). So the game uses the sample COUNT (likely
+visible / expected = how much of a light is seen, scaling its brightness), and our made-up counts are too small.
+Run T3 (fix): every occlusion query reports 1280x720 visible samples (fully visible, every frame, consistent).
+Expected: lighting steadily LIT. Possible side effect: lights / flares through walls (real GPU queries later).
