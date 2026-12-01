@@ -44,7 +44,11 @@ Write-Host "Visual Studio: $vs"
 if (-not (Test-Path (Join-Path $Game "default.xex"))) { Stop-Here "default.xex not found in '$Game' (use -Game)" }
 
 # ---- 2. stock SDK (once) ----
-$stamp = Join-Path $Sdk ".built-$SdkCommit"
+# Our own SDK changes: rex\sdk-patches\*.patch, applied in name order on a clean checkout. Changing a patch changes
+# the stamp, so the SDK is rebuilt (incrementally - only the touched files recompile).
+$patches = @(Get-ChildItem (Join-Path $Kit "rex\sdk-patches") -Filter "*.patch" -ErrorAction SilentlyContinue | Sort-Object Name)
+$patchKey = ($patches | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA1).Hash.Substring(0, 8) }) -join "-"
+$stamp = Join-Path $Sdk ".built-$SdkCommit-$patchKey"
 if (-not (Test-Path $stamp)) {
     Say "2/5 Building the ReXGlue SDK (stock, $($SdkCommit.Substring(0,7))) - first time only, 15-40 minutes"
     if (-not (Test-Path (Join-Path $Sdk ".git"))) { Must "git" @("clone", "https://github.com/rexglue/rexglue-sdk.git", $Sdk) }
@@ -52,6 +56,11 @@ if (-not (Test-Path $stamp)) {
     Must "git" @("-c", "advice.detachedHead=false", "checkout", "--force", $SdkCommit)
     & git submodule update --init --recursive --force --depth 1
     if ($LASTEXITCODE -ne 0) { Must "git" @("submodule", "update", "--init", "--recursive", "--force") }
+    foreach ($pt in $patches) {
+        Write-Host "Applying our SDK patch $($pt.Name)"
+        Must "git" @("apply", "--whitespace=nowarn", $pt.FullName)
+    }
+    Get-ChildItem $Sdk -Filter ".built-*" -Force | Remove-Item -Force
     # Windows git checks out libmspack's symlinks as tiny text files holding the link target: copy the real files.
     $ms = Join-Path $Sdk "thirdparty\libmspack\cabextract\mspack"
     if (Test-Path $ms) {

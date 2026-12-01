@@ -233,3 +233,8 @@ warnings (unset texture slots the game samples - Saints Reborn makes those read 
 Next: (a) user lists what's wrong vs the Saints Reborn trial; (b) our own fixes in priority order; (c) bring over
 single-pass rendering, mouse camera, settings (resolution / fps), 60 fps. Old runtime\ can be retired once rex\
 covers everything it did.
+Run R1 (first full playthrough on the rex port): looks right (lighting, shadows, fire, cutscenes, HUD). User: black
+squares keep popping up on the player / NPCs; no keyboard & mouse yet. Log: only "texture fetch constant has invalid
+type" warnings (~14k / 7 min) = the game samples slots it never set; the SDK binds a null view that reads BLACK.
+Fix 1 (our first SDK patch, rex\sdk-patches\0001): null texture views read WHITE. Theory: that's the black squares.
+Next: keyboard & mouse (SDK has an mnk input driver; camera hook from SAINTSREBORN_NOTES.md item 5).
