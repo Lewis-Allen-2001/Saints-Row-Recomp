@@ -1924,21 +1924,10 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
 
     // ---- constants ----
     UINT64 cVs, cPs, cBool, cFetch, cSys;
-    {   // Frame-rate fix (2026-12-01): the 4 KB vertex / pixel constant blocks were written to the (write-combined)
-        // upload buffer on every draw (~16 MB a frame). Most draws don't change them: reuse this frame's last copy
-        // when the block is identical (compared against a CPU-side copy, never by reading the upload buffer).
-        ProfScope profConst{6};
-        static uint32_t s_lastC[2][1024]; static UINT64 s_lastOff[2] = {}; static uint32_t s_lastFrame[2] = { ~0u, ~0u };
-        UINT64* outs[2] = { &cVs, &cPs };
-        for (int k = 0; k < 2; k++)
-        {
-            const uint32_t* src = &regs[k ? 0x4400 : 0x4000];
-            if (s_lastFrame[k] == g.frameNumber && memcmp(src, s_lastC[k], 4096) == 0) { *outs[k] = s_lastOff[k]; continue; }
-            if (!Alloc(4096, 256, *outs[k])) { Skip(4); return; }
-            memcpy(fr.cpu + *outs[k], src, 4096);
-            memcpy(s_lastC[k], src, 4096); s_lastOff[k] = *outs[k]; s_lastFrame[k] = g.frameNumber;
-        }
-    }
+    // (2026-12-01: reusing an identical constant block within a frame was tried for speed - saved ~1 ms - and is the
+    // prime suspect for one-frame giant-foliage flicker that appeared with it; back to a fresh copy per draw)
+    if (!Alloc(4096, 256, cVs) || !Alloc(4096, 256, cPs)) { Skip(4); return; }
+    { ProfScope profConst{6}; memcpy(fr.cpu + cVs, &regs[0x4000], 4096); memcpy(fr.cpu + cPs, &regs[0x4400], 4096); }
     if (!Alloc(256, 256, cBool) || !Alloc(768, 256, cFetch) || !Alloc(256, 256, cSys)) { Skip(4); return; }
     memcpy(fr.cpu + cBool, &regs[0x4900], 40 * 4);
     memcpy(fr.cpu + cFetch, fetch, sizeof(fetch));

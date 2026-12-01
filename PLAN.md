@@ -157,3 +157,9 @@ Run 5 = two fixes:
 - shader stutter: pipelines not in the disk cache are built on the background threads; the draw is skipped until
   ready instead of freezing the frame for 120-290 ms.
 Diagnostics for lighting removed from the draw path.
+Run 5 RESULT: cube-map strips decoded (3 found: 768x128, 128x768, 256x1536). Background pipeline builds: 0 needed
+(all came from the disk cache this run, only 4 draws waited) - so it can't have caused anything yet.
+NEW: one-frame flicker - a huge blurry tree-foliage shape over the screen for a single frame (video frame at ~166 s,
+more around 205 s). Geometry with the wrong vertex transform for one frame = wrong vertex constants. The only change
+since the last flicker-free video that touches constants is the per-frame constant-block reuse (frame-rate run 3,
+saved ~1 ms). Reverted. Expected: the one-frame foliage flashes are gone.
