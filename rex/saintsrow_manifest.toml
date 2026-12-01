@@ -1,0 +1,39 @@
+# Saints Row (Xbox 360) - our ReXGlue project. Created by `rexglue init` (ReXGlue v0.10.0), then edited by hand.
+
+[project]
+name = "saintsrow"
+sdk_version = "0.10.0"
+game_root = "assets"
+
+[entrypoint]
+file_path = "assets/default.xex"
+out_directory_path = "generated/default"
+includes = []
+
+# Functions codegen can't find by itself.
+[entrypoint.functions]
+# Tail branches from 0x82609D74 / 0x82609D9C land here (codegen: "target not in any function", 2026-12-01).
+0x82608CC0 = {}
+0x826090D8 = {}
+# Only reached through vtables of classes without RTTI, so codegen never sees a call to them; without them those
+# virtual calls would do nothing. All of these were also found as functions by our XenonRecomp analysis
+# (ppc/ output); the same list is in Saints Reborn's manifest (see THIRD_PARTY_NOTICES.md).
+0x826044F8 = {}
+0x82609D68 = {}
+0x82609D80 = {}
+0x82609D90 = {}
+0x826235B0 = {}
+0x82277408 = {}
+0x82277418 = {}
+0x824EAED8 = {}
+0x826B87A8 = {}
+0x826B87C0 = {}
+0x826B87D8 = {}
+0x826B87F0 = {}
+0x826B8808 = {}
+0x8221EC08 = {}
+0x8221EC28 = {}
+0x8221EC40 = {}
+0x8221EC48 = {}
+0x8221EC50 = {}
+0x8221ECF8 = {}

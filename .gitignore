@@ -35,7 +35,7 @@ psocache/
 
 # ReXGlue project build output
 rex/out/
-rex/generated/
+rex/generated/default/
 rex/run_log.txt
 rex/run_err.txt
 rex_setup_log.txt
