@@ -1644,6 +1644,7 @@ float HalfToFloat(uint16_t h)
 }
 
 // --trace-shader buffers (1 MB: 64 draws x 512 results x 32 bytes); cleared before the traced frame's first use
+static constexpr uint32_t kTraceBytes = 16u << 20;   // 16 KB per traced draw -> up to 1024 draws in the trace frame
 bool TraceReady()
 {
     if (!g.traceBuf)
@@ -1651,15 +1652,15 @@ bool TraceReady()
         D3D12_HEAP_PROPERTIES def{}; def.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_HEAP_PROPERTIES up{}; up.Type = D3D12_HEAP_TYPE_UPLOAD;
         D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
-        D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = 1u << 20; bd.Height = 1;
+        D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = kTraceBytes; bd.Height = 1;
         bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         D3D12_RESOURCE_DESC ud = bd; ud.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         if (FAILED(g.dev->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &ud, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g.traceBuf)))) { g.traceBuf = nullptr; return false; }
         g.dev->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&g.traceZero));
         g.dev->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g.traceReadback));
         if (!g.traceZero || !g.traceReadback) return false;
-        void* p = nullptr; g.traceZero->Map(0, nullptr, &p); memset(p, 0, 1u << 20); g.traceZero->Unmap(0, nullptr);
-        g.list->CopyBufferRegion(g.traceBuf, 0, g.traceZero, 0, 1u << 20);
+        void* p = nullptr; g.traceZero->Map(0, nullptr, &p); memset(p, 0, kTraceBytes); g.traceZero->Unmap(0, nullptr);
+        g.list->CopyBufferRegion(g.traceBuf, 0, g.traceZero, 0, kTraceBytes);
         D3D12_RESOURCE_BARRIER b = Transition(g.traceBuf, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         g.list->ResourceBarrier(1, &b);
     }
@@ -2051,11 +2052,15 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
     }
     {
         uint32_t tr[4] = { 0, 0, 0, 0 };                                    // xe_trace: pixel x, y, byte offset, enabled
-        if (((g_traceShader && g_traceShader == psCode.hash) || g_tracedPs.count(psCode.hash)) && g_pixFrame && g.frameNumber == g_pixFrame && TraceReady() && g.traceDraws.size() < 64)
+        if (((g_traceShader && g_traceShader == psCode.hash) || g_tracedPs.count(psCode.hash)) && g_pixFrame && g.frameNumber == g_pixFrame && TraceReady() && g.traceDraws.size() < kTraceBytes / 16384)
         {
             int wx = 0, wy = 0;
             if ((regs[0x2205] >> 16) & 1) WindowOffset(regs, wx, wy);
-            tr[0] = (uint32_t)(g_pixX + wx); tr[1] = (uint32_t)(g_pixY + wy); tr[2] = (uint32_t)g.traceDraws.size() * 16384u; tr[3] = 1;
+            // same screen -> surface mapping as the pixel log: the scene surfaces are 800 wide (pitch 800), so
+            // screen pixel (640, 612) is surface pixel (400, 382). The first trace used the screen pixel as-is and hit nothing.
+            int sx = g_pixX, sy = g_pixY; uint32_t pitch = regs[0x2000] & 0x3FFF;
+            if (pitch && pitch < 1280) { sx = sx * (int)pitch / 1280; sy = sy * (int)pitch / 1280; }
+            tr[0] = (uint32_t)(sx + wx); tr[1] = (uint32_t)(sy + wy); tr[2] = (uint32_t)g.traceDraws.size() * 16384u; tr[3] = 1;
             g.traceDraws.push_back(g.draws); g_traceDrawPs.push_back(psCode.hash);
         }
         memcpy(fr.cpu + cSys + 96, tr, sizeof(tr));
@@ -2495,7 +2500,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     g.frameNumber++;
     // Shadows run 1b: the F9 press was missed last run, so the trace also runs by itself every 450 frames from frame
     // 1500 to 6000 (10 traces), on the ground in front of the player (lower middle of the screen).
-    if (g_traceShadowShaders && g.frameNumber >= 1500 && g.frameNumber <= 6000 && g.frameNumber % 450 == 0 && g_pixRequestX.load() < 0)
+    if (g_traceShadowShaders && g.frameNumber >= 1800 && g.frameNumber <= 4500 && g.frameNumber % 900 == 0 && g_pixRequestX.load() < 0)
     {
         Log(">> automatic shadow trace (frame %u)\n", g.frameNumber);
         RequestPixelLog(640, 612);
@@ -2599,8 +2604,12 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         g.traceCopyPending = false;
         D3D12_RESOURCE_BARRIER b = Transition(g.traceBuf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
         g.list->ResourceBarrier(1, &b);
-        g.list->CopyBufferRegion(g.traceReadback, 0, g.traceBuf, 0, 1u << 20);
-        b = Transition(g.traceBuf, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        g.list->CopyBufferRegion(g.traceReadback, 0, g.traceBuf, 0, kTraceBytes);
+        // clear it again for the next trace (old entries would otherwise show up as hits in later traces)
+        b = Transition(g.traceBuf, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+        g.list->ResourceBarrier(1, &b);
+        g.list->CopyBufferRegion(g.traceBuf, 0, g.traceZero, 0, kTraceBytes);
+        b = Transition(g.traceBuf, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         g.list->ResourceBarrier(1, &b);
         g.list->Close();
         ID3D12CommandList* l2[] = { g.list };
@@ -2608,7 +2617,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
         UINT64 fv = ++g.fenceCounter; g.queue->Signal(g.fence, fv);
         g.fence->SetEventOnCompletion(fv, g.fenceEvent); WaitForSingleObject(g.fenceEvent, 5000);
         nf.alloc->Reset(); g.list->Reset(nf.alloc, nullptr);
-        uint8_t* p = nullptr; D3D12_RANGE all{ 0, 1u << 20 };
+        uint8_t* p = nullptr; D3D12_RANGE all{ 0, kTraceBytes };
         if (SUCCEEDED(g.traceReadback->Map(0, &all, (void**)&p)))
         {
             Log(">> shader trace at screen pixel (%d, %d), frame %u: %zu traced draws (instruction numbers: trace_<ps hash>.hlsl)\n",

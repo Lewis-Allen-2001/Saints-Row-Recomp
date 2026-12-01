@@ -113,3 +113,8 @@ Shadows run 1 result: no F9 in the log (run ended at 89 s), so no trace. Seen in
 They're in the shader cache now, so run 1b loads normally. Run 1b: the trace also fires by itself every 450 frames
 (frames 1500-6000) on the ground in front of the player - no key press needed.
 Note for item 4: normal (untraced) slow builds are pipelines 120-290 ms when built new.
+Run 1b result: traces fired (8 of 10) but recorded nothing: (a) the trace used the SCREEN pixel, but scene surfaces
+are 800 wide, so the hook waited for pixel (640,612) while the pixel log shows the ground is at surface (400,382);
+(b) only the first 64 shadow-shader draws per frame could be traced; (c) the buffer wasn't cleared between traces.
+Pixel log did show the final ground draw: ps 87262D797251F454 -> grey 0.173 (that's the shader to read).
+Run 1c: pixel mapping as the pixel log, 1024 draws, buffer cleared after each trace, 4 traces (frames 1800-4500).
