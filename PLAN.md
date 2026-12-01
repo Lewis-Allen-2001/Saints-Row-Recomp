@@ -82,3 +82,6 @@ Real finding: in the city the GPU thread is 95-99% busy at 30 fps (idle 1-5%), w
 hitches. So our renderer is at its limit: it causes the dips now, and would block 60 fps later.
 Run 2 (diagnostic): ms per frame split into draws / shader+pipeline builds / resolves / swap (GPU wait, Present) /
 idle / command parsing. Expected: one bucket dominates -> run 3 fixes that bucket.
+Run 2 result (city, ~36 ms frames): draws 13-18 ms, command parsing/other 14-19 ms, resolves 1.8, swap 1.3,
+waiting for the graphics card 0.0, shader/pipeline builds ~0. -> Purely CPU cost on our GPU thread, split evenly
+between the draw path and the command processor. Graphics card is NOT the limit. Run 3 = fix in those two paths.
