@@ -238,3 +238,7 @@ squares keep popping up on the player / NPCs; no keyboard & mouse yet. Log: only
 type" warnings (~14k / 7 min) = the game samples slots it never set; the SDK binds a null view that reads BLACK.
 Fix 1 (our first SDK patch, rex\sdk-patches\0001): null texture views read WHITE. Theory: that's the black squares.
 Next: keyboard & mouse (SDK has an mnk input driver; camera hook from SAINTSREBORN_NOTES.md item 5).
+Run R2: white null textures did NOT remove the black squares (user: still visible in cutscenes) - patch kept (harmless,
+matches Saints Reborn); squares need a screenshot / timestamp to find. Keyboard & mouse: SDK v0.10 has an mnk driver
+(mnk_mode / mnk_mouse cvars, keybind_* settings, LMB/RMB/MMB key names), off by default -> switched on in our app with
+a PC layout (rex/src/saintsrow_app.h). Mouse = right stick for now; the direct camera hook comes next.
