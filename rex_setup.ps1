@@ -91,9 +91,19 @@ if (-not (Test-Path (Join-Path $Proj "CMakePresets.json"))) {
 # ---- 4. codegen + build ----
 Say "4/5 Recompiling and building (the first time compiles ~34,000 functions: 15-60 minutes)"
 Push-Location $Proj
+# The project's CMake only adds the recompiled sources if generated\default\sources.cmake exists when it
+# configures, and codegen writes that file during the build. So after the first codegen, configure again.
+$sourcesList = Join-Path $Proj "generated\default\sources.cmake"
+$hadSources = Test-Path $sourcesList
 Must "cmake" @("--preset", "win-amd64-release")
 & cmake --build --preset win-amd64-release 2>&1 | Tee-Object -FilePath (Join-Path $Kit "rex_build_log.txt")
 $buildCode = $LASTEXITCODE
+if (-not $hadSources -and (Test-Path $sourcesList)) {
+    Write-Host "Codegen ran for the first time - configuring again to add the recompiled code, then building."
+    Must "cmake" @("--preset", "win-amd64-release")
+    & cmake --build --preset win-amd64-release 2>&1 | Tee-Object -FilePath (Join-Path $Kit "rex_build_log.txt")
+    $buildCode = $LASTEXITCODE
+}
 Pop-Location
 if ($buildCode -ne 0) { Stop-Here "build failed - first errors are in rex_build_log.txt (analysis errors list missing functions to add to the manifest)" }
 $exe = Get-ChildItem -Recurse (Join-Path $Proj "out\build\win-amd64-release") -Filter "saintsrow.exe" | Select-Object -First 1
