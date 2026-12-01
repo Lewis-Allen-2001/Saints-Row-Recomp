@@ -129,3 +129,11 @@ Run 1c RESULT (trace worked). Ground pixel in front of the player, two frames:
   from the game's CPU code each draw. Theory: one of them changes with camera pitch (lit looking down, not ahead).
 Run 2 (measure, decisive): log vs c2/c10/c4-7 and ps c5/c40/c254 for the two ground vertex shaders every 30 frames.
 Trace hooks switched off again (slow builds).
+Run 2 RESULT: the sun/camera constants are steady and sane - c2 (sun, object space) ~(-3000, 3500, 1500), y up,
+drifting slowly (time of day); no jump between looking down and ahead. Camera theory DISPROVED.
+Re-reading run 1c's trace with this: tangent-space sun vector (L.T, L.B, L.N) = (-0.07, 0.76, -0.64). The sun is
+high (L.y ~0.75), so the vector that carries "up" is the BINORMAL, and the fetched vertex NORMAL is horizontal.
+All shader maths in between checks out (cross product, dots), so either the vertex data at dword 3 isn't the normal
+we think, or our 2_10_10_10 decode is wrong. "Looks lit when looking down" = likely a different ground shader
+(distance LOD) that doesn't use these vertex normals.
+Run 3 (measure, one shot): raw vertex dwords + our decode of dwords 3/4 for the ground vertex shader A18F7D66.

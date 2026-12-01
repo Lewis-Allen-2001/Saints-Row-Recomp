@@ -2131,6 +2131,24 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
             C(0x4400, 5, p5, 64); C(0x4400, 40, p40, 64); C(0x4400, 254, p254, 64);
             Log(">> ground light consts (frame %u, vs %016llX ps %016llX): vs c2 %s c10 %s | vs c4-7 %s %s %s %s | ps c5 %s c40 %s c254 %s\n",
                 g.frameNumber, (unsigned long long)vsCode.hash, (unsigned long long)psCode.hash, v2, v10, v4, v5, v6, v7, p5, p40, p254);
+            if (which == 0)
+            {   // run 2 found: tangent-space sun vector (L.T, L.B, L.N) = (-0.07, 0.76, -0.64) on flat ground with the sun
+                // high above -> the fetched "normal" (2_10_10_10 at dword 3) looks horizontal and the binormal vertical.
+                // Log the raw vertex dwords and our decode, to see whether the data or our decode is wrong.
+                uint32_t d0 = regs[0x4800 + 95 * 2], d1 = regs[0x4800 + 95 * 2 + 1], endian = d1 & 3;
+                const uint8_t* vp = GPtr(PhysAddr(d0 & 0x1FFFFFFCu));
+                auto sw = [&](uint32_t u) { return endian == 1 ? (((u & 0x00FF00FFu) << 8) | ((u >> 8) & 0x00FF00FFu)) : endian == 2 ? _byteswap_ulong(u) : endian == 3 ? ((u << 16) | (u >> 16)) : u; };
+                auto s10 = [](uint32_t v) { int x = (int)(v << 22) >> 22; float f = x / 511.0f; return f < -1.0f ? -1.0f : f; };
+                for (int vtx = 0; vtx < 3; vtx++)
+                {
+                    uint32_t w[8]; for (int k = 0; k < 8; k++) { uint32_t u; memcpy(&u, vp + (vtx * 8 + k) * 4, 4); w[k] = sw(u); }
+                    float px, py, pz; memcpy(&px, &w[0], 4); memcpy(&py, &w[1], 4); memcpy(&pz, &w[2], 4);
+                    Log(">>   vertex %d (endian %u): raw %08X %08X %08X %08X %08X %08X %08X %08X | pos %.2f %.2f %.2f | dword3 as signed 10:10:10 %.3f %.3f %.3f (w %u) | dword4 %.3f %.3f %.3f (w %u)\n",
+                        vtx, endian, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], px, py, pz,
+                        s10(w[3] & 0x3FF), s10((w[3] >> 10) & 0x3FF), s10((w[3] >> 20) & 0x3FF), w[3] >> 30,
+                        s10(w[4] & 0x3FF), s10((w[4] >> 10) & 0x3FF), s10((w[4] >> 20) & 0x3FF), w[4] >> 30);
+                }
+            }
         }
     }
     ID3D12PipelineState* pso = GetPso(vs, ps, vsCode.hash, psCode.hash, topoType, rect, blendCtl, regs[0x2200], colorMask, cull, regs[0x210D], ct->fmt, depthBias, slopeBias);
