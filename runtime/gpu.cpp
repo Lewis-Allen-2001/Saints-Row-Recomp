@@ -763,6 +763,11 @@ IMPL(VdSwap)   // (u32* buffer[64 dwords reserved for the swap packet], ...)
         if (win >= 5.0)
         {
             uint64_t idle = g_gpuIdleUs.load();
+            extern void RendererProfileTake(uint64_t out[6]); uint64_t pr[6]; RendererProfileTake(pr);
+            double per = n ? 1000.0 * n : 1.0;   // -> ms per frame
+            Log(">> gpu-thread ms per frame: draws %.1f (shader/pipeline builds %.1f), resolves %.1f, swap %.1f (waiting for the graphics card %.1f, Present %.1f), idle %.1f, other (command parsing etc.) %.1f\n",
+                pr[0] / per, pr[4] / per, pr[1] / per, pr[2] / per, pr[3] / per, pr[5] / per, (idle - winIdle0) / per,
+                win * 1000.0 / n - (pr[0] + pr[1] + pr[2] + (idle - winIdle0)) / per);
             Log(">> fps [%s pacing] frame %u: %.1f fps, frame avg %.1f ms max %.1f ms | <20ms %u, 20-36 %u, 36-52 %u, 52-100 %u, >100 %u | vblanks per frame %.2f | VdSwap sleep avg %.1f ms | GPU thread idle %.0f%%\n",
                 g_swapPacing ? "ON" : "OFF", f, n / win, sumMs / n, maxMs, hist[0], hist[1], hist[2], hist[3], hist[4],
                 n ? (double)winVb / n : 0.0, paceMs / n, (idle - winIdle0) / 1e4 / win);

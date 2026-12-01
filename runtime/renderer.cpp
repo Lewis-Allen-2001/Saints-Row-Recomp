@@ -84,6 +84,13 @@ inline DXGI_FORMAT HostColorFormat(uint32_t guestFormat)
 inline uint32_t PhysAddr(uint32_t p) { return 0xA0000000u + (p & 0x1FFFFFFFu); }
 inline UINT64 AlignUp(UINT64 v, UINT64 a) { return (v + a - 1) & ~(a - 1); }
 inline float RegF(const uint32_t* regs, uint32_t i) { float f; memcpy(&f, &regs[i], 4); return f; }
+// Frame-rate run 2 (2026-12-01): where the GPU thread's time goes. 0 draws, 1 resolves, 2 swap (whole), 3 swap waiting
+// for the graphics card, 4 shader compiles + pipeline builds (inside draws), 5 Present. Microseconds, read and reset
+// every 5 s by the fps line in gpu.cpp.
+static std::atomic<uint64_t> g_prof[6];
+struct ProfScope { int i; std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
+    ~ProfScope() { g_prof[i] += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t).count(); } };
+void RendererProfileTake(uint64_t out[6]) { for (int i = 0; i < 6; i++) out[i] = g_prof[i].exchange(0); }
 inline uint32_t FloatBits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 
 struct Shader
@@ -417,6 +424,7 @@ bool CompileShaderBlob(Shader& s, bool pixel, uint64_t hash, const std::string& 
     struct { uint64_t hash; } code{ hash };
     auto t0 = std::chrono::steady_clock::now();
     ID3DBlob* err = nullptr;
+    ProfScope profCompile{4};
     HRESULT hr = D3DCompile(s.info.hlsl.data(), s.info.hlsl.size(), "xenos", nullptr, nullptr, "main", pixel ? "ps_5_0" : "vs_5_0",
                             D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &s.blob, &err);
     if (FAILED(hr))
@@ -699,6 +707,7 @@ ID3D12PipelineState* GetPso(Shader* vs, Shader* ps, uint64_t vsHash, uint64_t ps
         CloseHandle(f);
     }
     auto tp = std::chrono::steady_clock::now();
+    ProfScope profPso{4};
     HRESULT hr = E_FAIL;
     if (!cached.empty())
     {
@@ -1257,6 +1266,7 @@ static bool PixLogFrame() { return g_pixFrame && g.frameNumber >= g_pixFrame && 
 
 void Resolve(const uint32_t* regs)
 {
+    ProfScope profResolve{1};
     uint32_t copyCtl = regs[0x2318];
     if (PixLogFrame() && g.pix.size() < 8192)
         g.pix.push_back(State::PixEntry{ g.draws, 0, 0, regs[0x2001] & 0x1FFF, regs[0x2000], copyCtl, regs[0x2002], 0, 0, -1, -1, true, regs[0x2319], kColorFormat });
@@ -1653,6 +1663,7 @@ void RendererSetDisabled() { g.disabled = true; }
 
 void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode, XeShaderCode psCode)
 {
+    ProfScope profDraw{0};
     if (g.disabled || g.failed) return;
     if (!g.ready && !Init()) return;
     g.draws++;
@@ -2301,6 +2312,7 @@ void RendererDraw(const uint32_t* regs, const XeDraw& draw, XeShaderCode vsCode,
 
 void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
 {
+    ProfScope profSwap{2};
     if (!g.ready || g.failed) return;
     auto& fr = g.frames[g.frame];
     UINT bb = g.swap->GetCurrentBackBufferIndex();
@@ -2357,7 +2369,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     if (FAILED(hr)) { Fail("command list Close", hr); return; }
     ID3D12CommandList* lists[] = { g.list };
     g.queue->ExecuteCommandLists(1, lists);
-    hr = g.swap->Present(0, 0);
+    { ProfScope profPresent{5}; hr = g.swap->Present(0, 0); }
     if (FAILED(hr)) { Fail("Present", hr); return; }
     fr.fenceValue = ++g.fenceCounter;
     g.queue->Signal(g.fence, fr.fenceValue);
@@ -2459,6 +2471,7 @@ void RendererSwap(uint32_t frontBuffer, uint32_t fbW, uint32_t fbH)
     auto& nf = g.frames[g.frame];
     if (g.fence->GetCompletedValue() < nf.fenceValue)
     {
+        ProfScope profWait{3};
         g.fence->SetEventOnCompletion(nf.fenceValue, g.fenceEvent);
         WaitForSingleObject(g.fenceEvent, 2000);
     }

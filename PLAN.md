@@ -76,3 +76,9 @@ time in the sleep, GPU thread idle %. Expected:
 - OFF stays ~30 with 33 ms frames -> the game caps itself at 30 (presentation interval 2) -> 60 needs a game patch (stretch).
 - OFF goes too fast / game speeds up -> keep a limiter but tie it to the vblank clock (run 2).
 - GPU thread idle near 0% -> our renderer is the bottleneck instead.
+Run 1 result: city is a steady 30.0 fps with the sleep ON and OFF (2.00 vblanks per frame) -> the GAME caps itself at
+30 (as on the Xbox); menus run at 60. Double-pacing theory disproved (sleep left ON, harmless).
+Real finding: in the city the GPU thread is 95-99% busy at 30 fps (idle 1-5%), with dips to 28.6 and 50-180 ms
+hitches. So our renderer is at its limit: it causes the dips now, and would block 60 fps later.
+Run 2 (diagnostic): ms per frame split into draws / shader+pipeline builds / resolves / swap (GPU wait, Present) /
+idle / command parsing. Expected: one bucket dominates -> run 3 fixes that bucket.
