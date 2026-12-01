@@ -163,3 +163,11 @@ NEW: one-frame flicker - a huge blurry tree-foliage shape over the screen for a 
 more around 205 s). Geometry with the wrong vertex transform for one frame = wrong vertex constants. The only change
 since the last flicker-free video that touches constants is the per-frame constant-block reuse (frame-rate run 3,
 saved ~1 ms). Reverted. Expected: the one-frame foliage flashes are gone.
+Run 6 RESULT: flicker NOT caused by the constant reuse (still there after the revert). Car has more shine (cube
+strips working). Looking closer at the flicker frames (video 15-16-04 at 125 s and 162.6 s): it is not foliage -
+for ONE frame the whole scene is LIT CORRECTLY (sunlit street/buildings, proper shading), then grey again.
+So the right lighting data does exist; most frames we read the wrong data. That points to a timing race between
+the game's CPU threads writing per-frame data (constants loaded from memory, light/shadow data) and our GPU thread
+reading it later. The earlier frame-1-in-N "foliage" frames are the same thing.
+Run 7 (no code change): .\test.ps1 -Seconds 300 -Extra "--gpu-sync" (each VdSwap waits for the GPU thread to catch
+up). Expected if race: lighting correct most/all frames. If still grey: try --gpu-lag next.
