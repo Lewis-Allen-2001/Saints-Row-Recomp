@@ -191,3 +191,11 @@ sub_82183008 lays them out (idea from Saints Reborn, credited in THIRD_PARTY_NOT
 Expected: no 800-wide strips (log: "single-pass rendering: N render configs changed"), no seam, the scene drawn once
 per frame (draw count per frame should roughly halve in the city), maybe steadier lighting. Risk: our renderer has
 strip-specific code (resolve remap, depth-clear workaround, pixel-log mapping) that may now misbehave.
+Run T1 RESULT: single-pass works (3 configs were 2/4-tile MSAA -> now one 1280x720 tile). User: still flickers, but
+the lighting stays on much longer between flickers. Video 16-06-31 ~232 s: lit/grey alternate within a few frames
+with IDENTICAL per-frame draw / copy counts -> the difference is a per-frame decision, not missing passes.
+THEORY: occlusion queries. Lights only draw while their query reports visible; our GPU thread runs behind the game,
+so GetData often finds the result "not ready" -> light hidden -> grey frame; on time -> lit. Single-pass made the
+GPU thread faster -> lit more often (fits the user's observation).
+Run T2 (fix + check): override GetData (sub_825D4748): not ready -> report visible; ready -> real (end - begin).
+Logs finished / not-ready counts every 10 s. --query-original = the game's own. Expected: lighting steady.
