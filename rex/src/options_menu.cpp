@@ -36,6 +36,7 @@ REXCVAR_DECLARE(std::string, shadows);   // startup_settings.cpp
 REXCVAR_DECLARE(int32_t, fps_limit);     // frame_rate.cpp
 
 void SetGameShadows(uint8_t* base, const std::string& name);  // startup_settings.cpp
+void SaveGameOptions();                                        // startup_settings.cpp: saintsrow_options.txt
 
 namespace {
 
@@ -136,7 +137,6 @@ void BuildItem(uint8_t* base, Row& row) {
   row.applied = chosen;
 }
 
-void SaveGameOptions();  // startup_settings.cpp: saintsrow_options.txt
 void SaveSettings() { SaveGameOptions(); }
 
 bool GuestBool(PPCContext& parent, uint8_t* base, void (*fn)(PPCContext&, uint8_t*), uint32_t arg) {
