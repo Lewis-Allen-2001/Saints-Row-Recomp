@@ -14,6 +14,10 @@ REX_EXTERN(sub_82183008) {
   const uint32_t x2 = REX_LOAD_U32(kConfigs + 28), y2 = REX_LOAD_U32(kConfigs + 32);
   for (uint32_t i = 0; i < kCount; i++) {
     const uint32_t e = kConfigs + i * kSize;
+    // Configs that are already 1x with one tile keep their own rectangle (2026-12-02): overwriting them with the
+    // screen's 1280 x 720 broke the ones with other sizes - the cutscene depth of field blurred the whole frame and
+    // tree shadows were missing (ours vs Saints Reborn screenshots; they skip these configs too).
+    if (REX_LOAD_U32(e) == 0 && REX_LOAD_U32(e + 12) == 1) continue;
     REX_STORE_U32(e, 0);        // no MSAA
     REX_STORE_U32(e + 12, 1);   // one tile
     REX_STORE_U32(e + 20, 0);   // covering the whole screen

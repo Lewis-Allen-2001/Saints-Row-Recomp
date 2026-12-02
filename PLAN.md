@@ -324,3 +324,7 @@ R14/R15: user saw no change with -GameArgs depth_float24 off, then resolution_sc
 come back with exact depth "off", so the options may never have reached the game (unverifiable: the log doesn't record
 settings). Added: OnPreLaunchModule logs "[saintsrow] settings in effect: ..." (after the GPU plugin registered its
 settings). R16: repeat resolution_scale=1 and read that line.
+R16: settings line confirms -GameArgs works (resolution_scale=1 applied) - blur + tree shadows unchanged, so NOT
+resolution, shadow size or exact depth. Found: our tiling.cpp overwrote ALL 9 render configs with config 0's
+1280x720 rect; Saints Reborn skips configs already at MSAA 0 + 1 tile (they keep their own rect - likely the shadow /
+depth-of-field configs). R17: same skip in ours. Expect: sharp cutscenes, tree shadows.
