@@ -248,3 +248,12 @@ shoulder edges) - edge-only, block-shaped -> theory: MSAA edge samples (the game
 Run R4: (1) single-pass rendering ported (rex/src/tiling.cpp: 1x, one tile) - also our planned item; (2) our own mouse
 camera (rex/src/mouse_camera.cpp): cursor captured while focused, deltas written as turn input in the camera update
 (sub_8210D518) with the game's stick acceleration off during the call; SDK mnk_mouse off (keyboard stays on).
+R4 result (2026-12-02, after build fixes: script now loads VS 2022 env explicitly; v0.10 macro names REX_EXTERN /
+REX_LOAD_U32): MOUSE CAMERA WORKS ("feels good"). Black squares: still there - more in cutscenes, less in gameplay
+-> MSAA strips were not the (whole) cause; single-pass kept.
+Run R5 theory: HDR render targets use the Xbox 360 7e3 float format (max 31.875, no NaN / Inf). The SDK's default RTV
+path (NVIDIA / AMD) stores them as float16 WITHOUT clamping (dxbc_translator_om.cpp CompletePixelShader_WriteToRTVs
+only saturates for gamma); the ROV path packs with PreClampedFloat32To7e3. Too-bright / NaN rim pixels on character
+edges -> blur / bloom / DOF (cutscenes) smear them into dark blocks. Test: render_target_path_d3d12=rov (set through
+the REX_RENDER_TARGET_PATH_D3D12 environment variable in OnPreSetup - the cvar lives in the GPU plugin DLL, which
+registers it later). If the squares go: keep ROV or (faster) an SDK patch clamping 7e3 outputs on the RTV path.
