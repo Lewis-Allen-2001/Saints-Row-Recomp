@@ -5,7 +5,6 @@
 #pragma once
 
 #include <rex/cvar.h>
-#include <rex/platform/env.h>
 #include <rex/rex_app.h>
 
 class SaintsrowApp : public rex::ReXApp {
@@ -26,15 +25,9 @@ class SaintsrowApp : public rex::ReXApp {
   void OnPreSetup(rex::RuntimeConfig& config) override {
     if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
     SetupKeyboardMouse();
-    // Black squares on character edges (test R5, 2026-12-02). The game draws into HDR render targets in the Xbox
-    // 360's 7e3 float format, which can't go above 31.875 or hold NaN / infinity. The SDK's default (fast) path stores
-    // them as 16-bit floats WITHOUT that clamp, so a too-bright or NaN edge pixel survives and the game's blur /
-    // bloom / depth-of-field passes smear it into a dark block. Theory. The "rov" path emulates the Xbox 360's render
-    // target memory exactly (clamp included). The setting lives in the GPU plugin DLL, which registers it only when it
-    // loads (after this hook), so it is passed the way the SDK reads settings at that point: its REX_<NAME>
-    // environment variable. --render_target_path_d3d12=rtv on the command line still wins (restores the default).
-    if (!rex::platform::env::get("REX_RENDER_TARGET_PATH_D3D12"))
-      rex::platform::env::set("REX_RENDER_TARGET_PATH_D3D12", "rov");
+    // Black squares on character edges: fixed in the SDK (rex/sdk-patches/0002-rtv-clamp-7e3.patch) - the fast default
+    // render target path now clamps the Xbox 360's 7e3 HDR format like the console. Run R5 proved the cause with the
+    // exact (but slow) path: --render_target_path_d3d12=rov.
   }
 
   // Keyboard & mouse (2026-12-01): the SDK's keyboard/mouse driver turns keys and the mouse into an Xbox controller,

@@ -257,3 +257,8 @@ only saturates for gamma); the ROV path packs with PreClampedFloat32To7e3. Too-b
 edges -> blur / bloom / DOF (cutscenes) smear them into dark blocks. Test: render_target_path_d3d12=rov (set through
 the REX_RENDER_TARGET_PATH_D3D12 environment variable in OnPreSetup - the cvar lives in the GPU plugin DLL, which
 registers it later). If the squares go: keep ROV or (faster) an SDK patch clamping 7e3 outputs on the RTV path.
+R5 result (2026-12-02): with ROV the black squares are GONE COMPLETELY -> 7e3 theory confirmed. But ROV is much more
+stuttery and froze more. Fix: our SDK patch 0002-rtv-clamp-7e3.patch - new system flags kSysFlag_ClampColor0..3To7e3
+(set in d3d12 command_processor for 7e3 RTs on the RTV path); the RTV pixel shader epilogue clamps rgb to 0...31.875
+(max first, which also drops NaN) and saturates alpha. Default path back to RTV (fast). R6: expect no squares at the
+old speed. The SDK rebuilds once (patch stamp changed; only the touched files recompile).
