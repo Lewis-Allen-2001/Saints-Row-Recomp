@@ -296,3 +296,11 @@ cvars are held as pending config values until the plugin registers them). rex/sa
 by rex_setup.ps1 if missing (never overwritten); F4 = the SDK's settings overlay (saves to the same file).
 R10: default resolution_scale = 2. Check sharpness, frame rate, and any new glitches (resolves / UI / shadows).
 Later: other aspect ratios (ultrawide / 4:3) = frame size + FOV hooks (Saints Reborn item 9).
+R10 result: sharper image at resolution_scale 2; user: shadows don't get sharper. Cause: the game's sun shadow map is
+a fixed 960x960 D24FS8 depth map; its PCF softness is per shadow-map texel, so screen resolution doesn't change it.
+R11: rex/src/shadow_size.cpp - own cvar shadow_map_size (default 1440, 960..1440, multiples of 80; in saintsrow.toml).
+The 960s at five call sites (found in the generated code): create depth surface sub_825CD1F8 (ret 0x8218603C), create
+texture sub_8265A180 (0x821828E0), resolve sub_825D8490 rect +8/+12 (0x82182AB4), viewport sub_82646808 (0x8219DDC0),
+scissor sub_8263E0A8 (0x8219DDD8); overridden by return address + 960 arguments. No float 960 / 1/960 in the code.
+EDRAM: 1440^2 depth = 1620 of 2048 tiles (960 = 720). Risk: if something else lives in EDRAM after tile 720 during
+the shadow pass -> corruption; then try 1280.

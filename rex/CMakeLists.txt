@@ -15,6 +15,7 @@ set(SAINTSROW_SOURCES
     src/main.cpp
     src/tiling.cpp
     src/mouse_camera.cpp
+    src/shadow_size.cpp
 )
 
 if(WIN32)

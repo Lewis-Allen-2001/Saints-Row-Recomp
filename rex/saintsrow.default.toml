@@ -21,3 +21,8 @@ window_height = 0
 monitor = 0
 # Keep the 16:9 picture with black bars on screens of another shape (false = stretch to fill).
 present_letterbox = true
+
+# ---- Shadows ----
+# Size of the sun shadow map. The game uses 960; bigger = sharper shadow edges (resolution_scale multiplies this too).
+# 960 to 1440, in steps of 80 (1440 is the largest that fits the Xbox 360's video memory the game renders it in).
+shadow_map_size = 1440
