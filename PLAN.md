@@ -328,3 +328,8 @@ R16: settings line confirms -GameArgs works (resolution_scale=1 applied) - blur 
 resolution, shadow size or exact depth. Found: our tiling.cpp overwrote ALL 9 render configs with config 0's
 1280x720 rect; Saints Reborn skips configs already at MSAA 0 + 1 tile (they keep their own rect - likely the shadow /
 depth-of-field configs). R17: same skip in ours. Expect: sharp cutscenes, tree shadows.
+R17/R18: tiling skip fix and gpu_allow_invalid_fetch_constants=true: no change to the blur / tree shadows. Stop
+guessing: every one of our rendering changes now has a switch (default on): single_pass_rendering (exe),
+null_textures_white (SDK patch 0001, init), rtv_clamp_7e3 (patch 0002), plus the existing depth_float24_* and
+shadow_map_size. rex_test.ps1 -Stock turns them all off; the settings line logs all of them.
+R19: -Stock. Same blur / no tree shadows -> SDK GPU bug (not ours); fixed -> halve the list.

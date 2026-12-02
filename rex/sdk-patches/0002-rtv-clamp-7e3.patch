@@ -24,15 +24,25 @@ index 3b0fd61..b316713 100644
    static_assert(kSysFlag_Count <= 32, "Too many flags in the system constants");
  
 diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
-index 19874a5..65b1009 100644
+index 19874a5..e8b8c47 100644
 --- a/src/graphics/d3d12/command_processor.cpp
 +++ b/src/graphics/d3d12/command_processor.cpp
-@@ -3700,6 +3700,15 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
+@@ -47,6 +47,9 @@ REXCVAR_DEFINE_BOOL(d3d12_submit_on_primary_buffer_end, true, "GPU/D3D12",
+                     "Submit command list when PM4 primary buffer ends")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
++REXCVAR_DEFINE_BOOL(rtv_clamp_7e3, true, "GPU/D3D12",
++                    "Saints Row port: clamp 7e3 render target output to the Xbox 360 range on the RTV path");
++
+ namespace rex::graphics::d3d12 {
+ 
+ // Generated with `xb buildshaders`.
+@@ -3700,6 +3703,15 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
        }
      }
    }
 +  // 7e3 render targets on the RTV path (float16 on the host): clamp the output to the 7e3 range.
-+  if (!edram_rov_used) {
++  if (!edram_rov_used && REXCVAR_GET(rtv_clamp_7e3)) {
 +    for (uint32_t i = 0; i < 4; ++i) {
 +      if (color_infos[i].color_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT ||
 +          color_infos[i].color_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16) {

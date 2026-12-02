@@ -1,14 +1,20 @@
-﻿# rex_test.ps1 - one command for the ReXGlue port: pull from GitHub, build, run, summarise the log.
+# rex_test.ps1 - one command for the ReXGlue port: pull from GitHub, build, run, summarise the log.
 #   .\rex_test.ps1                 run for 600 s (close the window earlier to stop)
 #   .\rex_test.ps1 -Seconds 300
 # Summary: rex_test_summary.txt (in the kit folder). Full game log: rex\out\build\win-amd64-release\logs\.
-param([int]$Seconds = 600, [string[]]$GameArgs = @())   # -GameArgs '--name=value','--other=value'
+param([int]$Seconds = 600, [string[]]$GameArgs = @(), [switch]$Stock)   # -GameArgs '--name=value','--other=value'
 $Kit = $PSScriptRoot
 Set-Location $Kit
 Write-Host "== Pulling from GitHub ==" -ForegroundColor Cyan
 git pull --ff-only
 if ($LASTEXITCODE -ne 0) { Write-Host "git pull failed - fix that first (local changes?)" -ForegroundColor Red; exit 1 }
 
+# -Stock: all of our rendering changes off (A/B against the plain SDK): single-pass rendering, white null textures,
+# the 7e3 clamp, exact float24 depth, bigger shadow map. (Keyboard / mouse and the video-mode pin stay.)
+if ($Stock) {
+    $GameArgs += @("--single_pass_rendering=false", "--null_textures_white=false", "--rtv_clamp_7e3=false",
+                   "--depth_float24_convert_in_pixel_shader=false", "--depth_float24_round=false", "--shadow_map_size=960")
+}
 & (Join-Path $Kit "rex_setup.ps1") -Seconds $Seconds -GameArgs $GameArgs
 $code = $LASTEXITCODE
 

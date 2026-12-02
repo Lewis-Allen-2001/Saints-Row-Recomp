@@ -1,16 +1,33 @@
+diff --git a/src/graphics/d3d12/texture_cache.cpp b/src/graphics/d3d12/texture_cache.cpp
+index 2be0e8e..e43c52b 100644
 --- a/src/graphics/d3d12/texture_cache.cpp
 +++ b/src/graphics/d3d12/texture_cache.cpp
-@@ -612,8 +612,11 @@
+@@ -32,6 +32,10 @@
+ #include <rex/ui/d3d12/d3d12_upload_buffer_pool.h>
+ #include <rex/ui/d3d12/d3d12_util.h>
+ 
++REXCVAR_DEFINE_BOOL(null_textures_white, true, "GPU/D3D12",
++                    "Saints Row port: unbound / invalid texture slots read white (1,1,1,1) instead of black")
++    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++
+ namespace rex::graphics::d3d12 {
+ 
+ // Generated with `xb buildshaders`.
+@@ -611,9 +615,14 @@ bool D3D12TextureCache::Initialize() {
+   null_srv_descriptor_heap_start_ = null_srv_descriptor_heap_->GetCPUDescriptorHandleForHeapStart();
    D3D12_SHADER_RESOURCE_VIEW_DESC null_srv_desc;
    null_srv_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-   null_srv_desc.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(
+-  null_srv_desc.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(
 -      D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_0, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_0,
 -      D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_0, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_0);
-+      // Saints Row port: unbound / invalid texture slots read as white (1,1,1,1), not black. The game samples
-+      // slots it never sets (thousands of "invalid type" fetch constants per minute); black there showed up
-+      // as black squares on characters.
-+      D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1,
-+      D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1);
++  // Saints Row port: unbound / invalid texture slots read as white (1,1,1,1), not black (null_textures_white,
++  // default on - as Saints Reborn). The game samples slots it never sets (thousands of "invalid type" fetch
++  // constants per minute).
++  const D3D12_SHADER_COMPONENT_MAPPING null_value = REXCVAR_GET(null_textures_white)
++                                                        ? D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1
++                                                        : D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_0;
++  null_srv_desc.Shader4ComponentMapping =
++      D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(null_value, null_value, null_value, null_value);
    null_srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
    null_srv_desc.Texture2DArray.MostDetailedMip = 0;
    null_srv_desc.Texture2DArray.MipLevels = 1;

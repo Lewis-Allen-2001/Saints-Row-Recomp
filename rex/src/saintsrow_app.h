@@ -54,7 +54,8 @@ class SaintsrowApp : public rex::ReXApp {
     for (const char* name : {"render_target_path_d3d12", "depth_float24_convert_in_pixel_shader",
                              "depth_float24_round", "resolution_scale", "draw_resolution_scale_x",
                              "draw_resolution_scale_y", "shadow_map_size", "video_mode_width", "video_mode_height",
-                             "fullscreen", "mnk_mode", "mnk_mouse"}) {
+                             "fullscreen", "mnk_mode", "mnk_mouse", "single_pass_rendering", "null_textures_white",
+                             "rtv_clamp_7e3"}) {
       line += std::string(" ") + name + "=" + rex::cvar::GetFlagByName(name);
     }
     REXLOG_INFO("{}", line);
