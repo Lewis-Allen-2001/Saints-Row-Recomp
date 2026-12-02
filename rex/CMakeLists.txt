@@ -17,6 +17,8 @@ set(SAINTSROW_SOURCES
     src/mouse_camera.cpp
     src/shadow_size.cpp
     src/startup_settings.cpp
+    src/frame_rate.cpp
+    src/shadow_lock_fix.cpp
 )
 
 if(WIN32)

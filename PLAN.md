@@ -350,3 +350,10 @@ R20 result: no change. Log: r_set_tiling_scenario 1 -> 0, r_shadows 2 -> 2 (game
 Kept (matches Saints Reborn, harmless). Ruled out so far for blur / tree shadows: exact depth, resolution scale,
 shadow map size, tiling configs, invalid fetch constants, all our patches (-Stock), start-up settings. PARKED -
 only evidence-based next step left: GPU frame capture (RenderDoc) of a blurred cutscene frame + the tree spot.
+## 60 fps + freeze fix (2026-12-02, user: park blur / tree shadows, do these)
+rex/src/frame_rate.cpp: after sub_82201668 (per frame, limit 0x8208A064) and sub_82370A68 (after loading, limit
+0x8202073C) the frame-time pair 0x827AA6D8/DC = (0, limit); Havok_step_time 0x8370DC9C follows the real frame time after
+sub_8262FFE0 (dt <= 1/60: dt; 1/60..1/30: dt/2; else the game's value). Settings fps_unlock, havok_step_fix.
+rex/src/shadow_lock_fix.cpp: sub_822366B8 (+268 lock, +264 buffer) / sub_822335E8 (+364, +360) - if they return 0
+with no buffer and this thread one level deeper in the lock, leave it (log "shadow buffer full"). Setting
+shadow_lock_fix. R21: expect ~60 fps (vsync), smooth doors / cutscene props, no freeze in long fights.

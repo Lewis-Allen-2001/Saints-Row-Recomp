@@ -9,3 +9,9 @@ Ideas and game addresses from Saints Reborn are used in this project (see SAINTS
 - rex/src/tiling.cpp, rex/src/mouse_camera.cpp - render config and camera addresses (our own code).
 - rex/src/startup_settings.cpp: the game setting addresses r_set_tiling_scenario (0x827D7834) and r_shadows
   (0x827D6C90), and the idea of setting them at start-up, are from Saints Reborn by Whompay (Apache 2.0).
+- rex/src/frame_rate.cpp: frame-time pair and limit addresses (0x827AA6D8, sub_82201668 / 0x8208A064,
+  sub_82370A68 / 0x8202073C) and the Havok step address 0x8370DC9C from Saints Reborn by Whompay (Apache 2.0), which
+  ports the community "Unlock FPS" patch (illusion, Tervel). The Havok step rule (one step per frame up to 60 fps,
+  two between 30 and 60) is from the Saints Row 2 Juiced Patch / xenia-canary patch by Clippy95, Tervel and uzis (MIT).
+- rex/src/shadow_lock_fix.cpp: the shadow-pool lock bug (sub_822366B8 +268/+264, sub_822335E8 +364/+360, pool
+  0x827DD130) from Saints Reborn by Whompay (Apache 2.0).

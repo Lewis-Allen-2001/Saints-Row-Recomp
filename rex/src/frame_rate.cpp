@@ -1,0 +1,93 @@
+// frame_rate.cpp - 60 fps (2026-12-02).
+//
+// Facts used (addresses from Saints Reborn by Whompay, Apache 2.0, which ports the community "Unlock FPS" patch by
+// illusion and Tervel; the Havok step idea is from the Saints Row 2 Juiced Patch / xenia-canary patch by Clippy95,
+// Tervel and uzis, MIT - see THIRD_PARTY_NOTICES.md). Our own implementation:
+//  - The game keeps a minimum and maximum frame time (floats at 0x827AA6D8 / 0x827AA6DC). The minimum, 1/30 s, is
+//    what holds it at 30 fps. Two functions store the pair: sub_82201668 every frame (limit float at 0x8208A064) and
+//    sub_82370A68 after loading (limit at 0x8202073C). After each, minimum = 0 and maximum = that limit, so the game
+//    runs as fast as presentation allows (vsync: the display's rate).
+//  - Physics runs in fixed steps of Havok_step_time (float at 0x8370DC9C). At more than 30 fps less than one step
+//    fits a frame, so physics objects (cutscene props, doors) only move every other frame. The step follows the real
+//    frame time instead: one step per frame up to 60 fps, two per frame between 30 and 60, the game's own value below
+//    30. Set after the per-frame render entry sub_8262FFE0.
+// Settings: fps_unlock (default true; false = the original 30 fps), havok_step_fix (default true).
+
+#include "generated/default/saintsrow_init.h"
+
+#include <rex/cvar.h>
+#include <rex/logging.h>
+
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+
+REXCVAR_DEFINE_BOOL(fps_unlock, true, "Saints Row", "Lift the game's 30 fps cap (runs at the display's rate)");
+REXCVAR_DEFINE_BOOL(havok_step_fix, true, "Saints Row",
+                    "Physics step follows the frame rate (keeps cutscene props and doors smooth above 30 fps)");
+
+namespace {
+
+constexpr uint32_t kFrameTimeMin = 0x827AA6D8, kFrameTimeMax = 0x827AA6DC, kHavokStep = 0x8370DC9C;
+
+float LoadF(uint8_t* base, uint32_t a) {
+  uint32_t u = REX_LOAD_U32(a);
+  float f;
+  std::memcpy(&f, &u, 4);
+  return f;
+}
+void StoreF(uint8_t* base, uint32_t a, float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  REX_STORE_U32(a, u);
+}
+
+void Unlock(uint8_t* base, uint32_t limit_addr) {
+  if (!REXCVAR_GET(fps_unlock)) return;
+  StoreF(base, kFrameTimeMin, 0.0f);
+  StoreF(base, kFrameTimeMax, LoadF(base, limit_addr));
+}
+
+void HavokStep(uint8_t* base) {
+  static float original = 0.0f;
+  static auto last = std::chrono::steady_clock::now();
+  const auto now = std::chrono::steady_clock::now();
+  const double dt = std::chrono::duration<double>(now - last).count();
+  last = now;
+  if (original == 0.0f) {
+    const float cur = LoadF(base, kHavokStep);
+    if (!(cur > 0.001f && cur < 0.1f)) return;  // the game hasn't set it up yet
+    original = cur;
+    REXLOG_INFO("[saintsrow] Havok step: game value {:.5f} s, follows the frame rate: {}", original,
+                bool(REXCVAR_GET(havok_step_fix)));
+  }
+  float step = original;
+  if (REXCVAR_GET(havok_step_fix) && REXCVAR_GET(fps_unlock)) {
+    if (dt > 1.0 / 400.0 && dt <= 1.0 / 60.0 + 0.0005) {
+      step = float(dt);  // 60 fps and above: one step per frame
+    } else if (dt > 1.0 / 60.0 && dt <= 1.0 / 30.0 + 0.001) {
+      step = float(dt * 0.5);  // 30 to 60 fps: two steps per frame
+    }
+  }
+  StoreF(base, kHavokStep, step);
+}
+
+}  // namespace
+
+REX_EXTERN(__imp__sub_82201668);
+REX_EXTERN(sub_82201668) {  // per-frame update: stores the frame time pair
+  __imp__sub_82201668(ctx, base);
+  Unlock(base, 0x8208A064);
+}
+
+REX_EXTERN(__imp__sub_82370A68);
+REX_EXTERN(sub_82370A68) {  // after loading: stores the frame time pair
+  __imp__sub_82370A68(ctx, base);
+  Unlock(base, 0x8202073C);
+}
+
+REX_EXTERN(__imp__sub_8262FFE0);
+REX_EXTERN(sub_8262FFE0) {  // per-frame render entry
+  __imp__sub_8262FFE0(ctx, base);
+  HavokStep(base);
+}
