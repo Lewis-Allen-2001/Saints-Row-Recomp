@@ -9,7 +9,9 @@
             "binaryDir": "${sourceDir}/out/build/${presetName}",
             "cacheVariables": {
                 "CMAKE_C_COMPILER": "clang",
-                "CMAKE_CXX_COMPILER": "clang++"
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_C_FLAGS": "-march=x86-64-v3 -ffp-contract=off",
+                "CMAKE_CXX_FLAGS": "-march=x86-64-v3 -ffp-contract=off"
             },
             "condition": {
                 "type": "equals",

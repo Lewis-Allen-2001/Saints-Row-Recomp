@@ -380,3 +380,10 @@ random-range helper (sub_826299C8) and other leaf helpers, not waits; the SDK's 
 shutdown. Saints Reborn's job-wait spins are sub-ms latency savings, not this.
 R24: evidence run - --perf_log_csv=..\rex_perf.csv (SDK per-frame counters: frame time, draw calls, command buffer
 stalls, XMA, texture / pipeline cache misses, critical-region contentions). Correlate slow and 2 s frames with them.
+R24 (perf CSV): no file - the SDK's perf_log_csv is never wired up in v0.10 (SetCsvLogPath / WriteCsvFrame never
+called, counters never incremented). Logs still showed: pipeline storage 2331 -> 2331 -> 2333 -> 2338 across runs
+(pipeline compiles are NOT the driving stutter); the ~2 s frames are exactly 3 per session regardless of length
+(fixed moments - likely the game's own loading points, not gameplay). Remaining dips = CPU load (crowds, streaming).
+R25: our rex/CMakePresets.json had no -march -> recompiled game code built for baseline x86-64 (SSE2). Now
+-march=x86-64-v3 (AVX2 / FMA / BMI, CPUs from ~2013; same level as Saints Reborn's base preset) with
+-ffp-contract=off (no FMA contraction of separate PPC mul + add - keeps Xbox 360 float results). Full rebuild.
