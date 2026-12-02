@@ -373,3 +373,10 @@ stutter; (2) real CPU-bound slow frames in crowds. R23: fps_limit (default 60) -
 sub_8262FFE0 (high-resolution waitable timer to ~1 ms before the deadline, then spin; late frame resets the grid).
 Next if crowds still dip: Saints Reborn perf item 9 (render-thread job-join spin 826370E8 from 82637174, worker idle
 spin 82636958, frame kick 821894DC).
+R23 result (18:33): fps cap works (user also tried 180). Dips remain in crowds and when driving fast. Log: at cap 60
+mostly exactly 16.7 ms; crowds/driving 120-190 of ~600 frames > 20 ms, 30-110 ms spikes; recurring ~2005 ms frames
+about once a minute in both sessions (a 2 s timeout signature). Checked and ruled out: guest calls with 2000 are a
+random-range helper (sub_826299C8) and other leaf helpers, not waits; the SDK's only 2 s timeout is the XMA decoder
+shutdown. Saints Reborn's job-wait spins are sub-ms latency savings, not this.
+R24: evidence run - --perf_log_csv=..\rex_perf.csv (SDK per-frame counters: frame time, draw calls, command buffer
+stalls, XMA, texture / pipeline cache misses, critical-region contentions). Correlate slow and 2 s frames with them.
