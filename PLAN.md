@@ -339,3 +339,10 @@ direct depth resolve, own post effects) - no single targeted fix found in their 
 looping, weekly usage is limited. PARKED with notes: next step, if resumed, is evidence not guesses - one GPU frame
 capture (RenderDoc / PIX) of the blurred cutscene frame and of the tree spot, to see which input (scene depth copy for
 the depth of field; shadow map / tree draws in the shadow pass) is wrong. Don't repeat R12-R19.
+## R20 (2026-12-02): compared notes with Saints Reborn (user request)
+Their history (82 commits) and docs never mention cutscene blur or tree shadows; their render_fixes sections are
+mostly air-view / performance; native city shader is OFF by default. Concrete start-up differences found in their
+main.cpp / options_menu.cpp: (1) r_set_tiling_scenario 0x827D7834 = 0 ("no_aa"; game default 1 = 2x_aa) - the game's
+own single-pass mode, on top of the render-config rewrite; (2) r_shadows 0x827D6C90 = 2 (High). Ours did neither.
+rex/src/startup_settings.cpp now writes both in OnPreLaunchModule (cvars game_tiling_scenario / shadow_quality, -1 =
+leave) and logs the game's own values ("startup game settings" line).

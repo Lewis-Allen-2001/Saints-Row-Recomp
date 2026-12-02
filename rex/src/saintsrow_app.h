@@ -6,11 +6,14 @@
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#include <rex/memory.h>
 #include <rex/platform/env.h>
 
 #include <cctype>
 #include <string>
 #include <rex/rex_app.h>
+
+void ApplyStartupGameSettings(uint8_t* base);  // startup_settings.cpp
 
 class SaintsrowApp : public rex::ReXApp {
  public:
@@ -50,12 +53,13 @@ class SaintsrowApp : public rex::ReXApp {
   // Log the settings actually in effect (after the GPU plugin has loaded and registered its settings), so every test
   // run's log shows what the game really ran with - command line, saintsrow.toml and our defaults combined.
   void OnPreLaunchModule() override {
+    ApplyStartupGameSettings(runtime()->memory()->virtual_membase());  // startup_settings.cpp
     std::string line = "[saintsrow] settings in effect:";
     for (const char* name : {"render_target_path_d3d12", "depth_float24_convert_in_pixel_shader",
                              "depth_float24_round", "resolution_scale", "draw_resolution_scale_x",
                              "draw_resolution_scale_y", "shadow_map_size", "video_mode_width", "video_mode_height",
                              "fullscreen", "mnk_mode", "mnk_mouse", "single_pass_rendering", "null_textures_white",
-                             "rtv_clamp_7e3"}) {
+                             "rtv_clamp_7e3", "game_tiling_scenario", "shadow_quality"}) {
       line += std::string(" ") + name + "=" + rex::cvar::GetFlagByName(name);
     }
     REXLOG_INFO("{}", line);
