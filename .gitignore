@@ -44,3 +44,4 @@ rex_init_tmp/
 rexglue_trial_log.txt
 rex/assets/
 rex_test_summary.txt
+rex_vcvars_log.txt

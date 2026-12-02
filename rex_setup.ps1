@@ -33,10 +33,26 @@ function Must($exe, [string[]]$a) { & $exe @a; if ($LASTEXITCODE -ne 0) { Stop-H
 Say "1/5 Loading the Visual Studio build environment"
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path $vswhere)) { Stop-Here "Visual Studio Installer not found" }
-$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath
-if (-not $vs) { Stop-Here "No Visual Studio with 'C++ Clang Compiler for Windows' found" }
-cmd /c "`"$(Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat')`" >nul 2>&1 && set" | ForEach-Object {
-    if ($_ -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($matches[1])" -Value $matches[2] }
+$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+if (-not $vs) { Stop-Here "No Visual Studio with 'C++ Clang Compiler for Windows' + 'MSVC x64 build tools' found" }
+# Run vcvars64 and copy its environment. Its own messages go to a log so a failure is visible instead of silent
+# (2026-12-02: a build failed with "'cstring' file not found" = the C++ standard headers were not on INCLUDE).
+$vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+$vcLog = Join-Path $Kit "rex_vcvars_log.txt"
+$marker = "=====ENV====="
+$out = cmd /c "`"$vcvars`" > `"$vcLog`" 2>&1 && echo $marker && set"
+$seen = $false
+foreach ($line in $out) {
+    if ($line -eq $marker) { $seen = $true; continue }
+    if ($seen -and $line -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($matches[1])" -Value $matches[2] }
+}
+$stlOk = $false
+foreach ($d in ($env:INCLUDE -split ';')) { if ($d -and (Test-Path (Join-Path $d "cstring"))) { $stlOk = $true; break } }
+if (-not $seen -or -not $stlOk) {
+    Get-Content $vcLog -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { Write-Host "  vcvars: $_" }
+    Write-Host "  INCLUDE = $env:INCLUDE"
+    Stop-Here ("The Visual Studio C++ environment did not load (C++ standard headers not found). Open the Visual Studio " +
+        "Installer: if an update or 'Repair' is pending, finish it (and restart the PC if asked), then run this again.")
 }
 $env:PATH = (Join-Path $vs "VC\Tools\Llvm\x64\bin") + ";" + $env:PATH
 foreach ($t in "git", "clang", "clang++", "cmake", "ninja") { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { Stop-Here "'$t' not found" } }
