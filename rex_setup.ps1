@@ -37,6 +37,13 @@ $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.
 if (-not $vs) { Stop-Here "No Visual Studio with 'C++ Clang Compiler for Windows' + 'MSVC x64 build tools' found" }
 # Run vcvars64 and copy its environment. Its own messages go to a log so a failure is visible instead of silent
 # (2026-12-02: a build failed with "'cstring' file not found" = the C++ standard headers were not on INCLUDE).
+# Start from a clean environment: this script sets the VS variables in the PowerShell window it runs in, so every run
+# in the same window used to add to PATH again until vcvars failed with "The input line is too long" (2026-12-02).
+$env:PATH = ([Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")).TrimEnd(';')
+foreach ($n in "INCLUDE", "LIB", "LIBPATH", "EXTERNAL_INCLUDE", "VSINSTALLDIR", "VCINSTALLDIR", "VCToolsInstallDir", "DevEnvDir", "__VSCMD_PREINIT_PATH") {
+    Remove-Item "env:$n" -ErrorAction SilentlyContinue
+}
+Get-ChildItem env: | Where-Object { $_.Name -like "VSCMD_*" -or $_.Name -like "__VSCMD*" } | ForEach-Object { Remove-Item "env:$($_.Name)" }
 $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 $vcLog = Join-Path $Kit "rex_vcvars_log.txt"
 $marker = "=====ENV====="
