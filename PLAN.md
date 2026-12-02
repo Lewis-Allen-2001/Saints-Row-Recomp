@@ -271,3 +271,6 @@ R7 theory: multi-pass skin lighting (FINDINGS: per-light skin redraws, depth GEQ
 depth test at some pixels with host depth precision -> unlit dark pixels. Test: depth_float24_convert_in_pixel_shader
 on the fast RTV path (set via REX_ env var, SetGpuDefault in saintsrow_app.h). If no: next suspect = EDRAM ownership
 transfers (tile-shaped blocks) - needs a closer look before another guess.
+R7 result: NO black squares, smoother - but NO lighting / shadows. Exact depth is the squares fix. R7 used
+depth_float24_round=false -> kFloat24Truncating (pipeline_cache.cpp: rounds depth DOWN, SV_DepthLessEqual). ROV sets
+both flags = rounding to nearest. R8: depth_float24_round=true too (kFloat24Rounding), as ROV.

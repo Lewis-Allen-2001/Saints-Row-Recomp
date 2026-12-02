@@ -35,7 +35,10 @@ class SaintsrowApp : public rex::ReXApp {
     // flags on). Theory (R7): the game's multi-pass character lighting redraws the skin with depth GEQUAL; with
     // host-precision depth some pixels fail that test and keep the unlit (dark) colour. Same exact depth on the fast
     // path. --depth_float24_convert_in_pixel_shader=false on the command line turns it off again.
+    // R7: squares gone, smoother - but no lighting / shadows: that used the cheap TRUNCATING conversion (rounds down).
+    // ROV turns on both flags, i.e. ROUNDING to nearest like the Xbox (R8).
     SetGpuDefault("depth_float24_convert_in_pixel_shader", "true");
+    SetGpuDefault("depth_float24_round", "true");
   }
 
   // GPU settings live in the GPU plugin DLL, which registers them only when it loads (after OnPreSetup), so a default
