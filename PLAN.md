@@ -288,3 +288,11 @@ R9 result (2026-12-02 13:41): BLACK SQUARES FIXED, lighting + shadows back, fast
 compile of the new float24 pipeline variants (cached in the shader storage afterwards: 2007 pipelines restored at start).
 Done today: build env fixes, mouse camera, single-pass, squares (exact float24 depth + SDK patches 0002/0003).
 Next candidates: stutters (re-check on a second run), settings (resolution / fps), 60 fps, retire runtime\.
+## Resolution (2026-12-02, user: "let's work on the resolution")
+The game hard-codes a 1280x720 frame (Saints Reborn: 82184260 / 8263D8D8). So: (1) render resolution = the SDK's
+resolution_scale (draw_resolution_scale_x/y): 2 = 2560x1440, 3 = 3840x2160; (2) screen = fullscreen / window_width /
+window_height / monitor / present_letterbox. All via saintsrow.toml next to the exe (the SDK loads it first; GPU-plugin
+cvars are held as pending config values until the plugin registers them). rex/saintsrow.default.toml is copied there
+by rex_setup.ps1 if missing (never overwritten); F4 = the SDK's settings overlay (saves to the same file).
+R10: default resolution_scale = 2. Check sharpness, frame rate, and any new glitches (resolves / UI / shadows).
+Later: other aspect ratios (ultrawide / 4:3) = frame size + FOV hooks (Saints Reborn item 9).

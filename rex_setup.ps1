@@ -166,6 +166,13 @@ $exe = Get-ChildItem -Recurse (Join-Path $Proj "out\build\win-amd64-release") -F
 if (-not $exe) { Stop-Here "saintsrow.exe not found after the build" }
 # The GPU plugin (rexgpu-xenos.dll) isn't copied by the build - only rexruntime.dll is.
 foreach ($dll in Get-ChildItem (Join-Path $SdkInstall "bin") -Filter "*.dll") { Copy-Item -Force $dll.FullName $exe.DirectoryName }
+# Settings (resolution, fullscreen, ...): saintsrow.toml next to the exe, read by the SDK at start-up. Created from our
+# defaults the first time only - the player's own changes (or the F4 overlay's) are never overwritten.
+$settings = Join-Path $exe.DirectoryName "saintsrow.toml"
+if (-not (Test-Path $settings)) {
+    Copy-Item (Join-Path $Proj "saintsrow.default.toml") $settings
+    Write-Host "Settings file created: $settings"
+} else { Write-Host "Settings: $settings" }
 Write-Host "Built: $($exe.FullName)"
 
 # ---- 5. run ----
