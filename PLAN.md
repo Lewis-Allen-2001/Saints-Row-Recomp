@@ -432,3 +432,10 @@ thread), V-Sync (SDK vsync), FPS Counter (show_fps: our own ImGuiDialog, top-lef
 frame_rate.cpp). All saved in saintsrow_options.txt (GPU settings not yet registered at load -> REX_<NAME> env var).
 Aspect ratio NOT done yet: needs game hooks (frame size sub_8263D8D8 / sub_82184260, FOV sub_8210A860, widescreen
 flag 0x8370D672, presenter aspect) + restart - next step after these are tested.
+R30 (20:04): all new rows work. User: move Mouse Sensitivity to OPTIONS > CONTROLS; hide the cursor in game.
+Cursor: mouse_camera's ShowCursor ran on the game thread (Windows ignores it for a window owned by another thread)
+-> OnCreateDialogs: window()->SetCursorVisibility(kHidden) on the UI thread (SDL: hidden only over our window).
+Controls row: Saints Reborn never touched that screen. List builders near the Display one (sub_82347478, 4 rows):
+sub_82344AC0 (5 rows), sub_82345E38 (7 rows) - items are passed in registers. Diagnostic run: the row-adder hook logs
+every menu row ("[saintsrow] menu row: from <ret> item <obj> label <text>"); user opens OPTIONS > CONTROLS once.
+Then: find that screen's input handler / cursor / help text like sub_82347BD0 / 0x8370EB28 / sub_82347248.

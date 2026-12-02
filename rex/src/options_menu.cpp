@@ -207,6 +207,25 @@ void OptionsMenuPoll(uint8_t* base) {
 REX_EXTERN(__imp__sub_8228BAB0);
 REX_EXTERN(sub_8228BAB0) {  // add a row to the current list menu
   const uint32_t item = ctx.r4.u32;
+  {
+    // Diagnostic (2026-12-02, moving Mouse Sensitivity to OPTIONS > CONTROLS): log the rows the game adds to any
+    // list menu - which function adds them (return address), the row object and its label text.
+    static int lines = 0;
+    if (lines < 300) {
+      const uint32_t label = ctx.r3.u32;
+      std::string text;
+      if (label >= 0x80000000u && label < 0xA0000000u) {
+        for (uint32_t i = 0; i < 48; ++i) {
+          const uint8_t hi = Host(base, label + i * 2)[0], lo = Host(base, label + i * 2)[1];
+          if (hi == 0 && lo == 0) break;
+          text += (hi == 0 && lo >= 32 && lo < 127) ? char(lo) : '?';
+        }
+      }
+      ++lines;
+      REXLOG_INFO("[saintsrow] menu row: from {:08X} item {:08X} label {:08X} \"{}\" type {}", uint32_t(ctx.lr), item,
+                  label, text, ctx.r5.u32);
+    }
+  }
   __imp__sub_8228BAB0(ctx, base);
   if (item != kMiniMapItem) return;
   std::lock_guard<std::recursive_mutex> lock(g_mutex);

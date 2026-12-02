@@ -83,6 +83,12 @@ class SaintsrowApp : public rex::ReXApp {
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
     s_app = this;
     fps_counter_ = std::make_unique<FpsCounterDialog>(drawer);
+    // No mouse cursor over the game window (the mouse turns the camera). The window's own call, on its thread:
+    // mouse_camera.cpp's ShowCursor ran on the game thread, which Windows ignores for this window. SDL hides it only
+    // over our window; elsewhere (other screen, after Alt+Tab) it shows as normal.
+    app_context().CallInUIThread([this] {
+      if (window()) window()->SetCursorVisibility(rex::ui::Window::CursorVisibility::kHidden);
+    });
   }
 
   // "Display Mode" row: the window may only be switched on its own thread.
