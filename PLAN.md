@@ -304,3 +304,9 @@ texture sub_8265A180 (0x821828E0), resolve sub_825D8490 rect +8/+12 (0x82182AB4)
 scissor sub_8263E0A8 (0x8219DDD8); overridden by return address + 960 arguments. No float 960 / 1/960 in the code.
 EDRAM: 1440^2 depth = 1620 of 2048 tiles (960 = 720). Risk: if something else lives in EDRAM after tile 720 during
 the shadow pass -> corruption; then try 1280.
+R11 result: BLACK SCREEN (also with shadow_map_size 1280). Cause found: the shadow texture's data lives in a buffer
+sub_821826B8 allocates at start-up (sub_826294F0 at return 0x82182780: bpp * max(screen 80x32-aligned area,
+921600 = 960^2), stored at +76, shared with a screen-size image) - a bigger map overran it. Fix: that allocation is
+enlarged to bpp * max(area, size^2). Also: the F4 overlay had saved video_mode_width/height = 2560x1440 to
+saintsrow.toml (another black-screen cause: the game hard-codes 1280x720) - now pinned to 1280x720 in OnPreSetup.
+User to delete saintsrow.toml so it is recreated from the defaults (resolution_scale had dropped out of it).

@@ -10,6 +10,11 @@
 // constant), the light projection maps to the whole viewport. Each call is recognised by its return address
 // (ctx.lr) and the 960 arguments, and gets shadow_map_size instead.
 //
+// Memory (R11 black screen): the texture's data is NOT allocated for the texture. sub_821826B8 allocates one buffer
+// at startup (0x82182778: sub_826294F0(pool, bytes_per_pixel * max(screen width aligned to 80 * height aligned to
+// 32, 921600 = 960 * 960)), stored at +76) that the shadow texture and a screen-sized image share. A bigger map
+// overran it (into the frame buffer) -> black screen at 1280 and 1440. That allocation is enlarged to fit too.
+//
 // Size limit: the map is rendered in the Xbox 360's 10 MB EDRAM (2048 tiles of 80 x 16 samples). 960 x 960 uses
 // 720 tiles; 1440 x 1440 uses 1620 - the largest square that fits. Multiples of 80 keep it on whole tiles.
 // resolution_scale multiplies this again on the host (1440 at scale 2 = 2880 x 2880).
@@ -44,6 +49,16 @@ inline void Resize(uint64_t lr, uint64_t site, PPCRegister& rw, PPCRegister& rh)
 }
 
 }  // namespace
+
+REX_EXTERN(__imp__sub_826294F0);
+REX_EXTERN(sub_826294F0) {  // allocate (pool r3, bytes r4); at this site r11 = bytes per pixel, r10 = pixel count
+  if (ctx.lr == 0x82182780) {
+    const uint64_t s = ShadowSize();
+    const uint64_t pixels = std::max<uint64_t>(ctx.r10.u32, s * s);
+    ctx.r4.u64 = uint64_t(ctx.r11.u32) * pixels;
+  }
+  __imp__sub_826294F0(ctx, base);
+}
 
 REX_EXTERN(__imp__sub_825CD1F8);
 REX_EXTERN(sub_825CD1F8) {  // create depth surface (width r3, height r4)

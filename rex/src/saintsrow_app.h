@@ -39,6 +39,11 @@ class SaintsrowApp : public rex::ReXApp {
     // ROV turns on both flags, i.e. ROUNDING to nearest like the Xbox (R8).
     SetGpuDefault("depth_float24_convert_in_pixel_shader", "true");
     SetGpuDefault("depth_float24_round", "true");
+    // The game's video mode must stay 1280 x 720: Saints Row hard-codes its frame size, and another mode (the F4
+    // overlay's resolution setting writes video_mode_width / _height into saintsrow.toml) gave a black screen
+    // (2026-12-02). Sharpness comes from resolution_scale instead; the window size from window_width / _height.
+    rex::cvar::SetFlagByName("video_mode_width", "1280");
+    rex::cvar::SetFlagByName("video_mode_height", "720");
   }
 
   // GPU settings live in the GPU plugin DLL, which registers them only when it loads (after OnPreSetup), so a default
