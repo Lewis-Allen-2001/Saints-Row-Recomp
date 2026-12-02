@@ -66,6 +66,14 @@ void ApplyStartupGameSettings(uint8_t* base) {
               ReadBE32(base, kTilingScenario), old_shadows, ReadBE32(base, kShadows));
 }
 
+// Set the shadow level now ("high" / "low" / "off"): the setting and the game's r_shadows (read every frame).
+// Used by F7 and the OPTIONS > DISPLAY row (options_menu.cpp).
+void SetGameShadows(uint8_t* base, const std::string& name) {
+  rex::cvar::SetFlagByName("shadows", name);
+  const int32_t v = ShadowValue(name);
+  if (v >= 0) WriteBE32(base, kShadows, uint32_t(v));
+}
+
 // F7 (only while the game window is in front): cycle shadows high -> low -> off, apply, save to saintsrow.toml.
 extern "C" {
 __declspec(dllimport) short __stdcall GetAsyncKeyState(int);
@@ -85,8 +93,7 @@ void PollShadowHotkey(uint8_t* base) {
   if (pid != GetCurrentProcessId()) return;
   const std::string cur = REXCVAR_GET(shadows);
   const char* next = cur == "high" ? "low" : cur == "low" ? "off" : "high";
-  rex::cvar::SetFlagByName("shadows", next);
-  WriteBE32(base, kShadows, uint32_t(ShadowValue(next)));
+  SetGameShadows(base, next);
   rex::cvar::SaveConfig(rex::filesystem::GetExecutableFolder() / "saintsrow.toml");
   REXLOG_INFO("[saintsrow] shadows: {} (F7)", next);
 }

@@ -16,3 +16,7 @@ Ideas and game addresses from Saints Reborn are used in this project (see SAINTS
   two between 30 and 60) is from the Saints Row 2 Juiced Patch / xenia-canary patch by Clippy95, Tervel and uzis (MIT).
 - rex/src/shadow_lock_fix.cpp: the shadow-pool lock bug (sub_822366B8 +268/+264, sub_822335E8 +364/+360, pool
   0x827DD130) from Saints Reborn by Whompay (Apache 2.0).
+- rex/src/options_menu.cpp: the OPTIONS > DISPLAY menu mechanics (row adder sub_8228BAB0, Mini Map View selector
+  0x8282B16C / vtable 0x82068024 and its layout, Display input sub_82347BD0 with cursor 0x8370EB28, selector routines
+  sub_82292CC8 / sub_82292D68, input checks sub_82288750 / sub_8216ED48, help text sub_82347248) are from Saints
+  Reborn's options_menu.cpp by Whompay (Apache 2.0); our implementation.

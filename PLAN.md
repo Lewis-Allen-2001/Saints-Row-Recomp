@@ -406,3 +406,9 @@ shadows = "high" / "low" / "off" ("original" = leave) in saintsrow.toml (replace
 at start-up; F7 in game (window in front only) cycles high -> low -> off, writes r_shadows live, saves saintsrow.toml
 (rex::cvar::SaveConfig - note: like F4, this also saves any command-line test options of that run). R27: check each
 level looks right and whether Low helps the crowd / downtown dips.
+## In-game options rows (2026-12-02 19:12, user: "implement it into the game settings, the same as theirs")
+rex/src/options_menu.cpp: our rows in the game's OPTIONS > DISPLAY list after Mini Map View (Saints Reborn's
+mechanism): "Shadows" Off / Low / High and "Frame Rate Limit" 30 / 60 / 90 / 120 / 144 / Unlimited. Applied live
+(OptionsMenuPoll each frame from frame_rate.cpp) and saved to saintsrow.toml. F7 kept. More rows (resolution scale,
+mouse sensitivity, ...) can be added to Rows() later. R28: check the rows appear (front-end and pause menu Display),
+left / right change them, up / down / Restore to Defaults still work, choices survive a restart.

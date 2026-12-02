@@ -1,0 +1,253 @@
+// options_menu.cpp - PC settings as rows in the game's own OPTIONS > DISPLAY menu (2026-12-02, user request: "the
+// same as Saints Reborn").
+//
+// Facts from Saints Reborn by Whompay (Apache 2.0, see THIRD_PARTY_NOTICES.md); our own implementation.
+//  - sub_8228BAB0(label r3, item r4, type r5, r6, r7, r8) adds a row to the current list menu. The Display list adds
+//    "Mini Map View" with the selector object at 0x8282B16C (vtable 0x82068024). Right after that row we add ours,
+//    each a selector of our own in guest memory: +0 vtable, +16 + 4i choice text, +272 + 4i choice id (-1),
+//    +528 + 4i choice colour (the game's default colour word at 0x82816CF0), +784 choice count, +788 chosen,
+//    byte +792 = 1. Texts are UTF-16 big-endian, 0-terminated.
+//  - The Display screen's input sub_82347BD0 is written for exactly 5 rows (cursor u32 at 0x8370EB28 wraps at 5,
+//    rows 0-3 have left / right, row 4 is Restore to Defaults). Ours are rows 4 .. 3 + N, Restore moves to 4 + N:
+//    on our rows left (input 39) / right (40) call the selector's own routines sub_82292CC8 / sub_82292D68 (as Mini
+//    Map View does), and the game handles up / down / back with a cursor it otherwise ignores (9: 8 back = up,
+//    0 = down). sub_82288750 = input allowed, sub_8216ED48(n) = input n pressed.
+//  - sub_82347248 draws the help text for the highlighted row (menu u32 at 0x8370DDC4, highlighted row u16 at +62):
+//    it is told Restore is row 4 and our rows are row 3 (Mini Map View's help).
+//  - Each frame a row whose chosen value changed is applied and saved to saintsrow.toml.
+
+#include "generated/default/saintsrow_init.h"
+
+#include <rex/cvar.h>
+#include <rex/filesystem.h>
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
+
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <vector>
+
+REXCVAR_DECLARE(std::string, shadows);   // startup_settings.cpp
+REXCVAR_DECLARE(int32_t, fps_limit);     // frame_rate.cpp
+
+void SetGameShadows(uint8_t* base, const std::string& name);  // startup_settings.cpp
+
+namespace {
+
+constexpr uint32_t kMiniMapItem = 0x8282B16C, kSelectorVtable = 0x82068024, kChoiceColour = 0x82816CF0;
+constexpr uint32_t kDisplayCursor = 0x8370EB28, kMenuPointer = 0x8370DDC4;
+constexpr uint32_t kInputLeft = 39, kInputRight = 40;
+constexpr uint32_t kItemBytes = 1024, kRowBytes = 2048;
+
+uint8_t* Host(uint8_t* base, uint32_t a) { return base + a + REX_PHYS_HOST_OFFSET(a); }
+
+struct Row {
+  std::string label;
+  std::vector<std::string> choices;
+  std::function<int()> current;              // index of the value in effect
+  std::function<void(uint8_t*, int)> apply;  // set it
+  uint32_t item = 0, label_text = 0;
+  std::vector<uint32_t> choice_text;
+  int applied = -1;
+};
+
+constexpr int kFpsValues[] = {30, 60, 90, 120, 144, 0};
+
+std::vector<Row>& Rows() {
+  static std::vector<Row> rows = [] {
+    std::vector<Row> r;
+    r.push_back({"Shadows",
+                 {"Off", "Low", "High"},
+                 [] {
+                   const std::string s = REXCVAR_GET(shadows);
+                   return s == "off" ? 0 : s == "low" ? 1 : 2;
+                 },
+                 [](uint8_t* base, int c) {
+                   static const char* kNames[] = {"off", "low", "high"};
+                   SetGameShadows(base, kNames[c]);
+                 }});
+    r.push_back({"Frame Rate Limit",
+                 {"30", "60", "90", "120", "144", "Unlimited"},
+                 [] {
+                   const int32_t v = REXCVAR_GET(fps_limit);
+                   for (int i = 0; i < 6; ++i)
+                     if (kFpsValues[i] == v) return i;
+                   return 1;
+                 },
+                 [](uint8_t*, int c) { rex::cvar::SetFlagByName("fps_limit", std::to_string(kFpsValues[c])); }});
+    return r;
+  }();
+  return rows;
+}
+
+std::recursive_mutex g_mutex;
+bool g_built = false;
+
+uint32_t PutText(uint8_t* base, uint32_t& at, const std::string& text) {
+  const uint32_t start = at;
+  for (char c : text) {
+    Host(base, at)[0] = 0;
+    Host(base, at)[1] = uint8_t(c);
+    at += 2;
+  }
+  Host(base, at)[0] = Host(base, at)[1] = 0;
+  at += 2;
+  return start;
+}
+
+bool EnsureMemory(uint8_t* base) {
+  if (g_built) return true;
+  auto& rows = Rows();
+  const uint32_t block =
+      rex::system::kernel_state()->memory()->SystemHeapAlloc(kRowBytes * uint32_t(rows.size()));
+  if (!block) return false;
+  for (size_t i = 0; i < rows.size(); ++i) {
+    Row& row = rows[i];
+    row.item = block + uint32_t(i) * kRowBytes;
+    std::memset(Host(base, row.item), 0, kRowBytes);
+    uint32_t at = row.item + kItemBytes;
+    row.label_text = PutText(base, at, row.label);
+    for (const auto& c : row.choices) row.choice_text.push_back(PutText(base, at, c));
+  }
+  g_built = true;
+  return true;
+}
+
+// Fill a selector the way the game fills Mini Map View.
+void BuildItem(uint8_t* base, Row& row) {
+  std::memset(Host(base, row.item), 0, kItemBytes);
+  REX_STORE_U32(row.item + 0, kSelectorVtable);
+  const uint32_t colour = REX_LOAD_U32(kChoiceColour);
+  for (uint32_t i = 0; i < 64; ++i) {
+    REX_STORE_U32(row.item + 272 + i * 4, 0xFFFFFFFFu);
+    REX_STORE_U32(row.item + 528 + i * 4, colour);
+  }
+  for (uint32_t i = 0; i < row.choice_text.size(); ++i) REX_STORE_U32(row.item + 16 + i * 4, row.choice_text[i]);
+  REX_STORE_U32(row.item + 784, uint32_t(row.choice_text.size()));
+  int chosen = row.current();
+  if (chosen < 0 || chosen >= int(row.choices.size())) chosen = 0;
+  REX_STORE_U32(row.item + 788, uint32_t(chosen));
+  Host(base, row.item + 792)[0] = 1;
+  row.applied = chosen;
+}
+
+void SaveSettings() {
+  rex::cvar::SaveConfig(rex::filesystem::GetExecutableFolder() / "saintsrow.toml");
+}
+
+bool GuestBool(PPCContext& parent, uint8_t* base, void (*fn)(PPCContext&, uint8_t*), uint32_t arg) {
+  rex::CallFrame frame(parent);
+  frame.ctx.r3.u64 = arg;
+  fn(frame.ctx, base);
+  return (frame.ctx.r3.u32 & 0xFF) != 0;
+}
+
+}  // namespace
+
+// Each frame (frame_rate.cpp): apply rows whose choice changed.
+void OptionsMenuPoll(uint8_t* base) {
+  std::lock_guard<std::recursive_mutex> lock(g_mutex);
+  if (!g_built) return;
+  bool changed = false;
+  for (Row& row : Rows()) {
+    const int chosen = int(REX_LOAD_U32(row.item + 788));
+    if (chosen == row.applied || chosen < 0 || chosen >= int(row.choices.size())) continue;
+    row.apply(base, chosen);
+    row.applied = chosen;
+    changed = true;
+    REXLOG_INFO("[saintsrow] options: {} = {}", row.label, row.choices[chosen]);
+  }
+  if (changed) SaveSettings();
+}
+
+REX_EXTERN(__imp__sub_8228BAB0);
+REX_EXTERN(sub_8228BAB0) {  // add a row to the current list menu
+  const uint32_t item = ctx.r4.u32;
+  __imp__sub_8228BAB0(ctx, base);
+  if (item != kMiniMapItem) return;
+  std::lock_guard<std::recursive_mutex> lock(g_mutex);
+  if (!EnsureMemory(base)) return;
+  REX_STORE_U32(kDisplayCursor, 0);  // the screen's cursor isn't reset by the game: start on row 0
+  for (Row& row : Rows()) {
+    BuildItem(base, row);
+    rex::CallFrame frame(ctx);
+    frame.ctx.r3.u64 = row.label_text;
+    frame.ctx.r4.u64 = row.item;
+    frame.ctx.r5.u64 = 0;
+    frame.ctx.r6.u64 = 0xFFFFFFFFFFFFFFFFull;
+    frame.ctx.r7.u64 = 1;
+    frame.ctx.r8.u64 = 0;
+    __imp__sub_8228BAB0(frame.ctx, base);
+  }
+}
+
+REX_EXTERN(__imp__sub_82288750);
+REX_EXTERN(__imp__sub_8216ED48);
+REX_EXTERN(__imp__sub_82292CC8);
+REX_EXTERN(__imp__sub_82292D68);
+
+REX_EXTERN(__imp__sub_82347BD0);
+REX_EXTERN(sub_82347BD0) {  // Display screen input
+  if (!g_built) {
+    __imp__sub_82347BD0(ctx, base);
+    return;
+  }
+  const int restore = 4 + int(Rows().size());
+  const int cur = int(REX_LOAD_U32(kDisplayCursor));
+  if (cur >= 4 && cur < restore) {
+    Row& row = Rows()[cur - 4];
+    if (GuestBool(ctx, base, __imp__sub_82288750, 0)) {
+      const bool left = GuestBool(ctx, base, __imp__sub_8216ED48, kInputLeft);
+      const bool right = !left && GuestBool(ctx, base, __imp__sub_8216ED48, kInputRight);
+      if (left || right) {
+        rex::CallFrame frame(ctx);
+        frame.ctx.r3.u64 = row.item;
+        frame.ctx.r4.u64 = 1;
+        if (left) {
+          __imp__sub_82292CC8(frame.ctx, base);
+        } else {
+          __imp__sub_82292D68(frame.ctx, base);
+        }
+      }
+    }
+    // Up / down / back by the game, with a cursor it otherwise ignores: 9 -> 8 = up, 9 -> 0 = down.
+    REX_STORE_U32(kDisplayCursor, 9);
+    __imp__sub_82347BD0(ctx, base);
+    const int n = int(REX_LOAD_U32(kDisplayCursor));
+    REX_STORE_U32(kDisplayCursor, uint32_t(n == 8 ? cur - 1 : n == 0 ? cur + 1 : cur));
+    return;
+  }
+  if (cur == restore) {  // Restore to Defaults is the game's row 4
+    REX_STORE_U32(kDisplayCursor, 4);
+    __imp__sub_82347BD0(ctx, base);
+    const int n = int(REX_LOAD_U32(kDisplayCursor));
+    REX_STORE_U32(kDisplayCursor, uint32_t(n == 3 ? restore - 1 : n == 4 ? restore : n));
+    return;
+  }
+  __imp__sub_82347BD0(ctx, base);
+  const int n = int(REX_LOAD_U32(kDisplayCursor));
+  if (cur == 0 && n == 4) REX_STORE_U32(kDisplayCursor, uint32_t(restore));  // up from the top wraps to Restore
+}
+
+REX_EXTERN(__imp__sub_82347248);
+REX_EXTERN(sub_82347248) {  // help text for the highlighted row
+  const uint32_t menu = g_built ? REX_LOAD_U32(kMenuPointer) : 0;
+  if (!menu) {
+    __imp__sub_82347248(ctx, base);
+    return;
+  }
+  const int restore = 4 + int(Rows().size());
+  uint8_t* row = Host(base, menu + 62);
+  const uint16_t r = uint16_t(row[0] << 8 | row[1]);
+  const uint16_t pretend = r == restore ? 4 : (r >= 4 && r < restore) ? 3 : r;
+  row[0] = uint8_t(pretend >> 8);
+  row[1] = uint8_t(pretend);
+  __imp__sub_82347248(ctx, base);
+  row[0] = uint8_t(r >> 8);
+  row[1] = uint8_t(r);
+}

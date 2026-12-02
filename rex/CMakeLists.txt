@@ -19,6 +19,7 @@ set(SAINTSROW_SOURCES
     src/startup_settings.cpp
     src/frame_rate.cpp
     src/shadow_lock_fix.cpp
+    src/options_menu.cpp
 )
 
 if(WIN32)
