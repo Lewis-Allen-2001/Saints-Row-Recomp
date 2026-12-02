@@ -14,6 +14,7 @@
 #include <rex/rex_app.h>
 
 void ApplyStartupGameSettings(uint8_t* base);  // startup_settings.cpp
+void LoadGameOptions();                         // startup_settings.cpp: saintsrow_options.txt
 
 class SaintsrowApp : public rex::ReXApp {
  public:
@@ -32,6 +33,7 @@ class SaintsrowApp : public rex::ReXApp {
   // next to the exe by rex_setup.ps1). --gpu_plugin=<name> on the command line still overrides this.
   void OnPreSetup(rex::RuntimeConfig& config) override {
     if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
+    LoadGameOptions();  // in-game menu choices (after saintsrow.toml, so they win)
     SetupKeyboardMouse();
     // Black squares on character edges. Run R5: the exact (slow) render target path, --render_target_path_d3d12=rov,
     // removes them completely. R6: clamping the 7e3 HDR output on the fast path (rex/sdk-patches/0002, kept - it is

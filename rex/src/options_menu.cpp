@@ -14,7 +14,7 @@
 //    0 = down). sub_82288750 = input allowed, sub_8216ED48(n) = input n pressed.
 //  - sub_82347248 draws the help text for the highlighted row (menu u32 at 0x8370DDC4, highlighted row u16 at +62):
 //    it is told Restore is row 4 and our rows are row 3 (Mini Map View's help).
-//  - Each frame a row whose chosen value changed is applied and saved to saintsrow.toml.
+//  - Each frame a row whose chosen value changed is applied and saved to saintsrow_options.txt.
 
 #include "generated/default/saintsrow_init.h"
 
@@ -136,9 +136,8 @@ void BuildItem(uint8_t* base, Row& row) {
   row.applied = chosen;
 }
 
-void SaveSettings() {
-  rex::cvar::SaveConfig(rex::filesystem::GetExecutableFolder() / "saintsrow.toml");
-}
+void SaveGameOptions();  // startup_settings.cpp: saintsrow_options.txt
+void SaveSettings() { SaveGameOptions(); }
 
 bool GuestBool(PPCContext& parent, uint8_t* base, void (*fn)(PPCContext&, uint8_t*), uint32_t arg) {
   rex::CallFrame frame(parent);

@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <string>
 
 REXCVAR_DEFINE_INT32(game_tiling_scenario, 0, "Saints Row",
@@ -74,6 +75,38 @@ void SetGameShadows(uint8_t* base, const std::string& name) {
   if (v >= 0) WriteBE32(base, kShadows, uint32_t(v));
 }
 
+// In-game choices (OPTIONS > DISPLAY rows, F7) are kept in our own file next to the exe, saintsrow_options.txt
+// ("name=value" lines), as Saints Reborn keeps its own files. The SDK's SaveConfig rewrote the whole saintsrow.toml
+// with only some settings - resolution_scale and the comments were lost and values didn't come back (2026-12-02).
+// Read in OnPreSetup and applied as runtime values, so they win over saintsrow.toml.
+namespace {
+constexpr const char* kOptionNames[] = {"shadows", "fps_limit"};
+std::filesystem::path OptionsPath() { return rex::filesystem::GetExecutableFolder() / "saintsrow_options.txt"; }
+}  // namespace
+
+void LoadGameOptions() {
+  std::ifstream in(OptionsPath());
+  std::string line;
+  while (std::getline(in, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    const std::string name = line.substr(0, eq), value = line.substr(eq + 1);
+    for (const char* known : kOptionNames) {
+      if (name == known) {
+        rex::cvar::SetFlagByName(name, value);
+        REXLOG_INFO("[saintsrow] saintsrow_options.txt: {} = {}", name, value);
+      }
+    }
+  }
+}
+
+void SaveGameOptions() {
+  std::ofstream out(OptionsPath(), std::ios::trunc);
+  out << "# Saints Row PC port - choices made in OPTIONS > DISPLAY (and F7). Written by the game.\n";
+  for (const char* name : kOptionNames) out << name << "=" << rex::cvar::GetFlagByName(name) << "\n";
+}
+
 // F7 (only while the game window is in front): cycle shadows high -> low -> off, apply, save to saintsrow.toml.
 extern "C" {
 __declspec(dllimport) short __stdcall GetAsyncKeyState(int);
@@ -94,6 +127,6 @@ void PollShadowHotkey(uint8_t* base) {
   const std::string cur = REXCVAR_GET(shadows);
   const char* next = cur == "high" ? "low" : cur == "low" ? "off" : "high";
   SetGameShadows(base, next);
-  rex::cvar::SaveConfig(rex::filesystem::GetExecutableFolder() / "saintsrow.toml");
+  SaveGameOptions();
   REXLOG_INFO("[saintsrow] shadows: {} (F7)", next);
 }

@@ -412,3 +412,9 @@ mechanism): "Shadows" Off / Low / High and "Frame Rate Limit" 30 / 60 / 90 / 120
 (OptionsMenuPoll each frame from frame_rate.cpp) and saved to saintsrow.toml. F7 kept. More rows (resolution scale,
 mouse sensitivity, ...) can be added to Rows() later. R28: check the rows appear (front-end and pause menu Display),
 left / right change them, up / down / Restore to Defaults still work, choices survive a restart.
+R28 result (19:32): menu rows work (left / right, live). NOT kept after restart. Cause: rex::cvar::SaveConfig rewrites
+the whole saintsrow.toml with only the non-default values it knows: resolution_scale (and all comments) were dropped
+(next run started at 1x) and fps_limit didn't come back. Fix: in-game choices (menu rows, F7) now go to our own
+saintsrow_options.txt next to the exe ("name=value": shadows, fps_limit), read in OnPreSetup (after the SDK's
+LoadConfig) and applied as runtime values; SaveConfig no longer used. User to restore resolution_scale = 2 in
+saintsrow.toml (or delete it so the defaults come back).
