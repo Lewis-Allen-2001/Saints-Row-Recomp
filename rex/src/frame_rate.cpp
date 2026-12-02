@@ -23,8 +23,18 @@
 #include <cstring>
 
 REXCVAR_DEFINE_BOOL(fps_unlock, true, "Saints Row", "Lift the game's 30 fps cap (runs at the display's rate)");
+REXCVAR_DEFINE_INT32(fps_limit, 60, "Saints Row",
+                     "Frame rate cap with even frame pacing (0 = no cap; the game otherwise swings 50-130 fps)")
+    .range(0, 360);
 REXCVAR_DEFINE_BOOL(havok_step_fix, true, "Saints Row",
                     "Physics step follows the frame rate (keeps cutscene props and doors smooth above 30 fps)");
+
+// Win32 high-resolution waitable timer (declared by hand: windows.h clashes with the SDK headers).
+extern "C" {
+__declspec(dllimport) void* __stdcall CreateWaitableTimerExW(void*, const wchar_t*, unsigned long, unsigned long);
+__declspec(dllimport) int __stdcall SetWaitableTimer(void*, const long long*, long, void*, void*, int);
+__declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void*, unsigned long);
+}
 
 namespace {
 
@@ -66,6 +76,31 @@ void FrameStats(double dt) {
     }
     sum = worst = window = 0.0;
     frames = slow = 0;
+  }
+}
+
+// 60 fps cap (2026-12-02, R23): measured 120-130 fps in calm areas and 51-58 in crowds - the swing itself feels like
+// stutter. Frames are released on a fixed 1/fps_limit grid: a high-resolution waitable timer sleeps until ~1 ms
+// before the deadline, a short spin does the rest. A frame that is late resets the grid (no catch-up bursts).
+void PaceFrame() {
+  const int32_t limit = REXCVAR_GET(fps_limit);
+  if (limit <= 0) return;
+  using clock = std::chrono::steady_clock;
+  static clock::time_point next = clock::now();
+  static void* timer = CreateWaitableTimerExW(nullptr, nullptr, 0x2 /* HIGH_RESOLUTION */, 0x1F0003 /* ALL_ACCESS */);
+  const auto period = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / limit));
+  next += period;
+  auto now = clock::now();
+  if (next <= now) {  // late (or the cap was just changed): start a new grid from now
+    next = now;
+    return;
+  }
+  const auto sleep_for = next - now - std::chrono::milliseconds(1);
+  if (timer && sleep_for > clock::duration::zero()) {
+    const long long due = -std::chrono::duration_cast<std::chrono::nanoseconds>(sleep_for).count() / 100;  // 100 ns
+    if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, 0)) WaitForSingleObject(timer, 0xFFFFFFFF);
+  }
+  while (clock::now() < next) {
   }
 }
 
@@ -111,5 +146,6 @@ REX_EXTERN(sub_82370A68) {  // after loading: stores the frame time pair
 REX_EXTERN(__imp__sub_8262FFE0);
 REX_EXTERN(sub_8262FFE0) {  // per-frame render entry
   __imp__sub_8262FFE0(ctx, base);
+  PaceFrame();
   HavokStep(base);
 }

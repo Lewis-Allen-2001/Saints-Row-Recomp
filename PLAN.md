@@ -366,3 +366,10 @@ Step 1: SDK patch 0004-quiet-invalid-fetch-warning.patch - the "invalid type" te
 thousands per session, ~27 MB of log at 60 fps) logs the first 20 in full, then one count per minute. Step 2:
 measurement - frame_rate.cpp logs "[saintsrow] fps: average, slowest frame, frames over 20 ms" every 10 s. If dips
 remain, next: Saints Reborn perf item 9 (job-join spin, worker idle spin, frame kick) guided by these numbers.
+R22 result + numbers (saintsrow_030): warning flood fixed (33,760 -> 3 summary lines). fps log: calm areas 120-130 fps
+(uncapped - vsync doesn't cap: SDK allows tearing/VRR), crowds 51-58 fps with up to 221/510 frames > 20 ms and 25-100
+ms spikes; occasional ~2 s frames (likely streaming / loading). Two problems: (1) uncapped swing 130 <-> 55 feels like
+stutter; (2) real CPU-bound slow frames in crowds. R23: fps_limit (default 60) - frame pacing on a 1/60 grid after
+sub_8262FFE0 (high-resolution waitable timer to ~1 ms before the deadline, then spin; late frame resets the grid).
+Next if crowds still dip: Saints Reborn perf item 9 (render-thread job-join spin 826370E8 from 82637174, worker idle
+spin 82636958, frame kick 821894DC).
