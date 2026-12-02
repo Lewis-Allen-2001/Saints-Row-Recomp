@@ -310,3 +310,7 @@ sub_821826B8 allocates at start-up (sub_826294F0 at return 0x82182780: bpp * max
 enlarged to bpp * max(area, size^2). Also: the F4 overlay had saved video_mode_width/height = 2560x1440 to
 saintsrow.toml (another black-screen cause: the game hard-codes 1280x720) - now pinned to 1280x720 in OnPreSetup.
 User to delete saintsrow.toml so it is recreated from the defaults (resolution_scale had dropped out of it).
+R12 (2026-12-02 14:54): picture back with shadow_map_size 1440 (buffer fix works). User: blur across the screen in
+parts of the first cutscene; trees don't cast shadows in the city. R13 A/B with shadow_map_size = 960: same ->
+NOT caused by the shadow change (pre-existing). Open: is either one the original game's behaviour (cutscene depth of
+field; tree shadows) - compare with the Saints Reborn trial build / screenshots before changing anything.
