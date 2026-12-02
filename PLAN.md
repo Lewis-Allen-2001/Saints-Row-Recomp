@@ -333,3 +333,9 @@ guessing: every one of our rendering changes now has a switch (default on): sing
 null_textures_white (SDK patch 0001, init), rtv_clamp_7e3 (patch 0002), plus the existing depth_float24_* and
 shadow_map_size. rex_test.ps1 -Stock turns them all off; the settings line logs all of them.
 R19: -Stock. Same blur / no tree shadows -> SDK GPU bug (not ours); fixed -> halve the list.
+R19 (-Stock, all our rendering changes off): blur + missing tree shadows UNCHANGED -> bug is in the stock SDK GPU path,
+not ours. Saints Reborn (no blur, tree shadows) replaces big parts of the rendering with native code (native_*.inc,
+direct depth resolve, own post effects) - no single targeted fix found in their patch for this. User (16:02): stop
+looping, weekly usage is limited. PARKED with notes: next step, if resumed, is evidence not guesses - one GPU frame
+capture (RenderDoc / PIX) of the blurred cutscene frame and of the tree spot, to see which input (scene depth copy for
+the depth of field; shadow map / tree draws in the shadow pass) is wrong. Don't repeat R12-R19.
