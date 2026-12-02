@@ -357,3 +357,7 @@ sub_8262FFE0 (dt <= 1/60: dt; 1/60..1/30: dt/2; else the game's value). Settings
 rex/src/shadow_lock_fix.cpp: sub_822366B8 (+268 lock, +264 buffer) / sub_822335E8 (+364, +360) - if they return 0
 with no buffer and this thread one level deeper in the lock, leave it (log "shadow buffer full"). Setting
 shadow_lock_fix. R21: expect ~60 fps (vsync), smooth doors / cutscene props, no freeze in long fights.
+R21 result (16:25): 60 fps feels right, no freezes, "felt great"; small fps dips in crowded areas. Log: Havok step
+game value 0.01667 s, fix on; no "shadow buffer full" events this session (guard not needed yet). Note: the run's
+log is ~27 MB (5 rotations), almost all the repeated "Texture fetch constant ... invalid type" GPU warning - logging
+that many lines costs CPU; candidate first step for the crowded-area dips (plus Saints Reborn perf item 9).
