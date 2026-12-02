@@ -418,3 +418,6 @@ the whole saintsrow.toml with only the non-default values it knows: resolution_s
 saintsrow_options.txt next to the exe ("name=value": shadows, fps_limit), read in OnPreSetup (after the SDK's
 LoadConfig) and applied as runtime values; SaveConfig no longer used. User to restore resolution_scale = 2 in
 saintsrow.toml (or delete it so the defaults come back).
+R29 result (19:45): menu choices persist across restarts (saintsrow_options.txt). Options rows DONE.
+Possible next rows (Saints Reborn has them): resolution scale (needs a live rebuild of the GPU context), mouse
+sensitivity, aim assist, windowed, vsync, show fps, aspect ratio.
