@@ -8,18 +8,18 @@
 #include "generated/default/saintsrow_init.h"
 #include <cstdint>
 
-extern "C" void __imp__sub_82183008(PPCContext& ctx, uint8_t* base);
-PPC_FUNC(sub_82183008) {
+REX_EXTERN(__imp__sub_82183008);  // the original (recompiled) function
+REX_EXTERN(sub_82183008) {
   constexpr uint32_t kConfigs = 0x827D6D38, kCount = 9, kSize = 156;
-  const uint32_t x2 = PPC_LOAD_U32(kConfigs + 28), y2 = PPC_LOAD_U32(kConfigs + 32);
+  const uint32_t x2 = REX_LOAD_U32(kConfigs + 28), y2 = REX_LOAD_U32(kConfigs + 32);
   for (uint32_t i = 0; i < kCount; i++) {
     const uint32_t e = kConfigs + i * kSize;
-    PPC_STORE_U32(e, 0);        // no MSAA
-    PPC_STORE_U32(e + 12, 1);   // one tile
-    PPC_STORE_U32(e + 20, 0);   // covering the whole screen
-    PPC_STORE_U32(e + 24, 0);
-    PPC_STORE_U32(e + 28, x2);
-    PPC_STORE_U32(e + 32, y2);
+    REX_STORE_U32(e, 0);        // no MSAA
+    REX_STORE_U32(e + 12, 1);   // one tile
+    REX_STORE_U32(e + 20, 0);   // covering the whole screen
+    REX_STORE_U32(e + 24, 0);
+    REX_STORE_U32(e + 28, x2);
+    REX_STORE_U32(e + 32, y2);
   }
   __imp__sub_82183008(ctx, base);
 }

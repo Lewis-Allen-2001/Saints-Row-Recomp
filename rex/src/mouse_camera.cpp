@@ -34,8 +34,8 @@ constexpr uint32_t kCamera = 0x827D9778, kSlowPanH = 0x827D9348, kSlowPanV = 0x8
 double g_sensitivity = 1.0;   // --mouse_sensitivity later; 1.0 = 0.001 rad per mouse count
 bool g_captured = false;
 
-float LoadF(uint8_t* base, uint32_t a) { uint32_t u = PPC_LOAD_U32(a); float f; memcpy(&f, &u, 4); return f; }
-void StoreF(uint8_t* base, uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); PPC_STORE_U32(a, u); }
+float LoadF(uint8_t* base, uint32_t a) { uint32_t u = REX_LOAD_U32(a); float f; memcpy(&f, &u, 4); return f; }
+void StoreF(uint8_t* base, uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); REX_STORE_U32(a, u); }
 
 void* OurFocusedWindow() {
   void* w = GetForegroundWindow();
@@ -64,8 +64,8 @@ void ReadMouse(double& dx, double& dy) {
 }
 }  // namespace
 
-extern "C" void __imp__sub_8210D518(PPCContext& ctx, uint8_t* base);
-PPC_FUNC(sub_8210D518) {
+REX_EXTERN(__imp__sub_8210D518);  // the original (recompiled) function
+REX_EXTERN(sub_8210D518) {
   double dx, dy;
   ReadMouse(dx, dy);
   const double dt = ctx.f1.f64 > 1e-4 ? ctx.f1.f64 : 1.0 / 30.0;

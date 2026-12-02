@@ -144,7 +144,7 @@ if (-not $hadSources -and (Test-Path $sourcesList)) {
     $buildCode = $LASTEXITCODE
 }
 Pop-Location
-if ($buildCode -ne 0) { Stop-Here "build failed - first errors are in rex_build_log.txt (analysis errors list missing functions to add to the manifest)" }
+if ($buildCode -ne 0) { Stop-Here "build failed - the errors are in rex_build_log.txt" }
 $exe = Get-ChildItem -Recurse (Join-Path $Proj "out\build\win-amd64-release") -Filter "saintsrow.exe" | Select-Object -First 1
 if (-not $exe) { Stop-Here "saintsrow.exe not found after the build" }
 # The GPU plugin (rexgpu-xenos.dll) isn't copied by the build - only rexruntime.dll is.
