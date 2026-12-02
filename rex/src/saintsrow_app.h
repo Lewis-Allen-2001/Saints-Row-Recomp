@@ -5,6 +5,10 @@
 #pragma once
 
 #include <rex/cvar.h>
+#include <rex/platform/env.h>
+
+#include <cctype>
+#include <string>
 #include <rex/rex_app.h>
 
 class SaintsrowApp : public rex::ReXApp {
@@ -25,9 +29,22 @@ class SaintsrowApp : public rex::ReXApp {
   void OnPreSetup(rex::RuntimeConfig& config) override {
     if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
     SetupKeyboardMouse();
-    // Black squares on character edges: fixed in the SDK (rex/sdk-patches/0002-rtv-clamp-7e3.patch) - the fast default
-    // render target path now clamps the Xbox 360's 7e3 HDR format like the console. Run R5 proved the cause with the
-    // exact (but slow) path: --render_target_path_d3d12=rov.
+    // Black squares on character edges. Run R5: the exact (slow) render target path, --render_target_path_d3d12=rov,
+    // removes them completely. R6: clamping the 7e3 HDR output on the fast path (rex/sdk-patches/0002, kept - it is
+    // correct) did NOT. ROV also forces exact Xbox 360 depth (float24, render_target_cache.cpp: both depth_float24_*
+    // flags on). Theory (R7): the game's multi-pass character lighting redraws the skin with depth GEQUAL; with
+    // host-precision depth some pixels fail that test and keep the unlit (dark) colour. Same exact depth on the fast
+    // path. --depth_float24_convert_in_pixel_shader=false on the command line turns it off again.
+    SetGpuDefault("depth_float24_convert_in_pixel_shader", "true");
+  }
+
+  // GPU settings live in the GPU plugin DLL, which registers them only when it loads (after OnPreSetup), so a default
+  // is passed the way the SDK reads settings at that point: the REX_<NAME> environment variable. The command line
+  // still wins.
+  static void SetGpuDefault(const char* name, const char* value) {
+    std::string env = "REX_";
+    for (const char* c = name; *c; ++c) env += char(std::toupper((unsigned char)*c));
+    if (!rex::platform::env::get(env)) rex::platform::env::set(env, value);
   }
 
   // Keyboard & mouse (2026-12-01): the SDK's keyboard/mouse driver turns keys and the mouse into an Xbox controller,

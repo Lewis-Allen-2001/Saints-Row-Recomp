@@ -265,3 +265,9 @@ old speed. The SDK rebuilds once (patch stamp changed; only the touched files re
 R6 attempt: SDK rebuild (patch 0002) failed - the SDK's build folder was still configured with VS 18's clang (whose C++
 headers are gone). rex_setup.ps1: Reset-IfOtherCompiler for the SDK and project build folders (reads the resolved
 compiler path from CMakeFiles/*/CMakeCXXCompiler.cmake); SDK build output now saved to rex_sdk_build_log.txt.
+R6 result: smooth again, black squares BACK -> the 7e3 output clamp (0002, kept) was not the cause. ROV differs in
+more: it also forces exact float24 depth (render_target_cache.cpp: depth_float24_round + _convert_in_pixel_shader).
+R7 theory: multi-pass skin lighting (FINDINGS: per-light skin redraws, depth GEQUAL no write, stencil EQUAL) fails the
+depth test at some pixels with host depth precision -> unlit dark pixels. Test: depth_float24_convert_in_pixel_shader
+on the fast RTV path (set via REX_ env var, SetGpuDefault in saintsrow_app.h). If no: next suspect = EDRAM ownership
+transfers (tile-shaped blocks) - needs a closer look before another guess.
