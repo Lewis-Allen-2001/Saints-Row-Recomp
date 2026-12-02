@@ -320,3 +320,7 @@ Both read depth copies (DOF: scene depth; shadows: the shadow map). Saints Rebor
 depth_float24_convert_in_pixel_shader (they fix the squares some other way). R14 A/B (no rebuild needed beyond the
 script): rex_test.ps1 -GameArgs '--depth_float24_convert_in_pixel_shader=false' (command line beats our REX_ env
 default). Expect: squares back; if blur + tree shadows are fixed -> the float24 path breaks the depth copies.
+R14/R15: user saw no change with -GameArgs depth_float24 off, then resolution_scale=1 - BUT the black squares did not
+come back with exact depth "off", so the options may never have reached the game (unverifiable: the log doesn't record
+settings). Added: OnPreLaunchModule logs "[saintsrow] settings in effect: ..." (after the GPU plugin registered its
+settings). R16: repeat resolution_scale=1 and read that line.
