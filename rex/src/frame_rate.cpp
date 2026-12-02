@@ -48,12 +48,34 @@ void Unlock(uint8_t* base, uint32_t limit_addr) {
   StoreF(base, kFrameTimeMax, LoadF(base, limit_addr));
 }
 
+// Frame rate log: every 10 s, average fps, the slowest frame and how many frames took over 20 ms (below 50 fps) -
+// so dips in crowded areas show up as numbers in the log ("[saintsrow] fps").
+void FrameStats(double dt) {
+  static double sum = 0.0, worst = 0.0, window = 0.0;
+  static uint32_t frames = 0, slow = 0, lines = 0;
+  if (dt <= 0.0 || dt > 5.0) return;  // loading screens / pauses
+  sum += dt;
+  window += dt;
+  ++frames;
+  if (dt > worst) worst = dt;
+  if (dt > 0.020) ++slow;
+  if (window >= 10.0) {
+    if (lines++ < 2000) {
+      REXLOG_INFO("[saintsrow] fps: average {:.1f}, slowest frame {:.1f} ms, {} of {} frames over 20 ms",
+                  frames / sum, worst * 1000.0, slow, frames);
+    }
+    sum = worst = window = 0.0;
+    frames = slow = 0;
+  }
+}
+
 void HavokStep(uint8_t* base) {
   static float original = 0.0f;
   static auto last = std::chrono::steady_clock::now();
   const auto now = std::chrono::steady_clock::now();
   const double dt = std::chrono::duration<double>(now - last).count();
   last = now;
+  FrameStats(dt);
   if (original == 0.0f) {
     const float cur = LoadF(base, kHavokStep);
     if (!(cur > 0.001f && cur < 0.1f)) return;  // the game hasn't set it up yet

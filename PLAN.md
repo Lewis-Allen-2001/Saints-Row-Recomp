@@ -361,3 +361,8 @@ R21 result (16:25): 60 fps feels right, no freezes, "felt great"; small fps dips
 game value 0.01667 s, fix on; no "shadow buffer full" events this session (guard not needed yet). Note: the run's
 log is ~27 MB (5 rotations), almost all the repeated "Texture fetch constant ... invalid type" GPU warning - logging
 that many lines costs CPU; candidate first step for the crowded-area dips (plus Saints Reborn perf item 9).
+## Crowded-area dips (2026-12-02, R22)
+Step 1: SDK patch 0004-quiet-invalid-fetch-warning.patch - the "invalid type" texture fetch warning (tens of
+thousands per session, ~27 MB of log at 60 fps) logs the first 20 in full, then one count per minute. Step 2:
+measurement - frame_rate.cpp logs "[saintsrow] fps: average, slowest frame, frames over 20 ms" every 10 s. If dips
+remain, next: Saints Reborn perf item 9 (job-join spin, worker idle spin, frame kick) guided by these numbers.

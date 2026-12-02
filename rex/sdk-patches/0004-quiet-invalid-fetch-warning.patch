@@ -1,0 +1,53 @@
+diff --git a/src/graphics/pipeline/texture/cache.cpp b/src/graphics/pipeline/texture/cache.cpp
+index 76f5600..69827c6 100644
+--- a/src/graphics/pipeline/texture/cache.cpp
++++ b/src/graphics/pipeline/texture/cache.cpp
+@@ -10,6 +10,8 @@
+  */
+ 
+ #include <algorithm>
++#include <atomic>
++#include <chrono>
+ #include <cstdint>
+ #include <utility>
+ 
+@@ -914,12 +916,33 @@ void TextureCache::BindingInfoFromFetchConstant(const xenos::xe_gpu_texture_fetc
+       if (REXCVAR_GET(gpu_allow_invalid_fetch_constants)) {
+         break;
+       }
+-      REXGPU_WARN(
+-          "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
+-          "has \"invalid\" type! This is incorrect behavior, but you can try "
+-          "bypassing this by launching Xenia with "
+-          "--gpu_allow_invalid_fetch_constants=true.",
+-          fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4, fetch.dword_5);
++    {
++      // Saints Row port: the game samples unset slots thousands of times a minute (~27 MB of log per session at
++      // 60 fps, CPU time spent formatting lines). The first 20 are logged in full, then one count per minute.
++      static std::atomic<uint64_t> invalid_count{0};
++      static std::atomic<int64_t> next_summary_ms{0};
++      const uint64_t n = invalid_count.fetch_add(1, std::memory_order_relaxed) + 1;
++      if (n <= 20) {
++        REXGPU_WARN(
++            "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
++            "has \"invalid\" type! This is incorrect behavior, but you can try "
++            "bypassing this by launching Xenia with "
++            "--gpu_allow_invalid_fetch_constants=true.{}",
++            fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4, fetch.dword_5,
++            n == 20 ? " (further ones are counted, one summary line per minute)" : "");
++      } else {
++        const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++                                   std::chrono::steady_clock::now().time_since_epoch())
++                                   .count();
++        int64_t due = next_summary_ms.load(std::memory_order_relaxed);
++        if (due == 0) {
++          next_summary_ms.compare_exchange_strong(due, now_ms + 60000, std::memory_order_relaxed);
++        } else if (now_ms >= due &&
++                   next_summary_ms.compare_exchange_strong(due, now_ms + 60000, std::memory_order_relaxed)) {
++          REXGPU_WARN("Texture fetch constants with \"invalid\" type: {} so far", n);
++        }
++      }
++    }
+       return;
+     default:
+       REXGPU_WARN(
