@@ -283,3 +283,8 @@ Fix: SDK patch 0003-float24-depth-only-ps.patch - the translator's depth-only pi
 the packed VS) now also does the float24 conversion on the host-RT path (CompletePixelShader_DSV_DepthTo24Bit), built
 at start-up for rounding and truncating; used instead of the prebuilt bytecode. R9: expect lighting + shadows back,
 no squares, fast path.
+R9 result (2026-12-02 13:41): BLACK SQUARES FIXED, lighting + shadows back, fast path. A few micro-stutters. Log
+(saintsrow_011): 0 pipeline errors; only the known "invalid texture fetch constant" warnings. Stutter theory: first
+compile of the new float24 pipeline variants (cached in the shader storage afterwards: 2007 pipelines restored at start).
+Done today: build env fixes, mouse camera, single-pass, squares (exact float24 depth + SDK patches 0002/0003).
+Next candidates: stutters (re-check on a second run), settings (resolution / fps), 60 fps, retire runtime\.
