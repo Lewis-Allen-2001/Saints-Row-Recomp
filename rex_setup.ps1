@@ -1,4 +1,4 @@
-# rex_setup.ps1 - our own Saints Row port on the ReXGlue SDK, phase 1 (2026-12-01).
+﻿# rex_setup.ps1 - our own Saints Row port on the ReXGlue SDK, phase 1 (2026-12-01).
 #
 # Builds the STOCK ReXGlue SDK (no Saints Reborn patch) and a fresh project of our own in .\rex, from your
 # default.xex, then starts it. Goal of phase 1: see how far the unmodified SDK gets with this game (and which
@@ -43,7 +43,7 @@ $marker = "=====ENV====="
 $out = cmd /c "`"$vcvars`" > `"$vcLog`" 2>&1 && echo $marker && set"
 $seen = $false
 foreach ($line in $out) {
-    if ($line -eq $marker) { $seen = $true; continue }
+    if ($line.Trim() -eq $marker) { $seen = $true; continue }
     if ($seen -and $line -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($matches[1])" -Value $matches[2] }
 }
 $stlOk = $false
@@ -55,6 +55,17 @@ if (-not $seen -or -not $stlOk) {
         "Installer: if an update or 'Repair' is pending, finish it (and restart the PC if asked), then run this again.")
 }
 $env:PATH = (Join-Path $vs "VC\Tools\Llvm\x64\bin") + ";" + $env:PATH
+# If the project was configured with a different Visual Studio's clang (e.g. after VS 2026 / 18 was installed or
+# updated), forget that configuration so CMake picks up the compiler of the environment we just loaded.
+$projCache = Join-Path $Kit "rex\out\build\win-amd64-release\CMakeCache.txt"
+if (Test-Path $projCache) {
+    $cc = (Select-String -Path $projCache -Pattern '^CMAKE_CXX_COMPILER:\w+=(.*)$' | Select-Object -First 1)
+    if ($cc -and -not ($cc.Matches[0].Groups[1].Value.Replace('/', '\') -like ($vs + '*'))) {
+        Write-Host "Project was configured with another Visual Studio ($($cc.Matches[0].Groups[1].Value)) - reconfiguring"
+        Remove-Item $projCache -Force
+        Remove-Item (Join-Path $Kit "rex\out\build\win-amd64-release\CMakeFiles") -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 foreach ($t in "git", "clang", "clang++", "cmake", "ninja") { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { Stop-Here "'$t' not found" } }
 Write-Host "Visual Studio: $vs"
 if (-not (Test-Path (Join-Path $Game "default.xex"))) { Stop-Here "default.xex not found in '$Game' (use -Game)" }
