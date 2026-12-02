@@ -346,3 +346,7 @@ main.cpp / options_menu.cpp: (1) r_set_tiling_scenario 0x827D7834 = 0 ("no_aa"; 
 own single-pass mode, on top of the render-config rewrite; (2) r_shadows 0x827D6C90 = 2 (High). Ours did neither.
 rex/src/startup_settings.cpp now writes both in OnPreLaunchModule (cvars game_tiling_scenario / shadow_quality, -1 =
 leave) and logs the game's own values ("startup game settings" line).
+R20 result: no change. Log: r_set_tiling_scenario 1 -> 0, r_shadows 2 -> 2 (game default already High). Ruled out.
+Kept (matches Saints Reborn, harmless). Ruled out so far for blur / tree shadows: exact depth, resolution scale,
+shadow map size, tiling configs, invalid fetch constants, all our patches (-Stock), start-up settings. PARKED -
+only evidence-based next step left: GPU frame capture (RenderDoc) of a blurred cutscene frame + the tree spot.
