@@ -387,3 +387,9 @@ called, counters never incremented). Logs still showed: pipeline storage 2331 ->
 R25: our rex/CMakePresets.json had no -march -> recompiled game code built for baseline x86-64 (SSE2). Now
 -march=x86-64-v3 (AVX2 / FMA / BMI, CPUs from ~2013; same level as Saints Reborn's base preset) with
 -ffp-contract=off (no FMA contraction of separate PPC mul + add - keeps Xbox 360 float results). Full rebuild.
+R25 result (18:53): user: "a lot smoother, fewer dips"; biggest dip driving towards Freckle Bitch's looking at
+downtown Stilwater. Numbers (fps_limit 180, frames > 20 ms, excluding the 2 s loading frames): R23 3.4%, R24 3.3%,
+R25 3.8% - not measurably different (routes differ; uncapped 180 swings). Keep x86-64-v3 (no harm, matches Saints
+Reborn) but don't claim a proven gain. Next: the downtown-view dip - GPU or CPU? Same spot with resolution_scale=1
+(4x fewer pixels): dip gone -> GPU-bound (resolution / shadow size cost); unchanged -> CPU (draw-call count / render
+list; Saints Reborn sections 16/18, occlusion fix #2).
