@@ -36,6 +36,8 @@ __declspec(dllimport) int __stdcall SetWaitableTimer(void*, const long long*, lo
 __declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void*, unsigned long);
 }
 
+void PollShadowHotkey(uint8_t* base);  // startup_settings.cpp
+
 namespace {
 
 constexpr uint32_t kFrameTimeMin = 0x827AA6D8, kFrameTimeMax = 0x827AA6DC, kHavokStep = 0x8370DC9C;
@@ -148,4 +150,5 @@ REX_EXTERN(sub_8262FFE0) {  // per-frame render entry
   __imp__sub_8262FFE0(ctx, base);
   PaceFrame();
   HavokStep(base);
+  PollShadowHotkey(base);
 }

@@ -6,6 +6,9 @@
 //    single-pass mode; with 2x_aa the game still believes it renders with MSAA in screen strips.
 //  - r_shadows (u32 at 0x827D6C90): 0 = off, 1 = stencil shadows only, 2 = shadow maps + stencil shadows (High),
 //    3 = shadow maps only.
+// Shadows (2026-12-02, user request: Off / Low / High like Saints Reborn's menu, whose mapping and measurements -
+// Low = +7 % fps and less job-thread CPU work, Off = +17 % - this uses): high = 2, low = 3, off = 0, set at start-up
+// and live with F7 (the game reads r_shadows every frame).
 // Theory being tested (R20): cutscene blur over the whole frame / trees casting no shadow come from one of these
 // differing from what the PC-side rendering expects. The log line "[saintsrow] startup game settings" shows the
 // game's own values and what was written. -1 = leave the game's value.
@@ -13,17 +16,20 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include <rex/filesystem.h>
+
 #include <cstdint>
 #include <cstring>
+#include <string>
 
 REXCVAR_DEFINE_INT32(game_tiling_scenario, 0, "Saints Row",
                      "Game render mode r_set_tiling_scenario: 0 = no_aa (single pass), 1 = 2x_aa (original), -1 = "
                      "leave the game's value")
     .range(-1, 1);
-REXCVAR_DEFINE_INT32(shadow_quality, 2, "Saints Row",
-                     "Game shadow setting r_shadows: 0 off, 1 stencil only, 2 High (maps + stencil), 3 maps only, "
-                     "-1 = leave the game's value")
-    .range(-1, 3);
+REXCVAR_DEFINE_STRING(shadows, "high", "Saints Row",
+                      "Shadows (as Saints Reborn's menu): high = shadow maps + stencil shadows (game default), "
+                      "low = shadow maps only (less CPU work), off = none, original = leave the game's value. "
+                      "F7 in game cycles high / low / off and saves it here");
 
 namespace {
 
@@ -38,14 +44,49 @@ void WriteBE32(uint8_t* base, uint32_t addr, uint32_t value) {
   std::memcpy(base + addr, &be, 4);
 }
 
+constexpr uint32_t kTilingScenario = 0x827D7834, kShadows = 0x827D6C90;
+
+// "high" / "low" / "off" -> r_shadows value; -1 = leave the game's value.
+int32_t ShadowValue(const std::string& name) {
+  if (name == "high") return 2;
+  if (name == "low") return 3;
+  if (name == "off") return 0;
+  return -1;
+}
+
 }  // namespace
 
 void ApplyStartupGameSettings(uint8_t* base) {
-  constexpr uint32_t kTilingScenario = 0x827D7834, kShadows = 0x827D6C90;
   const uint32_t old_tiling = ReadBE32(base, kTilingScenario), old_shadows = ReadBE32(base, kShadows);
-  const int32_t tiling = REXCVAR_GET(game_tiling_scenario), shadows = REXCVAR_GET(shadow_quality);
+  const int32_t tiling = REXCVAR_GET(game_tiling_scenario);
+  const int32_t shadows = ShadowValue(REXCVAR_GET(shadows));
   if (tiling >= 0) WriteBE32(base, kTilingScenario, uint32_t(tiling));
   if (shadows >= 0) WriteBE32(base, kShadows, uint32_t(shadows));
   REXLOG_INFO("[saintsrow] startup game settings: r_set_tiling_scenario {} -> {}, r_shadows {} -> {}", old_tiling,
               ReadBE32(base, kTilingScenario), old_shadows, ReadBE32(base, kShadows));
+}
+
+// F7 (only while the game window is in front): cycle shadows high -> low -> off, apply, save to saintsrow.toml.
+extern "C" {
+__declspec(dllimport) short __stdcall GetAsyncKeyState(int);
+__declspec(dllimport) void* __stdcall GetForegroundWindow();
+__declspec(dllimport) unsigned long __stdcall GetWindowThreadProcessId(void*, unsigned long*);
+__declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
+}
+
+void PollShadowHotkey(uint8_t* base) {
+  static bool was_down = false;
+  const bool down = (GetAsyncKeyState(0x76 /* F7 */) & 0x8000) != 0;
+  const bool pressed = down && !was_down;
+  was_down = down;
+  if (!pressed) return;
+  unsigned long pid = 0;
+  GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+  if (pid != GetCurrentProcessId()) return;
+  const std::string cur = REXCVAR_GET(shadows);
+  const char* next = cur == "high" ? "low" : cur == "low" ? "off" : "high";
+  rex::cvar::SetFlagByName("shadows", next);
+  WriteBE32(base, kShadows, uint32_t(ShadowValue(next)));
+  rex::cvar::SaveConfig(rex::filesystem::GetExecutableFolder() / "saintsrow.toml");
+  REXLOG_INFO("[saintsrow] shadows: {} (F7)", next);
 }

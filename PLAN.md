@@ -399,3 +399,10 @@ GetData fix (sub_825D4748) does NOT apply: the bug only exists because they forc
 built with Tracy (REXGLUE_ENABLE_TRACY ON, TracyClient.dll; Tracy 0.13.1 per rex-sdk/thirdparty/tracy). Capture with
 tracy-capture.exe 0.13.1 at the downtown spot, export with tracy-csvexport.exe, analyse per-thread zone times
 (game threads vs the GPU command processor turning draws into D3D12).
+## Shadows Off / Low / High (2026-12-02 19:09, user request; Tracy capture scrapped)
+Saints Reborn's menu maps onto r_shadows (0x827D6C90): High = 2 (maps + CPU stencil shadows, game default), Low = 3
+(maps only: +7 % fps, -0.7 CPU cores of job-thread work in their measurement), Off = 0 (+17 %). Ours: string setting
+shadows = "high" / "low" / "off" ("original" = leave) in saintsrow.toml (replaces the numeric shadow_quality), applied
+at start-up; F7 in game (window in front only) cycles high -> low -> off, writes r_shadows live, saves saintsrow.toml
+(rex::cvar::SaveConfig - note: like F4, this also saves any command-line test options of that run). R27: check each
+level looks right and whether Low helps the crowd / downtown dips.
