@@ -1,0 +1,102 @@
+diff --git a/include/rex/graphics/d3d12/pipeline_cache.h b/include/rex/graphics/d3d12/pipeline_cache.h
+index 7a9d6a2..d375ceb 100644
+--- a/include/rex/graphics/d3d12/pipeline_cache.h
++++ b/include/rex/graphics/d3d12/pipeline_cache.h
+@@ -341,6 +341,13 @@ class PipelineCache {
+   // Empty depth-only pixel shader for writing to depth buffer via ROV when no
+   // Xenos pixel shader provided.
+   std::vector<uint8_t> depth_only_pixel_shader_;
++  // Host render targets with depth_float24_convert_in_pixel_shader, draws without a pixel shader: float24 depth
++  // conversion shaders translated for the vertex shaders' actual output layout (no interpolators). The prebuilt
++  // float24_*_ps bytecode expects 17 TEXCOORD inputs and SV_Position in register 17 (the old fixed layout), which no
++  // longer links with the packed vertex shader outputs - pipeline creation failed for every depth-only draw
++  // (shadow maps, depth passes).
++  std::vector<uint8_t> float24_round_depth_only_pixel_shader_;
++  std::vector<uint8_t> float24_truncate_depth_only_pixel_shader_;
+ 
+   struct Pipeline {
+     // nullptr if creation has failed.
+diff --git a/include/rex/graphics/pipeline/shader/dxbc_translator.h b/include/rex/graphics/pipeline/shader/dxbc_translator.h
+index b316713..ce95715 100644
+--- a/include/rex/graphics/pipeline/shader/dxbc_translator.h
++++ b/include/rex/graphics/pipeline/shader/dxbc_translator.h
+@@ -520,7 +520,9 @@ class DxbcShaderTranslator : public ShaderTranslator {
+ 
+   // Creates a special pixel shader without color outputs - this resets the
+   // state of the translator.
+-  std::vector<uint8_t> CreateDepthOnlyPixelShader();
++  // modification: e.g. a pixel depth_stencil_mode of kFloat24Rounding / kFloat24Truncating for a host render target
++  // depth-only shader (no interpolators - matches a vertex shader translated with an empty interpolator mask).
++  std::vector<uint8_t> CreateDepthOnlyPixelShader(uint64_t modification = 0);
+ 
+   // Common functions useful not only for the translator, but also for render
+   // target reinterpretation.
+diff --git a/src/graphics/d3d12/pipeline_cache.cpp b/src/graphics/d3d12/pipeline_cache.cpp
+index 8e6b854..6195cd2 100644
+--- a/src/graphics/d3d12/pipeline_cache.cpp
++++ b/src/graphics/d3d12/pipeline_cache.cpp
+@@ -103,6 +103,15 @@ PipelineCache::PipelineCache(D3D12CommandProcessor& command_processor,
+ 
+   if (edram_rov_used) {
+     depth_only_pixel_shader_ = std::move(shader_translator_->CreateDepthOnlyPixelShader());
++  } else if (render_target_cache_.depth_float24_convert_in_pixel_shader()) {
++    using Modification = DxbcShaderTranslator::Modification;
++    Modification round_mod(0), truncate_mod(0);
++    round_mod.pixel.depth_stencil_mode = Modification::DepthStencilMode::kFloat24Rounding;
++    truncate_mod.pixel.depth_stencil_mode = Modification::DepthStencilMode::kFloat24Truncating;
++    float24_round_depth_only_pixel_shader_ =
++        shader_translator_->CreateDepthOnlyPixelShader(round_mod.value);
++    float24_truncate_depth_only_pixel_shader_ =
++        shader_translator_->CreateDepthOnlyPixelShader(truncate_mod.value);
+   }
+ }
+ 
+@@ -2842,7 +2851,13 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
+     if (render_target_cache_.depth_float24_convert_in_pixel_shader() &&
+         (description.depth_func != xenos::CompareFunction::kAlways || description.depth_write) &&
+         description.depth_format == xenos::DepthRenderTargetFormat::kD24FS8) {
+-      if (render_target_cache_.depth_float24_round()) {
++      const std::vector<uint8_t>& float24_ps = render_target_cache_.depth_float24_round()
++                                                   ? float24_round_depth_only_pixel_shader_
++                                                   : float24_truncate_depth_only_pixel_shader_;
++      if (!float24_ps.empty()) {
++        state_desc.PS.pShaderBytecode = float24_ps.data();
++        state_desc.PS.BytecodeLength = float24_ps.size();
++      } else if (render_target_cache_.depth_float24_round()) {
+         state_desc.PS.pShaderBytecode = shaders::float24_round_ps;
+         state_desc.PS.BytecodeLength = sizeof(shaders::float24_round_ps);
+       } else {
+diff --git a/src/graphics/pipeline/shader/dxbc_translator.cpp b/src/graphics/pipeline/shader/dxbc_translator.cpp
+index 2c31a0e..3320eb0 100644
+--- a/src/graphics/pipeline/shader/dxbc_translator.cpp
++++ b/src/graphics/pipeline/shader/dxbc_translator.cpp
+@@ -79,13 +79,13 @@ DxbcShaderTranslator::DxbcShaderTranslator(ui::GraphicsProvider::GpuVendorID ven
+ }
+ DxbcShaderTranslator::~DxbcShaderTranslator() = default;
+ 
+-std::vector<uint8_t> DxbcShaderTranslator::CreateDepthOnlyPixelShader() {
++std::vector<uint8_t> DxbcShaderTranslator::CreateDepthOnlyPixelShader(uint64_t modification) {
+   is_depth_only_pixel_shader_ = true;
+   // TODO(Triang3l): Handle in a nicer way (is_depth_only_pixel_shader_ is a
+   // leftover from when a Shader object wasn't used during translation).
+   Shader shader(xenos::ShaderType::kPixel, 0, nullptr, 0);
+   shader.AnalyzeUcode(instruction_disassembly_buffer_);
+-  Shader::Translation& translation = *shader.GetOrCreateTranslation(0);
++  Shader::Translation& translation = *shader.GetOrCreateTranslation(modification);
+   TranslateAnalyzedShader(translation);
+   is_depth_only_pixel_shader_ = false;
+   return translation.translated_binary();
+diff --git a/src/graphics/pipeline/shader/dxbc_translator_om.cpp b/src/graphics/pipeline/shader/dxbc_translator_om.cpp
+index 27aad3a..5d78637 100644
+--- a/src/graphics/pipeline/shader/dxbc_translator_om.cpp
++++ b/src/graphics/pipeline/shader/dxbc_translator_om.cpp
+@@ -2638,6 +2638,9 @@ void DxbcShaderTranslator::CompletePixelShader() {
+     // depth to the ROV.
+     if (edram_rov_used_) {
+       CompletePixelShader_WriteToROV();
++    } else {
++      // Host render targets: float24 depth conversion if the modification asks for it (no-op otherwise).
++      CompletePixelShader_DSV_DepthTo24Bit();
+     }
+     return;
+   }

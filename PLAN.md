@@ -274,3 +274,12 @@ transfers (tile-shaped blocks) - needs a closer look before another guess.
 R7 result: NO black squares, smoother - but NO lighting / shadows. Exact depth is the squares fix. R7 used
 depth_float24_round=false -> kFloat24Truncating (pipeline_cache.cpp: rounds depth DOWN, SV_DepthLessEqual). ROV sets
 both flags = rounding to nearest. R8: depth_float24_round=true too (kFloat24Rounding), as ROV.
+R8 result: still no lighting / shadows. Game log (saintsrow_010.log vs 008): ~60 "Failed to create graphics pipeline
+with VS X" (no PS) - only with depth_float24_convert_in_pixel_shader. Cause: draws WITHOUT a pixel shader (shadow maps,
+depth passes) get the prebuilt shaders::float24_round_ps / float24_truncate_ps, whose input signature is the old fixed
+layout (TEXCOORD0..16, SV_Position in v17); the vertex shader for a no-PS draw is translated with interpolator mask 0
+(SV_Position in o0) -> signatures don't link -> PSO creation fails -> those draws are skipped.
+Fix: SDK patch 0003-float24-depth-only-ps.patch - the translator's depth-only pixel shader (no interpolators, matches
+the packed VS) now also does the float24 conversion on the host-RT path (CompletePixelShader_DSV_DepthTo24Bit), built
+at start-up for rounding and truncating; used instead of the prebuilt bytecode. R9: expect lighting + shadows back,
+no squares, fast path.
