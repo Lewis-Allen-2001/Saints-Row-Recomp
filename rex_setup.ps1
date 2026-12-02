@@ -55,17 +55,24 @@ if (-not $seen -or -not $stlOk) {
         "Installer: if an update or 'Repair' is pending, finish it (and restart the PC if asked), then run this again.")
 }
 $env:PATH = (Join-Path $vs "VC\Tools\Llvm\x64\bin") + ";" + $env:PATH
-# If the project was configured with a different Visual Studio's clang (e.g. after VS 2026 / 18 was installed or
-# updated), forget that configuration so CMake picks up the compiler of the environment we just loaded.
-$projCache = Join-Path $Kit "rex\out\build\win-amd64-release\CMakeCache.txt"
-if (Test-Path $projCache) {
-    $cc = (Select-String -Path $projCache -Pattern '^CMAKE_CXX_COMPILER:\w+=(.*)$' | Select-Object -First 1)
-    if ($cc -and -not ($cc.Matches[0].Groups[1].Value.Replace('/', '\') -like ($vs + '*'))) {
-        Write-Host "Project was configured with another Visual Studio ($($cc.Matches[0].Groups[1].Value)) - reconfiguring"
-        Remove-Item $projCache -Force
-        Remove-Item (Join-Path $Kit "rex\out\build\win-amd64-release\CMakeFiles") -Recurse -Force -ErrorAction SilentlyContinue
+# A build folder configured with a different Visual Studio's clang (e.g. VS 18 before its C++ headers went missing,
+# 2026-12-02) keeps using that compiler: forget the configuration so CMake picks up the one we just loaded.
+function Reset-IfOtherCompiler($buildDir) {
+    $cache = Join-Path $buildDir "CMakeCache.txt"
+    if (-not (Test-Path $cache)) { return }
+    # The full path CMake resolved (the cache itself may only say "clang++").
+    $info = Get-ChildItem (Join-Path $buildDir "CMakeFiles") -Recurse -Filter "CMakeCXXCompiler.cmake" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $info) { return }
+    $cc = Select-String -Path $info.FullName -Pattern '^set\(CMAKE_CXX_COMPILER "(.*)"\)' | Select-Object -First 1
+    if (-not $cc) { return }
+    $used = $cc.Matches[0].Groups[1].Value.Replace('/', '\')
+    if (-not ($used -like ($vs + '*'))) {
+        Write-Host "$buildDir was configured with another compiler ($used) - reconfiguring"
+        Remove-Item $cache -Force
+        Remove-Item (Join-Path $buildDir "CMakeFiles") -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+Reset-IfOtherCompiler (Join-Path $Kit "rex\out\build\win-amd64-release")
 foreach ($t in "git", "clang", "clang++", "cmake", "ninja") { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { Stop-Here "'$t' not found" } }
 Write-Host "Visual Studio: $vs"
 if (-not (Test-Path (Join-Path $Game "default.xex"))) { Stop-Here "default.xex not found in '$Game' (use -Game)" }
@@ -99,8 +106,11 @@ if (-not (Test-Path $stamp)) {
             if ($rel -match '^(\.\./)+[\w./\\-]+$') { $src = [IO.Path]::GetFullPath((Join-Path $_.DirectoryName $rel)); if (Test-Path $src) { Copy-Item -Force $src $_.FullName } }
         }
     }
+    Reset-IfOtherCompiler (Join-Path $Sdk "out\build\win-amd64")
     Must "cmake" @("--preset", "win-amd64")
-    Must "cmake" @("--build", "out/build/win-amd64", "--target", "install", "--config", "Release")
+    $sdkLog = Join-Path $Kit "rex_sdk_build_log.txt"
+    & cmake --build out/build/win-amd64 --target install --config Release 2>&1 | Tee-Object -FilePath $sdkLog
+    if ($LASTEXITCODE -ne 0) { Stop-Here "SDK build failed - the errors are in rex_sdk_build_log.txt" }
     Pop-Location
     New-Item -ItemType File -Force $stamp | Out-Null
 } else { Say "2/5 ReXGlue SDK already built - skipped" }

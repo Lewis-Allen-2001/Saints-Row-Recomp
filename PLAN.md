@@ -262,3 +262,6 @@ stuttery and froze more. Fix: our SDK patch 0002-rtv-clamp-7e3.patch - new syste
 (set in d3d12 command_processor for 7e3 RTs on the RTV path); the RTV pixel shader epilogue clamps rgb to 0...31.875
 (max first, which also drops NaN) and saturates alpha. Default path back to RTV (fast). R6: expect no squares at the
 old speed. The SDK rebuilds once (patch stamp changed; only the touched files recompile).
+R6 attempt: SDK rebuild (patch 0002) failed - the SDK's build folder was still configured with VS 18's clang (whose C++
+headers are gone). rex_setup.ps1: Reset-IfOtherCompiler for the SDK and project build folders (reads the resolved
+compiler path from CMakeFiles/*/CMakeCXXCompiler.cmake); SDK build output now saved to rex_sdk_build_log.txt.
