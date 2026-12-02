@@ -17,7 +17,9 @@
 #include <rex/logging.h>
 
 #include <rex/filesystem.h>
+#include <rex/platform/env.h>
 
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -31,6 +33,10 @@ REXCVAR_DEFINE_STRING(shadows, "high", "Saints Row",
                       "Shadows (as Saints Reborn's menu): high = shadow maps + stencil shadows (game default), "
                       "low = shadow maps only (less CPU work), off = none, original = leave the game's value. "
                       "F7 in game cycles high / low / off and saves it here");
+
+REXCVAR_DEFINE_BOOL(aim_assist, true, "Saints Row",
+                    "Controller aim assist (the game's slow-down and steer-to-target flags); OPTIONS > DISPLAY");
+REXCVAR_DEFINE_BOOL(show_fps, false, "Saints Row", "Small frames-per-second counter in the corner; OPTIONS > DISPLAY");
 
 namespace {
 
@@ -63,6 +69,10 @@ void ApplyStartupGameSettings(uint8_t* base) {
   const int32_t shadows = ShadowValue(REXCVAR_GET(shadows));
   if (tiling >= 0) WriteBE32(base, kTilingScenario, uint32_t(tiling));
   if (shadows >= 0) WriteBE32(base, kShadows, uint32_t(shadows));
+  if (!REXCVAR_GET(aim_assist)) {
+    base[0x827ACBD5] = 0;
+    base[0x827ACBD6] = 0;
+  }
   REXLOG_INFO("[saintsrow] startup game settings: r_set_tiling_scenario {} -> {}, r_shadows {} -> {}", old_tiling,
               ReadBE32(base, kTilingScenario), old_shadows, ReadBE32(base, kShadows));
 }
@@ -80,7 +90,8 @@ void SetGameShadows(uint8_t* base, const std::string& name) {
 // with only some settings - resolution_scale and the comments were lost and values didn't come back (2026-12-02).
 // Read in OnPreSetup and applied as runtime values, so they win over saintsrow.toml.
 namespace {
-constexpr const char* kOptionNames[] = {"shadows", "fps_limit"};
+constexpr const char* kOptionNames[] = {"shadows",    "fps_limit", "mouse_sensitivity", "aim_assist",
+                                        "fullscreen", "vsync",     "show_fps"};
 std::filesystem::path OptionsPath() { return rex::filesystem::GetExecutableFolder() / "saintsrow_options.txt"; }
 }  // namespace
 
@@ -94,7 +105,13 @@ void LoadGameOptions() {
     const std::string name = line.substr(0, eq), value = line.substr(eq + 1);
     for (const char* known : kOptionNames) {
       if (name == known) {
-        rex::cvar::SetFlagByName(name, value);
+        // GPU settings (vsync) are registered only when the GPU plugin loads, after this: pass those through the
+        // REX_<NAME> environment variable the SDK reads at that point.
+        if (!rex::cvar::SetFlagByName(name, value)) {
+          std::string env = "REX_";
+          for (char c : name) env += char(std::toupper(static_cast<unsigned char>(c)));
+          rex::platform::env::set(env, value);
+        }
         REXLOG_INFO("[saintsrow] saintsrow_options.txt: {} = {}", name, value);
       }
     }
@@ -129,4 +146,20 @@ void PollShadowHotkey(uint8_t* base) {
   SetGameShadows(base, next);
   SaveGameOptions();
   REXLOG_INFO("[saintsrow] shadows: {} (F7)", next);
+}
+
+// Aim assist: two bytes the game reads (0x827ACBD5 slow-down near targets, 0x827ACBD6 steer to target; both 1 by
+// default; addresses from Saints Reborn by Whompay, Apache 2.0). Off is re-applied every frame, as the game's own
+// toggles can set them again.
+void SetGameAimAssist(uint8_t* base, bool on) {
+  rex::cvar::SetFlagByName("aim_assist", on ? "true" : "false");
+  base[0x827ACBD5] = on ? 1 : 0;
+  base[0x827ACBD6] = on ? 1 : 0;
+}
+
+void EnforceGameSettings(uint8_t* base) {  // every frame (frame_rate.cpp)
+  if (!REXCVAR_GET(aim_assist) && (base[0x827ACBD5] || base[0x827ACBD6])) {
+    base[0x827ACBD5] = 0;
+    base[0x827ACBD6] = 0;
+  }
 }

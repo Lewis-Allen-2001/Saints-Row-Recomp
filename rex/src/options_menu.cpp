@@ -26,6 +26,7 @@
 #include <rex/system/xmemory.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <mutex>
@@ -34,9 +35,14 @@
 
 REXCVAR_DECLARE(std::string, shadows);   // startup_settings.cpp
 REXCVAR_DECLARE(int32_t, fps_limit);     // frame_rate.cpp
+REXCVAR_DECLARE(int32_t, mouse_sensitivity);  // mouse_camera.cpp
+REXCVAR_DECLARE(bool, aim_assist);       // startup_settings.cpp
+REXCVAR_DECLARE(bool, show_fps);         // startup_settings.cpp
 
 void SetGameShadows(uint8_t* base, const std::string& name);  // startup_settings.cpp
 void SaveGameOptions();                                        // startup_settings.cpp: saintsrow_options.txt
+void SetGameAimAssist(uint8_t* base, bool on);                 // startup_settings.cpp
+void SetWindowFullscreen(bool fullscreen);                     // saintsrow_app.h (runs on the window's thread)
 
 namespace {
 
@@ -58,6 +64,9 @@ struct Row {
 };
 
 constexpr int kFpsValues[] = {30, 60, 90, 120, 144, 0};
+constexpr int kSensitivities[] = {25, 50, 75, 100, 125, 150, 200, 250, 300, 400};  // percent
+
+bool FlagOn(const char* name) { return rex::cvar::GetFlagByName(name) == "true"; }
 
 std::vector<Row>& Rows() {
   static std::vector<Row> rows = [] {
@@ -81,6 +90,37 @@ std::vector<Row>& Rows() {
                    return 1;
                  },
                  [](uint8_t*, int c) { rex::cvar::SetFlagByName("fps_limit", std::to_string(kFpsValues[c])); }});
+    r.push_back({"Mouse Sensitivity",
+                 {"0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "2.0", "2.5", "3.0", "4.0"},
+                 [] {
+                   const int32_t v = REXCVAR_GET(mouse_sensitivity);
+                   int best = 3;
+                   for (int i = 0; i < 10; ++i)
+                     if (std::abs(kSensitivities[i] - v) < std::abs(kSensitivities[best] - v)) best = i;
+                   return best;
+                 },
+                 [](uint8_t*, int c) {
+                   rex::cvar::SetFlagByName("mouse_sensitivity", std::to_string(kSensitivities[c]));
+                 }});
+    r.push_back({"Aim Assist",
+                 {"Off", "On"},
+                 [] { return REXCVAR_GET(aim_assist) ? 1 : 0; },
+                 [](uint8_t* base, int c) { SetGameAimAssist(base, c == 1); }});
+    r.push_back({"Display Mode",
+                 {"Fullscreen", "Windowed"},
+                 [] { return FlagOn("fullscreen") ? 0 : 1; },
+                 [](uint8_t*, int c) {
+                   rex::cvar::SetFlagByName("fullscreen", c == 0 ? "true" : "false");
+                   SetWindowFullscreen(c == 0);
+                 }});
+    r.push_back({"V-Sync",
+                 {"Off", "On"},
+                 [] { return FlagOn("vsync") ? 1 : 0; },
+                 [](uint8_t*, int c) { rex::cvar::SetFlagByName("vsync", c == 1 ? "true" : "false"); }});
+    r.push_back({"FPS Counter",
+                 {"Off", "On"},
+                 [] { return REXCVAR_GET(show_fps) ? 1 : 0; },
+                 [](uint8_t*, int c) { rex::cvar::SetFlagByName("show_fps", c == 1 ? "true" : "false"); }});
     return r;
   }();
   return rows;

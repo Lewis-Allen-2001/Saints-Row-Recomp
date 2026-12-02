@@ -10,11 +10,37 @@
 #include <rex/platform/env.h>
 
 #include <cctype>
+#include <memory>
 #include <string>
+#include <imgui.h>
 #include <rex/rex_app.h>
+#include <rex/ui/imgui_dialog.h>
 
 void ApplyStartupGameSettings(uint8_t* base);  // startup_settings.cpp
 void LoadGameOptions();                         // startup_settings.cpp: saintsrow_options.txt
+float CurrentFps();                             // frame_rate.cpp
+REXCVAR_DECLARE(bool, show_fps);                // startup_settings.cpp
+
+// FPS counter (OPTIONS > DISPLAY "FPS Counter" / show_fps): a small box in the top-left corner, drawn with the SDK's
+// ImGui overlay like its own F3 debug overlay. No input: it never takes the mouse or keyboard.
+class FpsCounterDialog : public rex::ui::ImGuiDialog {
+ public:
+  explicit FpsCounterDialog(rex::ui::ImGuiDrawer* drawer) : rex::ui::ImGuiDialog(drawer) {}
+
+ protected:
+  void OnDraw(ImGuiIO& io) override {
+    (void)io;
+    if (!REXCVAR_GET(show_fps)) return;
+    ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.45f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoMove;
+    if (ImGui::Begin("##saintsrow_fps", nullptr, flags)) ImGui::Text("%.0f FPS", CurrentFps());
+    ImGui::End();
+  }
+};
 
 class SaintsrowApp : public rex::ReXApp {
  public:
@@ -54,6 +80,20 @@ class SaintsrowApp : public rex::ReXApp {
 
   // Log the settings actually in effect (after the GPU plugin has loaded and registered its settings), so every test
   // run's log shows what the game really ran with - command line, saintsrow.toml and our defaults combined.
+  void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
+    s_app = this;
+    fps_counter_ = std::make_unique<FpsCounterDialog>(drawer);
+  }
+
+  // "Display Mode" row: the window may only be switched on its own thread.
+  static void SetFullscreen(bool fullscreen) {
+    SaintsrowApp* app = s_app;
+    if (!app || !app->window()) return;
+    app->app_context().CallInUIThread([app, fullscreen] {
+      if (app->window()) app->window()->SetFullscreen(fullscreen);
+    });
+  }
+
   void OnPreLaunchModule() override {
     ApplyStartupGameSettings(runtime()->memory()->virtual_membase());  // startup_settings.cpp
     std::string line = "[saintsrow] settings in effect:";
@@ -119,4 +159,10 @@ class SaintsrowApp : public rex::ReXApp {
   // CreateAchievementNotificationDialog() override;
   // void OnShutdown() override {}
   // void OnConfigurePaths(rex::PathConfig& paths) override {}
+ private:
+  static inline SaintsrowApp* s_app = nullptr;
+  std::unique_ptr<FpsCounterDialog> fps_counter_;
 };
+
+void SetWindowFullscreen(bool fullscreen) { SaintsrowApp::SetFullscreen(fullscreen); }  // options_menu.cpp
+

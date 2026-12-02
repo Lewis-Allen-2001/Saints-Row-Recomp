@@ -1,0 +1,16 @@
+diff --git a/src/input/mnk/mnk_input_driver.cpp b/src/input/mnk/mnk_input_driver.cpp
+index 3f9422d..a4e209e 100644
+--- a/src/input/mnk/mnk_input_driver.cpp
++++ b/src/input/mnk/mnk_input_driver.cpp
+@@ -124,7 +124,10 @@ std::string_view TrimSpaces(std::string_view s) {
+ 
+ bool TokenPressed(const bool (&key_down)[256], std::string_view token, uint8_t live_mods) {
+   uint8_t want = TakeModifiers(token);
+-  if (want != live_mods) {
++  // Saints Row port: a bind WITHOUT modifier prefixes fires whatever modifiers are held, so a bare "Shift" (sprint)
++  // or "Control" (crouch) can fire at all, and W / A / S / D keep working while Shift is held. Binds WITH prefixes
++  // ("Shift+Up") still need exactly those modifiers.
++  if (want != 0 && want != live_mods) {
+     return false;
+   }
+   rex::ui::VirtualKey vk = rex::ui::ParseVirtualKey(token);

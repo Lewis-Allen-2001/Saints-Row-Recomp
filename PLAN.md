@@ -421,3 +421,14 @@ saintsrow.toml (or delete it so the defaults come back).
 R29 result (19:45): menu choices persist across restarts (saintsrow_options.txt). Options rows DONE.
 Possible next rows (Saints Reborn has them): resolution scale (needs a live rebuild of the GPU context), mouse
 sensitivity, aim assist, windowed, vsync, show fps, aspect ratio.
+## More options rows + sprint (2026-12-02 19:47)
+Sprint (Left Shift -> RB) never worked: the SDK's keyboard driver matches modifiers EXACTLY, so a bare "Shift" or
+"Control" bind can never fire (its own comment says so), and W/A/S/D went silent while Shift was held. SDK patch
+0005-mnk-bare-modifier-binds.patch: binds without a modifier prefix fire whatever modifiers are held (prefixed binds
+like "Shift+Up" stay exact). Also fixes crouch (Control).
+New OPTIONS > DISPLAY rows: Mouse Sensitivity (0.25-4.0 -> mouse_sensitivity %, mouse_camera.cpp), Aim Assist (game
+flags 0x827ACBD5/D6, off re-applied every frame), Display Mode (fullscreen cvar + Window::SetFullscreen on the UI
+thread), V-Sync (SDK vsync), FPS Counter (show_fps: our own ImGuiDialog, top-left, no input; CurrentFps smoothed in
+frame_rate.cpp). All saved in saintsrow_options.txt (GPU settings not yet registered at load -> REX_<NAME> env var).
+Aspect ratio NOT done yet: needs game hooks (frame size sub_8263D8D8 / sub_82184260, FOV sub_8210A860, widescreen
+flag 0x8370D672, presenter aspect) + restart - next step after these are tested.

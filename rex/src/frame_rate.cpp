@@ -18,6 +18,7 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -38,6 +39,7 @@ __declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void*, unsigne
 
 void PollShadowHotkey(uint8_t* base);  // startup_settings.cpp
 void OptionsMenuPoll(uint8_t* base);   // options_menu.cpp
+void EnforceGameSettings(uint8_t* base);  // startup_settings.cpp
 
 namespace {
 
@@ -63,10 +65,14 @@ void Unlock(uint8_t* base, uint32_t limit_addr) {
 
 // Frame rate log: every 10 s, average fps, the slowest frame and how many frames took over 20 ms (below 50 fps) -
 // so dips in crowded areas show up as numbers in the log ("[saintsrow] fps").
+std::atomic<float> g_fps{0.0f};  // smoothed, for the FPS counter (CurrentFps)
+
 void FrameStats(double dt) {
   static double sum = 0.0, worst = 0.0, window = 0.0;
   static uint32_t frames = 0, slow = 0, lines = 0;
   if (dt <= 0.0 || dt > 5.0) return;  // loading screens / pauses
+  const float cur = g_fps.load(std::memory_order_relaxed), now_fps = float(1.0 / dt);
+  g_fps.store(cur <= 0.0f ? now_fps : cur + (now_fps - cur) * 0.05f, std::memory_order_relaxed);
   sum += dt;
   window += dt;
   ++frames;
@@ -134,6 +140,8 @@ void HavokStep(uint8_t* base) {
 
 }  // namespace
 
+float CurrentFps() { return g_fps.load(std::memory_order_relaxed); }  // FPS counter (saintsrow_app.h)
+
 REX_EXTERN(__imp__sub_82201668);
 REX_EXTERN(sub_82201668) {  // per-frame update: stores the frame time pair
   __imp__sub_82201668(ctx, base);
@@ -153,4 +161,5 @@ REX_EXTERN(sub_8262FFE0) {  // per-frame render entry
   HavokStep(base);
   PollShadowHotkey(base);
   OptionsMenuPoll(base);
+  EnforceGameSettings(base);
 }

@@ -8,6 +8,9 @@
 // reach) and put back afterwards, so the turn is exactly what the mouse moved.
 // The cursor is captured (hidden, kept in the window) while the game window has focus; Alt+Tab releases it.
 #include "generated/default/saintsrow_init.h"
+
+#include <rex/cvar.h>
+
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -29,9 +32,13 @@ __declspec(dllimport) int __stdcall ClipCursor(const SrRect*);
 __declspec(dllimport) int __stdcall ShowCursor(int);
 }
 
+REXCVAR_DEFINE_INT32(mouse_sensitivity, 100, "Saints Row",
+                     "Mouse camera speed in percent (100 = 0.001 rad per mouse count); OPTIONS > DISPLAY")
+    .range(10, 1000);
+
 namespace {
 constexpr uint32_t kCamera = 0x827D9778, kSlowPanH = 0x827D9348, kSlowPanV = 0x827D934C, kFastPanThreshold = 0x827D9350;
-double g_sensitivity = 1.0;   // --mouse_sensitivity later; 1.0 = 0.001 rad per mouse count
+
 bool g_captured = false;
 
 float LoadF(uint8_t* base, uint32_t a) { uint32_t u = REX_LOAD_U32(a); float f; memcpy(&f, &u, 4); return f; }
@@ -74,8 +81,8 @@ REX_EXTERN(sub_8210D518) {
     StoreF(base, kSlowPanH, 1.0f);
     StoreF(base, kSlowPanV, 1.0f);
     StoreF(base, kFastPanThreshold, 10.0f);
-    StoreF(base, kCamera + 320, float(dx * 0.001 * g_sensitivity / dt));
-    StoreF(base, kCamera + 336, float(dy * 0.001 * g_sensitivity / dt));
+    StoreF(base, kCamera + 320, float(dx * 0.001 * (REXCVAR_GET(mouse_sensitivity) / 100.0) / dt));
+    StoreF(base, kCamera + 336, float(dy * 0.001 * (REXCVAR_GET(mouse_sensitivity) / 100.0) / dt));
   }
   __imp__sub_8210D518(ctx, base);
   StoreF(base, kSlowPanH, slowH);

@@ -20,3 +20,5 @@ Ideas and game addresses from Saints Reborn are used in this project (see SAINTS
   0x8282B16C / vtable 0x82068024 and its layout, Display input sub_82347BD0 with cursor 0x8370EB28, selector routines
   sub_82292CC8 / sub_82292D68, input checks sub_82288750 / sub_8216ED48, help text sub_82347248) are from Saints
   Reborn's options_menu.cpp by Whompay (Apache 2.0); our implementation.
+- rex/src/startup_settings.cpp: aim assist flags 0x827ACBD5 / 0x827ACBD6, and the set of OPTIONS > DISPLAY rows
+  (mouse sensitivity steps, display mode, V-Sync, FPS counter), follow Saints Reborn by Whompay (Apache 2.0).
