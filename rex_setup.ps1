@@ -18,6 +18,7 @@ param(
     [string]$Game = (Join-Path (Split-Path -Parent $PSScriptRoot) "Saints Row (World) (En,Fr,De,Es,It)"),
     [string]$SdkCommit = "c94f5ebdcb3c9d1a460ca48e04f9758448f8d518",   # ReXGlue SDK v0.10.0 - builds with VS2022 clang
     [int]$Seconds = 300,
+    [string[]]$GameArgs = @(),   # extra game options, e.g. --depth_float24_convert_in_pixel_shader=false
     [switch]$NoRun
 )
 $ErrorActionPreference = "Continue"
@@ -178,7 +179,7 @@ Write-Host "Built: $($exe.FullName)"
 # ---- 5. run ----
 if ($NoRun) { Stop-Transcript | Out-Null; exit 0 }
 Say "5/5 Running for $Seconds s (close the window to stop early)"
-$p = Start-Process -FilePath $exe.FullName -ArgumentList @("--game_data_root=`"$Game`"") -WorkingDirectory $exe.DirectoryName `
+$p = Start-Process -FilePath $exe.FullName -ArgumentList (@("--game_data_root=`"$Game`"") + $GameArgs) -WorkingDirectory $exe.DirectoryName `
      -RedirectStandardOutput (Join-Path $Proj "run_log.txt") -RedirectStandardError (Join-Path $Proj "run_err.txt") -PassThru
 if (-not $p.WaitForExit($Seconds * 1000)) { Stop-Process -Id $p.Id -Force; Write-Host "Closed after $Seconds s." }
 else { Write-Host "Exited by itself, exit code $($p.ExitCode)" }

@@ -314,3 +314,9 @@ R12 (2026-12-02 14:54): picture back with shadow_map_size 1440 (buffer fix works
 parts of the first cutscene; trees don't cast shadows in the city. R13 A/B with shadow_map_size = 960: same ->
 NOT caused by the shadow change (pre-existing). Open: is either one the original game's behaviour (cutscene depth of
 field; tree shadows) - compare with the Saints Reborn trial build / screenshots before changing anything.
+R13 screenshots (ours vs Saints Reborn, same spots): (1) cutscene: ours blurs the WHOLE frame (depth of field treats
+everything as out of focus), SR sharp; (2) city tree: SR casts a big leaf shadow on wall / pavement / car, ours none.
+Both read depth copies (DOF: scene depth; shadows: the shadow map). Saints Reborn does NOT use
+depth_float24_convert_in_pixel_shader (they fix the squares some other way). R14 A/B (no rebuild needed beyond the
+script): rex_test.ps1 -GameArgs '--depth_float24_convert_in_pixel_shader=false' (command line beats our REX_ env
+default). Expect: squares back; if blur + tree shadows are fixed -> the float24 path breaks the depth copies.
