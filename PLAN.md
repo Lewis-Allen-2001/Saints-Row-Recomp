@@ -393,3 +393,9 @@ R25 3.8% - not measurably different (routes differ; uncapped 180 swings). Keep x
 Reborn) but don't claim a proven gain. Next: the downtown-view dip - GPU or CPU? Same spot with resolution_scale=1
 (4x fewer pixels): dip gone -> GPU-bound (resolution / shadow size cost); unchanged -> CPU (draw-call count / render
 list; Saints Reborn sections 16/18, occlusion fix #2).
+R26 (18:59): resolution_scale=1 - the downtown / busy-area dips remain -> CPU-bound, not GPU. Saints Reborn's occlusion
+GetData fix (sub_825D4748) does NOT apply: the bug only exists because they force the device "direct" bit every frame
+(their item 10), and it affects lights / flares, not buildings (buildings: PVS). Next = profile, not guess: the SDK is
+built with Tracy (REXGLUE_ENABLE_TRACY ON, TracyClient.dll; Tracy 0.13.1 per rex-sdk/thirdparty/tracy). Capture with
+tracy-capture.exe 0.13.1 at the downtown spot, export with tracy-csvexport.exe, analyse per-thread zone times
+(game threads vs the GPU command processor turning draws into D3D12).
