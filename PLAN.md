@@ -504,3 +504,7 @@ R41 result: still blurred with Off - but the log shows the cutscene sets +178 = 
 23.15 / 27.78 m), so the end-of-frame clear came too late: inconclusive, not a disproof. Setter found: sub_8210AE80
 (cutscene camera; writes +104..+124 and +178 = 1 at 0x838B4AD8). R42: hooked, +178 cleared right after it runs.
 If still blurred with this -> not depth of field (look at +177 full-screen blur / another pass).
+R42 result: CONFIRMED depth of field - sharp with Off, blurred with On. Off is the working fix (saved option).
+R43: RenderDoc capture of a blurred cutscene frame (DOF On); tools/renderdoc_dump.py (run in RenderDoc's Python
+shell) writes renderdoc_dump\dump.txt (every pass, its targets / inputs, min-max of depth-like inputs) + PNGs of the
+last 40 passes' inputs and outputs, next to the saved capture.
