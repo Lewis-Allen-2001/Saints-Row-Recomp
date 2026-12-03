@@ -24,6 +24,8 @@
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -60,13 +62,15 @@ REX_EXTERN(__imp__sub_826294F0);
 // (either one alone), cutscene depth of field blurred the whole frame and trees cast no shadow; with both at the
 // game's values everything was right (R16, R19, R46 tests; the early build). Theory: the SDK's tracking of resolved
 // (scaled) memory goes wrong when the two images share it. The shadow map gets its own block, from the game's own
-// allocator and pool (0x827DD558, as the shared one), before sub_8265A2D0 attaches the memory at +4.
+// allocator... R47 log: the game's pool (0x827DD558) returned 0 for it AND for the enlarged shared request - the
+// enlargement below (R11) asked the pool for more than it has, so at 1440 the shadow map had NO memory (address 0).
+// R48: the block comes from the SDK's physical system heap instead, and the shared request is no longer enlarged.
 REXCVAR_DEFINE_BOOL(shadow_own_memory, true, "Saints Row",
                     "Shadow map in its own memory instead of sharing a screen image's (fixes cutscene blur / tree "
                     "shadows with resolution_scale > 1 or shadow_map_size > 960)");
 
 namespace {
-constexpr uint32_t kRenderTextures = 0x829D4EEC, kPool = 0x827DD558;
+constexpr uint32_t kRenderTextures = 0x829D4EEC;
 }  // namespace
 
 void GiveShadowMapOwnMemory(PPCContext& ctx, uint8_t* base) {
@@ -74,14 +78,9 @@ void GiveShadowMapOwnMemory(PPCContext& ctx, uint8_t* base) {
   static uint32_t own = 0;
   const uint32_t s = ShadowSize();
   const uint32_t bytes = (4 * s * s + 0xFFF) & ~0xFFFu;  // D24FS8: 4 bytes per pixel
-  if (own == 0) {
-    rex::CallFrame frame(ctx);  // the game's stack and registers (a guest call needs a real stack pointer)
-    frame.ctx.r3.u64 = kPool;
-    frame.ctx.r4.u64 = bytes;
-    frame.ctx.r5.u64 = 0;
-    __imp__sub_826294F0(frame.ctx, base);
-    own = frame.ctx.r3.u32;
-  }
+  if (own == 0)  // SDK system memory, physical (textures live in physical memory), 4 KB aligned
+    own = rex::system::kernel_state()->memory()->SystemHeapAlloc(bytes, 0x1000,
+                                                                  rex::memory::kSystemHeapPhysical);
   const uint32_t shared = REX_LOAD_U32(kRenderTextures + 4);
   if (own != 0) REX_STORE_U32(kRenderTextures + 4, own);
   REXLOG_INFO("[saintsrow] shadow map memory: own block {:08X} ({} bytes) instead of the shared {:08X}", own, bytes,
@@ -89,7 +88,7 @@ void GiveShadowMapOwnMemory(PPCContext& ctx, uint8_t* base) {
 }
 
 REX_EXTERN(sub_826294F0) {  // allocate (pool r3, bytes r4); at this site r11 = bytes per pixel, r10 = pixel count
-  if (ctx.lr == 0x82182780) {
+  if (ctx.lr == 0x82182780 && !REXCVAR_GET(shadow_own_memory)) {
     const uint64_t s = ShadowSize();
     const uint64_t pixels = std::max<uint64_t>(ctx.r10.u32, s * s);
     ctx.r4.u64 = uint64_t(ctx.r11.u32) * pixels;

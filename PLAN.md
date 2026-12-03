@@ -526,3 +526,8 @@ R46 result: ROV still blurred (not the RTV depth path). User: it worked in an EA
 texture 3 (+76). R47: shadow_own_memory (default on) - the shadow map gets its own block from the game's allocator
 (pool 0x827DD558) in the sub_8265A180 hook at 0x821828E0. Plus OPTIONS > DISPLAY "Resolution (restart)"
 (resolution_scale 1/2/3, saved in saintsrow_options.txt). Test at scale 2 + shadow 1440 + DOF on.
+R47 result: still blurred, no tree shadows. Log: "own block 00000000 ... instead of the shared 00000000" - the game's
+pool returned 0 for BOTH: the R11 enlargement (8.3 MB at 1440) exceeds the pool, so the shared buffer (screen image 4
+AND the shadow map) has had NO memory whenever shadow_map_size > 960. That explains the 1440 half. R48: shadow map
+block from the SDK's physical system heap (4 KB aligned); the pool request is no longer enlarged (with
+shadow_own_memory). The scale-2 half (Stock run, 960) may be a separate cause - check after this.
