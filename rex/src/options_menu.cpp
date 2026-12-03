@@ -48,12 +48,17 @@ namespace {
 
 constexpr uint32_t kMiniMapItem = 0x8282B16C, kSelectorVtable = 0x82068024, kChoiceColour = 0x82816CF0;
 constexpr uint32_t kDisplayCursor = 0x8370EB28, kMenuPointer = 0x8370DDC4;
+constexpr uint32_t kCrouchToggleItem = 0x8282A84C;  // last row of OPTIONS > CONTROLS (row 6)
+constexpr int kControlsFirstRow = 7;
 constexpr uint32_t kInputLeft = 39, kInputRight = 40;
 constexpr uint32_t kItemBytes = 1024, kRowBytes = 2048;
 
 uint8_t* Host(uint8_t* base, uint32_t a) { return base + a + REX_PHYS_HOST_OFFSET(a); }
 
+enum class Screen { kDisplay, kControls };
+
 struct Row {
+  Screen screen;
   std::string label;
   std::vector<std::string> choices;
   std::function<int()> current;              // index of the value in effect
@@ -71,7 +76,7 @@ bool FlagOn(const char* name) { return rex::cvar::GetFlagByName(name) == "true";
 std::vector<Row>& Rows() {
   static std::vector<Row> rows = [] {
     std::vector<Row> r;
-    r.push_back({"Shadows",
+    r.push_back({Screen::kDisplay, "Shadows",
                  {"Off", "Low", "High"},
                  [] {
                    const std::string s = REXCVAR_GET(shadows);
@@ -81,7 +86,7 @@ std::vector<Row>& Rows() {
                    static const char* kNames[] = {"off", "low", "high"};
                    SetGameShadows(base, kNames[c]);
                  }});
-    r.push_back({"Frame Rate Limit",
+    r.push_back({Screen::kDisplay, "Frame Rate Limit",
                  {"30", "60", "90", "120", "144", "Unlimited"},
                  [] {
                    const int32_t v = REXCVAR_GET(fps_limit);
@@ -90,7 +95,7 @@ std::vector<Row>& Rows() {
                    return 1;
                  },
                  [](uint8_t*, int c) { rex::cvar::SetFlagByName("fps_limit", std::to_string(kFpsValues[c])); }});
-    r.push_back({"Mouse Sensitivity",
+    r.push_back({Screen::kControls, "Mouse Sensitivity",
                  {"0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "2.0", "2.5", "3.0", "4.0"},
                  [] {
                    const int32_t v = REXCVAR_GET(mouse_sensitivity);
@@ -102,28 +107,35 @@ std::vector<Row>& Rows() {
                  [](uint8_t*, int c) {
                    rex::cvar::SetFlagByName("mouse_sensitivity", std::to_string(kSensitivities[c]));
                  }});
-    r.push_back({"Aim Assist",
+    r.push_back({Screen::kDisplay, "Aim Assist",
                  {"Off", "On"},
                  [] { return REXCVAR_GET(aim_assist) ? 1 : 0; },
                  [](uint8_t* base, int c) { SetGameAimAssist(base, c == 1); }});
-    r.push_back({"Display Mode",
+    r.push_back({Screen::kDisplay, "Display Mode",
                  {"Fullscreen", "Windowed"},
                  [] { return FlagOn("fullscreen") ? 0 : 1; },
                  [](uint8_t*, int c) {
                    rex::cvar::SetFlagByName("fullscreen", c == 0 ? "true" : "false");
                    SetWindowFullscreen(c == 0);
                  }});
-    r.push_back({"V-Sync",
+    r.push_back({Screen::kDisplay, "V-Sync",
                  {"Off", "On"},
                  [] { return FlagOn("vsync") ? 1 : 0; },
                  [](uint8_t*, int c) { rex::cvar::SetFlagByName("vsync", c == 1 ? "true" : "false"); }});
-    r.push_back({"FPS Counter",
+    r.push_back({Screen::kDisplay, "FPS Counter",
                  {"Off", "On"},
                  [] { return REXCVAR_GET(show_fps) ? 1 : 0; },
                  [](uint8_t*, int c) { rex::cvar::SetFlagByName("show_fps", c == 1 ? "true" : "false"); }});
     return r;
   }();
   return rows;
+}
+
+std::vector<Row*> RowsOf(Screen screen) {
+  std::vector<Row*> out;
+  for (Row& r : Rows())
+    if (r.screen == screen) out.push_back(&r);
+  return out;
 }
 
 std::recursive_mutex g_mutex;
@@ -227,11 +239,21 @@ REX_EXTERN(sub_8228BAB0) {  // add a row to the current list menu
     }
   }
   __imp__sub_8228BAB0(ctx, base);
-  if (item != kMiniMapItem) return;
+  Screen screen;
+  if (item == kMiniMapItem) {
+    screen = Screen::kDisplay;
+  } else if (item == kCrouchToggleItem) {
+    screen = Screen::kControls;
+  } else {
+    return;
+  }
   std::lock_guard<std::recursive_mutex> lock(g_mutex);
   if (!EnsureMemory(base)) return;
-  REX_STORE_U32(kDisplayCursor, 0);  // the screen's cursor isn't reset by the game: start on row 0
-  for (Row& row : Rows()) {
+  if (screen == Screen::kDisplay) {
+    REX_STORE_U32(kDisplayCursor, 0);  // the screen's cursor isn't reset by the game: start on row 0
+  }
+  for (Row* rp : RowsOf(screen)) {
+    Row& row = *rp;
     BuildItem(base, row);
     rex::CallFrame frame(ctx);
     frame.ctx.r3.u64 = row.label_text;
@@ -255,10 +277,11 @@ REX_EXTERN(sub_82347BD0) {  // Display screen input
     __imp__sub_82347BD0(ctx, base);
     return;
   }
-  const int restore = 4 + int(Rows().size());
+  const auto display = RowsOf(Screen::kDisplay);
+  const int restore = 4 + int(display.size());
   const int cur = int(REX_LOAD_U32(kDisplayCursor));
   if (cur >= 4 && cur < restore) {
-    Row& row = Rows()[cur - 4];
+    Row& row = *display[cur - 4];
     if (GuestBool(ctx, base, __imp__sub_82288750, 0)) {
       const bool left = GuestBool(ctx, base, __imp__sub_8216ED48, kInputLeft);
       const bool right = !left && GuestBool(ctx, base, __imp__sub_8216ED48, kInputRight);
@@ -299,7 +322,7 @@ REX_EXTERN(sub_82347248) {  // help text for the highlighted row
     __imp__sub_82347248(ctx, base);
     return;
   }
-  const int restore = 4 + int(Rows().size());
+  const int restore = 4 + int(RowsOf(Screen::kDisplay).size());
   uint8_t* row = Host(base, menu + 62);
   const uint16_t r = uint16_t(row[0] << 8 | row[1]);
   const uint16_t pretend = r == restore ? 4 : (r >= 4 && r < restore) ? 3 : r;
@@ -308,4 +331,52 @@ REX_EXTERN(sub_82347248) {  // help text for the highlighted row
   __imp__sub_82347248(ctx, base);
   row[0] = uint8_t(r >> 8);
   row[1] = uint8_t(r);
+}
+
+// OPTIONS > CONTROLS (found 2026-12-03 from the menu-row log; not covered by Saints Reborn): built by sub_82345E38,
+// 7 rows (Invert Y ... Crouch Toggle, item 0x8282A84C); input sub_82346B98. Unlike Display it moves up / down with the
+// list's own navigation (so extra rows are reached by themselves) and reads the highlighted row (current list
+// pointer 0x8370DDC4, u16 +62). Left / right go through a jump table for rows 2-8 - rows 7 and 8 have code there
+// that this version never shows. So on our rows (7+) left / right are done here with the selector's own routines,
+// and while the original handler runs the game's "input pressed" check answers no for left / right
+// (g_hide_left_right), so its row-7 code never sees them.
+namespace {
+thread_local bool g_hide_left_right = false;
+}  // namespace
+
+REX_EXTERN(sub_8216ED48) {  // input n pressed?
+  if (g_hide_left_right && (ctx.r3.u32 == kInputLeft || ctx.r3.u32 == kInputRight)) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+  __imp__sub_8216ED48(ctx, base);
+}
+
+REX_EXTERN(__imp__sub_82346B98);
+REX_EXTERN(sub_82346B98) {  // OPTIONS > CONTROLS input
+  const uint32_t list = g_built ? REX_LOAD_U32(kMenuPointer) : 0;
+  const auto controls = RowsOf(Screen::kControls);
+  const int r = list ? int(uint16_t(Host(base, list + 62)[0] << 8 | Host(base, list + 62)[1])) : -1;
+  if (r < kControlsFirstRow || r >= kControlsFirstRow + int(controls.size())) {
+    __imp__sub_82346B98(ctx, base);
+    return;
+  }
+  Row& row = *controls[r - kControlsFirstRow];
+  if (GuestBool(ctx, base, __imp__sub_82288750, 0)) {
+    const bool left = GuestBool(ctx, base, __imp__sub_8216ED48, kInputLeft);
+    const bool right = !left && GuestBool(ctx, base, __imp__sub_8216ED48, kInputRight);
+    if (left || right) {
+      rex::CallFrame frame(ctx);
+      frame.ctx.r3.u64 = row.item;
+      frame.ctx.r4.u64 = 1;
+      if (left) {
+        __imp__sub_82292CC8(frame.ctx, base);
+      } else {
+        __imp__sub_82292D68(frame.ctx, base);
+      }
+    }
+  }
+  g_hide_left_right = true;
+  __imp__sub_82346B98(ctx, base);
+  g_hide_left_right = false;
 }

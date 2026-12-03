@@ -439,3 +439,11 @@ Controls row: Saints Reborn never touched that screen. List builders near the Di
 sub_82344AC0 (5 rows), sub_82345E38 (7 rows) - items are passed in registers. Diagnostic run: the row-adder hook logs
 every menu row ("[saintsrow] menu row: from <ret> item <obj> label <text>"); user opens OPTIONS > CONTROLS once.
 Then: find that screen's input handler / cursor / help text like sub_82347BD0 / 0x8370EB28 / sub_82347248.
+R31 (2026-12-03): cursor hidden - confirmed. Menu-row log: OPTIONS > CONTROLS = builder sub_82345E38, 7 rows (Invert Y,
+Invert Rotation, Left Stick Accel/Brake, Vertical / Horizontal Sensitivity, Vibration, Crouch Toggle = item
+0x8282A84C); AUDIO = sub_82344AC0, 5 rows. Controls input sub_82346B98: list navigation for up / down, highlighted row
+from list (0x8370DDC4)+62, left / right via a jump table for rows 2-8 (rows 7-8 have code this version never shows).
+Mouse Sensitivity moved there as row 7: added after Crouch Toggle; on our rows left / right done by us
+(sub_82292CC8 / D68), and while the original handler runs sub_8216ED48 answers "no" for inputs 39 / 40 so its row-7
+code can't act. R32: check the row appears last in Controls, changes the mouse speed, up / down / back still work,
+other Controls rows unaffected, nothing odd in the help text.
