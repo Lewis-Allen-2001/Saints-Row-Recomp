@@ -97,7 +97,7 @@ void SetGameShadows(uint8_t* base, const std::string& name) {
 namespace {
 constexpr const char* kOptionNames[] = {"shadows",    "fps_limit", "mouse_sensitivity", "aim_assist",
                                         "fullscreen", "vsync",     "show_fps",          "aspect_ratio",
-                                        "depth_of_field"};
+                                        "depth_of_field", "resolution_scale"};
 std::filesystem::path OptionsPath() { return rex::filesystem::GetExecutableFolder() / "saintsrow_options.txt"; }
 }  // namespace
 

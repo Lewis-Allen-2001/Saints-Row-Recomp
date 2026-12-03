@@ -519,3 +519,10 @@ a FULL-RES image that is ONE FLAT GREY (0x80) - the depth-bucket mask. It is mad
 alike -> CoC uniform -> whole frame blurred. Saints Reborn notes agree effects read depth through masks (their 4x
 pre-pass 0E93C000), not depth textures (no R32 depth texture is read anywhere). R46 test: render_target_path_d3d12=rov
 (depth test in the shader, exact). Sharp -> RTV-path depth bug for these draws; blurred -> their position / depth.
+R46 result: ROV still blurred (not the RTV depth path). User: it worked in an EARLY ReXGlue build. Early build
+6ad3b69 (no settings file = scale 1, shadow 960): sharp cutscenes AND tree shadows. Current main with
+--resolution_scale=1 --shadow_map_size=960: sharp + tree shadows. So EITHER scale > 1 (Stock run) OR shadow > 960
+(R16) breaks both. Common link: sub_821826B8 gives the shadow map texture (+8, memory +4) the SAME memory as screen
+texture 3 (+76). R47: shadow_own_memory (default on) - the shadow map gets its own block from the game's allocator
+(pool 0x827DD558) in the sub_8265A180 hook at 0x821828E0. Plus OPTIONS > DISPLAY "Resolution (restart)"
+(resolution_scale 1/2/3, saved in saintsrow_options.txt). Test at scale 2 + shadow 1440 + DOF on.

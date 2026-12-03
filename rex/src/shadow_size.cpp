@@ -22,6 +22,8 @@
 #include "generated/default/saintsrow_init.h"
 
 #include <rex/cvar.h>
+#include <rex/hook.h>
+#include <rex/logging.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -51,6 +53,41 @@ inline void Resize(uint64_t lr, uint64_t site, PPCRegister& rw, PPCRegister& rh)
 }  // namespace
 
 REX_EXTERN(__imp__sub_826294F0);
+
+// R47 (2026-12-03): the shadow map's memory of its own. sub_821826B8 makes four screen-sized textures (+100 + 52 i,
+// memory +64 + 4 i) and then the shadow map texture (+8), whose memory pointer (+4) it copies from screen texture 3's
+// (+76): on the Xbox 360 they take turns. In this port, with resolution_scale above 1 OR a shadow map above 960
+// (either one alone), cutscene depth of field blurred the whole frame and trees cast no shadow; with both at the
+// game's values everything was right (R16, R19, R46 tests; the early build). Theory: the SDK's tracking of resolved
+// (scaled) memory goes wrong when the two images share it. The shadow map gets its own block, from the game's own
+// allocator and pool (0x827DD558, as the shared one), before sub_8265A2D0 attaches the memory at +4.
+REXCVAR_DEFINE_BOOL(shadow_own_memory, true, "Saints Row",
+                    "Shadow map in its own memory instead of sharing a screen image's (fixes cutscene blur / tree "
+                    "shadows with resolution_scale > 1 or shadow_map_size > 960)");
+
+namespace {
+constexpr uint32_t kRenderTextures = 0x829D4EEC, kPool = 0x827DD558;
+}  // namespace
+
+void GiveShadowMapOwnMemory(PPCContext& ctx, uint8_t* base) {
+  if (!REXCVAR_GET(shadow_own_memory)) return;
+  static uint32_t own = 0;
+  const uint32_t s = ShadowSize();
+  const uint32_t bytes = (4 * s * s + 0xFFF) & ~0xFFFu;  // D24FS8: 4 bytes per pixel
+  if (own == 0) {
+    rex::CallFrame frame(ctx);  // the game's stack and registers (a guest call needs a real stack pointer)
+    frame.ctx.r3.u64 = kPool;
+    frame.ctx.r4.u64 = bytes;
+    frame.ctx.r5.u64 = 0;
+    __imp__sub_826294F0(frame.ctx, base);
+    own = frame.ctx.r3.u32;
+  }
+  const uint32_t shared = REX_LOAD_U32(kRenderTextures + 4);
+  if (own != 0) REX_STORE_U32(kRenderTextures + 4, own);
+  REXLOG_INFO("[saintsrow] shadow map memory: own block {:08X} ({} bytes) instead of the shared {:08X}", own, bytes,
+              shared);
+}
+
 REX_EXTERN(sub_826294F0) {  // allocate (pool r3, bytes r4); at this site r11 = bytes per pixel, r10 = pixel count
   if (ctx.lr == 0x82182780) {
     const uint64_t s = ShadowSize();
@@ -68,8 +105,10 @@ REX_EXTERN(sub_825CD1F8) {  // create depth surface (width r3, height r4)
 
 REX_EXTERN(__imp__sub_8265A180);
 REX_EXTERN(sub_8265A180) {  // create texture (width r3, height r4)
+  const bool shadow_texture = ctx.lr == 0x821828E0;  // read before the call (the callee changes lr)
   Resize(ctx.lr, 0x821828E0, ctx.r3, ctx.r4);
   __imp__sub_8265A180(ctx, base);
+  if (shadow_texture) GiveShadowMapOwnMemory(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_82646808);

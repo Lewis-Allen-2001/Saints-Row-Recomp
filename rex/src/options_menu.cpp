@@ -130,6 +130,15 @@ std::vector<Row>& Rows() {
                    rex::cvar::SetFlagByName("fullscreen", c == 0 ? "true" : "false");
                    SetWindowFullscreen(c == 0);
                  }});
+    r.push_back({Screen::kDisplay, "Resolution (restart)",
+                 {"1280x720", "2560x1440", "3840x2160"},
+                 [] {  // resolution_scale (GPU plugin setting, read once at start-up)
+                   const int scale = std::atoi(rex::cvar::GetFlagByName("resolution_scale").c_str());
+                   return scale >= 1 && scale <= 3 ? scale - 1 : 0;
+                 },
+                 [](uint8_t*, int c) {  // saved now, used at the next start
+                   rex::cvar::SetFlagByName("resolution_scale", std::to_string(c + 1));
+                 }});
     r.push_back({Screen::kDisplay, "V-Sync",
                  {"Off", "On"},
                  [] { return FlagOn("vsync") ? 1 : 0; },
