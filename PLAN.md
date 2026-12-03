@@ -452,3 +452,8 @@ nothing. Cause (theory): Controls has its own Restore to Defaults row 7 (not add
 after Crouch Toggle made ours row 7 and pushed Restore to 8. Fix: Controls rows now added after the whole builder
 sub_82345E38 returns (ours from row 8, Restore stays 7). Left / right: unproven - diagnostic lines "[saintsrow] controls
 row N (...): input allowed X, chosen Y" and "... left/right -> chosen" show what our handler sees.
+R33 result: row sits under Restore (row 8) - fixed. Left / right still nothing. Log: our handler on row 8, input
+allowed, but our own sub_8216ED48(39/40) never true. The game's row-8 code (case 6 at 0x8234713C) asks 39 then 40
+itself (and would toggle Crouch Toggle's item 0x8282A84C - layout with Crouch at row 8). Fix: while the original
+handler runs on our row, sub_8216ED48 records the real 39 / 40 answer, returns no, and we apply it to our selector
+after. Log "[saintsrow] controls row 8: left/right -> chosen N".

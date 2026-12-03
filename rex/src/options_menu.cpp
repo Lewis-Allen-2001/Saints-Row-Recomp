@@ -339,12 +339,19 @@ REX_EXTERN(sub_82347248) {  // help text for the highlighted row
 // that this version never shows. So on our rows (7+) left / right are done here with the selector's own routines,
 // and while the original handler runs the game's "input pressed" check answers no for left / right
 // (g_hide_left_right), so its row-7 code never sees them.
+// 2026-12-03: asking sub_8216ED48 ourselves before the handler never saw a press on this screen. The game's own row-8
+// code (jump-table case 6, which would toggle Crouch Toggle's item 0x8282A84C - built for a layout with Crouch at
+// row 8) asks left then right at the right moment: while it runs on our row, the real answer is recorded
+// (g_seen_left / g_seen_right), the game gets "no", and the press is applied to our row afterwards.
 namespace {
-thread_local bool g_hide_left_right = false;
+thread_local bool g_hide_left_right = false, g_seen_left = false, g_seen_right = false;
 }  // namespace
 
 REX_EXTERN(sub_8216ED48) {  // input n pressed?
   if (g_hide_left_right && (ctx.r3.u32 == kInputLeft || ctx.r3.u32 == kInputRight)) {
+    const uint32_t input = ctx.r3.u32;
+    __imp__sub_8216ED48(ctx, base);
+    if (ctx.r3.u32 & 0xFF) (input == kInputLeft ? g_seen_left : g_seen_right) = true;
     ctx.r3.u64 = 0;
     return;
   }
@@ -369,36 +376,20 @@ REX_EXTERN(sub_82346B98) {  // OPTIONS > CONTROLS input
     return;
   }
   Row& row = *controls[r - kControlsFirstRow];
-  const bool allowed = GuestBool(ctx, base, __imp__sub_82288750, 0);
-  {
-    static int lines = 0;  // diagnostic (2026-12-03): what our Controls row sees
-    static int last_r = -1;
-    if (r != last_r && lines < 40) {
-      ++lines;
-      REXLOG_INFO("[saintsrow] controls row {} ({}): input allowed {}, chosen {}", r, row.label, allowed,
-                  REX_LOAD_U32(row.item + 788));
-    }
-    last_r = r;
-  }
-  if (allowed) {
-    const bool left = GuestBool(ctx, base, __imp__sub_8216ED48, kInputLeft);
-    const bool right = !left && GuestBool(ctx, base, __imp__sub_8216ED48, kInputRight);
-    if (left || right) {
-      REXLOG_INFO("[saintsrow] controls row {}: {} -> chosen {}", r, left ? "left" : "right",
-                  REX_LOAD_U32(row.item + 788));
-    }
-    if (left || right) {
-      rex::CallFrame frame(ctx);
-      frame.ctx.r3.u64 = row.item;
-      frame.ctx.r4.u64 = 1;
-      if (left) {
-        __imp__sub_82292CC8(frame.ctx, base);
-      } else {
-        __imp__sub_82292D68(frame.ctx, base);
-      }
-    }
-  }
+  g_seen_left = g_seen_right = false;
   g_hide_left_right = true;
   __imp__sub_82346B98(ctx, base);
   g_hide_left_right = false;
+  if ((g_seen_left || g_seen_right) && GuestBool(ctx, base, __imp__sub_82288750, 0)) {
+    rex::CallFrame frame(ctx);
+    frame.ctx.r3.u64 = row.item;
+    frame.ctx.r4.u64 = 1;
+    if (g_seen_left) {
+      __imp__sub_82292CC8(frame.ctx, base);
+    } else {
+      __imp__sub_82292D68(frame.ctx, base);
+    }
+    REXLOG_INFO("[saintsrow] controls row {}: {} -> chosen {}", r, g_seen_left ? "left" : "right",
+                REX_LOAD_U32(row.item + 788));
+  }
 }
