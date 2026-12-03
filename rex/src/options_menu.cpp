@@ -48,9 +48,10 @@ namespace {
 
 constexpr uint32_t kMiniMapItem = 0x8282B16C, kSelectorVtable = 0x82068024, kChoiceColour = 0x82816CF0;
 constexpr uint32_t kDisplayCursor = 0x8370EB28, kMenuPointer = 0x8370DDC4;
-// OPTIONS > CONTROLS: rows 0-6 (Invert Y ... Crouch Toggle) and the game's own Restore to Defaults as row 7 (not added
-// through sub_8228BAB0). Ours go after the whole builder sub_82345E38, from row 8 - the game keeps Restore at 7.
-constexpr int kControlsFirstRow = 8;
+// OPTIONS > CONTROLS: the list's highlighted-row number (+62) counts 2 rows this version never shows: Crouch Toggle
+// (7th on screen) is 8, the game's own Restore to Defaults is 9 (the handler's "row 9" special case), ours (added after
+// the whole builder sub_82345E38) start at 10. Found 2026-12-03: with 8 here our row reacted on Crouch Toggle.
+constexpr int kControlsFirstRow = 10;
 constexpr uint32_t kInputLeft = 39, kInputRight = 40;
 constexpr uint32_t kItemBytes = 1024, kRowBytes = 2048;
 
@@ -354,9 +355,6 @@ thread_local bool g_hide_left_right = false, g_seen_left = false, g_seen_right =
 
 REX_EXTERN(sub_8216ED48) {  // input n pressed?
   if (g_hide_left_right && (ctx.r3.u32 == kInputLeft || ctx.r3.u32 == kInputRight)) {
-    const uint32_t input = ctx.r3.u32;
-    __imp__sub_8216ED48(ctx, base);
-    if (ctx.r3.u32 & 0xFF) (input == kInputLeft ? g_seen_left : g_seen_right) = true;
     ctx.r3.u64 = 0;
     return;
   }
@@ -384,12 +382,15 @@ REX_EXTERN(sub_82346B98) {  // OPTIONS > CONTROLS input
   // "Input allowed" must be read BEFORE the handler: once it has processed a press it answers no (2026-12-03 - the
   // recorded press was dropped). And sub_8216ED48 uses up a press when it reports it - never ask it twice
   // (a diagnostic that did locked up / down on this row).
+  // Row 10+ is past the handler's left / right table (rows 2-8), so the game doesn't ask there: we ask, once each
+  // (a reported press is used up), before the handler; the handler still does up / down / back.
   const bool allowed = GuestBool(ctx, base, __imp__sub_82288750, 0);
-  g_seen_left = g_seen_right = false;
-  g_hide_left_right = true;
+  g_seen_left = allowed && GuestBool(ctx, base, __imp__sub_8216ED48, kInputLeft);
+  g_seen_right = allowed && !g_seen_left && GuestBool(ctx, base, __imp__sub_8216ED48, kInputRight);
+  g_hide_left_right = true;  // just in case: the game never sees left / right on our rows
   __imp__sub_82346B98(ctx, base);
   g_hide_left_right = false;
-  if ((g_seen_left || g_seen_right) && allowed) {
+  if (g_seen_left || g_seen_right) {
     rex::CallFrame frame(ctx);
     frame.ctx.r3.u64 = row.item;
     frame.ctx.r4.u64 = 1;

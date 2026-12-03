@@ -471,3 +471,7 @@ they ARE true when pressed. The lock was the diagnostic: sub_8216ED48 uses up a 
 diagnostic asked twice -> the game's own up / down got "no". Left / right never applied (R34): "input allowed" was
 checked AFTER the handler, which by then answers no. Fix: diagnostic removed; allowed read before the handler,
 recorded press applied after.
+R36 result: the sensitivity changed - but only while hovering Crouch Toggle. Cause: the list's highlighted-row number
+(+62) counts 2 rows this version never shows: Crouch Toggle (7th on screen) = 8, the game's Restore to Defaults = 9
+(the handler's "row 9" case), ours = 10. Fix: kControlsFirstRow = 10. The handler's left / right table covers rows 2-8
+only, so on row 10 the game doesn't ask: we ask 39 / 40 ourselves, once each, before the handler (with "allowed").
