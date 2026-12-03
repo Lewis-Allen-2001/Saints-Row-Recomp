@@ -353,18 +353,6 @@ thread_local bool g_hide_left_right = false, g_seen_left = false, g_seen_right =
 }  // namespace
 
 REX_EXTERN(sub_8216ED48) {  // input n pressed?
-  if (g_hide_left_right) {  // diagnostic (2026-12-03): what the Controls handler asks while on our row
-    static int lines = 0;
-    if (lines < 200) {
-      PPCContext probe = ctx;
-      __imp__sub_8216ED48(probe, base);
-      if ((probe.r3.u32 & 0xFF) || lines < 40) {
-        ++lines;
-        REXLOG_INFO("[saintsrow] controls handler asks input {} from {:08X}: {}", ctx.r3.u32, uint32_t(ctx.lr),
-                    (probe.r3.u32 & 0xFF) != 0);
-      }
-    }
-  }
   if (g_hide_left_right && (ctx.r3.u32 == kInputLeft || ctx.r3.u32 == kInputRight)) {
     const uint32_t input = ctx.r3.u32;
     __imp__sub_8216ED48(ctx, base);
@@ -393,15 +381,15 @@ REX_EXTERN(sub_82346B98) {  // OPTIONS > CONTROLS input
     return;
   }
   Row& row = *controls[r - kControlsFirstRow];
-  {
-    static int calls = 0;
-    if (++calls <= 3 || calls % 300 == 0) REXLOG_INFO("[saintsrow] controls handler on row {} (call {})", r, calls);
-  }
+  // "Input allowed" must be read BEFORE the handler: once it has processed a press it answers no (2026-12-03 - the
+  // recorded press was dropped). And sub_8216ED48 uses up a press when it reports it - never ask it twice
+  // (a diagnostic that did locked up / down on this row).
+  const bool allowed = GuestBool(ctx, base, __imp__sub_82288750, 0);
   g_seen_left = g_seen_right = false;
   g_hide_left_right = true;
   __imp__sub_82346B98(ctx, base);
   g_hide_left_right = false;
-  if ((g_seen_left || g_seen_right) && GuestBool(ctx, base, __imp__sub_82288750, 0)) {
+  if ((g_seen_left || g_seen_right) && allowed) {
     rex::CallFrame frame(ctx);
     frame.ctx.r3.u64 = row.item;
     frame.ctx.r4.u64 = 1;

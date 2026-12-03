@@ -465,3 +465,9 @@ with those defaults - they re-set Display once.
 Left / right: no snoop line at all -> the game's row-8 code didn't ask 39 / 40. Diagnostic: every sub_8216ED48 query
 made while the original Controls handler runs on our row ("controls handler asks input N from <ret>: pressed") and
 handler calls ("controls handler on row N (call K)").
+R35 result: reset fixed; NEW: locked on the row (no up / down). Log: the Controls handler asks input 37 (up) from
+82346BE0, 38 (down) from 82346C2C, and on our row 39 (left) from 82347144 / 40 (right) from 823471A4 (case 6) - and
+they ARE true when pressed. The lock was the diagnostic: sub_8216ED48 uses up a press when it reports it, and the
+diagnostic asked twice -> the game's own up / down got "no". Left / right never applied (R34): "input allowed" was
+checked AFTER the handler, which by then answers no. Fix: diagnostic removed; allowed read before the handler,
+recorded press applied after.
