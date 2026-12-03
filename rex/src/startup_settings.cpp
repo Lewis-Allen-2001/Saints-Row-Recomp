@@ -37,6 +37,9 @@ REXCVAR_DEFINE_STRING(shadows, "high", "Saints Row",
 REXCVAR_DEFINE_BOOL(aim_assist, true, "Saints Row",
                     "Controller aim assist (the game's slow-down and steer-to-target flags); OPTIONS > DISPLAY");
 REXCVAR_DEFINE_BOOL(show_fps, false, "Saints Row", "Small frames-per-second counter in the corner; OPTIONS > DISPLAY");
+REXCVAR_DEFINE_BOOL(depth_of_field, false, "Saints Row",
+                    "Cutscene depth of field (game default on); off while it blurs the whole frame in this port. "
+                    "OPTIONS > DISPLAY");
 
 namespace {
 
@@ -91,7 +94,8 @@ void SetGameShadows(uint8_t* base, const std::string& name) {
 // Read in OnPreSetup and applied as runtime values, so they win over saintsrow.toml.
 namespace {
 constexpr const char* kOptionNames[] = {"shadows",    "fps_limit", "mouse_sensitivity", "aim_assist",
-                                        "fullscreen", "vsync",     "show_fps",          "aspect_ratio"};
+                                        "fullscreen", "vsync",     "show_fps",          "aspect_ratio",
+                                        "depth_of_field"};
 std::filesystem::path OptionsPath() { return rex::filesystem::GetExecutableFolder() / "saintsrow_options.txt"; }
 }  // namespace
 
@@ -159,8 +163,42 @@ void SetGameAimAssist(uint8_t* base, bool on) {
 
 void AspectPerFrame(uint8_t* base);  // aspect_ratio.cpp
 
+// Full-screen effects (2026-12-03). The game's debug commands name them (strings at 0x82044A04..): fb_blur toggles
+// Fb_params_sim.active_fb_effects[FB_FULLSCREEN_BLUR], fb_dof [FB_DOF_BLUR], fb_dof_depth_* the focal depths. Their
+// handler (sub_8217F360 for fb_dof) puts Fb_params_sim at 0x838B4AD8: byte +177 = full-screen blur, +178 = depth of
+// field; the floats around +96..+136 hold the focal depths / radii. Cutscenes switch depth of field on; in this port
+// it blurs the whole frame (R13 screenshots vs Saints Reborn). With depth_of_field off we hold +178 at 0.
+// Every change the game makes is logged (up to 200 lines) with those floats, to see which effect a cutscene uses.
+namespace {
+constexpr uint32_t kFbParams = 0x838B4AD8;
+int g_fb_last_blur = -1, g_fb_last_dof = -1, g_fb_log_lines = 0;
+
+void FullscreenEffects(uint8_t* base) {
+  const int blur = base[kFbParams + 177], dof = base[kFbParams + 178];
+  if ((blur != g_fb_last_blur || dof != g_fb_last_dof) && g_fb_log_lines < 200) {
+    ++g_fb_log_lines;
+    std::string floats;
+    for (uint32_t o = 96; o <= 136; o += 4) {
+      const uint32_t u = ReadBE32(base, kFbParams + o);
+      float f;
+      std::memcpy(&f, &u, 4);
+      floats += " +" + std::to_string(o) + "=" + std::to_string(f);
+    }
+    REXLOG_INFO("[saintsrow] fullscreen effects: blur {} depth_of_field {}{} |{}", blur, dof,
+                (dof && !REXCVAR_GET(depth_of_field)) ? " (held off)" : "", floats);
+  }
+  g_fb_last_blur = blur;
+  g_fb_last_dof = dof;
+  if (dof && !REXCVAR_GET(depth_of_field)) {
+    base[kFbParams + 178] = 0;
+    g_fb_last_dof = 0;
+  }
+}
+}  // namespace
+
 void EnforceGameSettings(uint8_t* base) {  // every frame (frame_rate.cpp)
   AspectPerFrame(base);
+  FullscreenEffects(base);
   if (!REXCVAR_GET(aim_assist) && (base[0x827ACBD5] || base[0x827ACBD6])) {
     base[0x827ACBD5] = 0;
     base[0x827ACBD6] = 0;

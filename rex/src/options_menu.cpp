@@ -38,6 +38,7 @@ REXCVAR_DECLARE(int32_t, fps_limit);     // frame_rate.cpp
 REXCVAR_DECLARE(int32_t, mouse_sensitivity);  // mouse_camera.cpp
 REXCVAR_DECLARE(bool, aim_assist);       // startup_settings.cpp
 REXCVAR_DECLARE(bool, show_fps);         // startup_settings.cpp
+REXCVAR_DECLARE(bool, depth_of_field);   // startup_settings.cpp
 
 void SetGameShadows(uint8_t* base, const std::string& name);  // startup_settings.cpp
 void SaveGameOptions();                                        // startup_settings.cpp: saintsrow_options.txt
@@ -143,6 +144,10 @@ std::vector<Row>& Rows() {
                  [](uint8_t*, int c) {  // applied live by aspect_ratio.cpp (AspectPerFrame)
                    rex::cvar::SetFlagByName("aspect_ratio", kAspectChoices[c].name);
                  }});
+    r.push_back({Screen::kDisplay, "Depth of Field",
+                 {"Off", "On"},
+                 [] { return REXCVAR_GET(depth_of_field) ? 1 : 0; },
+                 [](uint8_t*, int c) { rex::cvar::SetFlagByName("depth_of_field", c == 1 ? "true" : "false"); }});
     r.push_back({Screen::kDisplay, "FPS Counter",
                  {"Off", "On"},
                  [] { return REXCVAR_GET(show_fps) ? 1 : 0; },

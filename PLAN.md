@@ -493,3 +493,10 @@ we keep that object and rewrite +16 when the shape changes, with present_aspect_
 field of view. "Auto" (new default) = the shape of the monitor the game window is on (checked twice a second). 32:9
 added (no buffer change any more). Theory to test: the camera reads +16 every frame (if not, live changes would only
 fix the window shape and field of view until a restart).
+## R41 (2026-12-03): cutscene blur resumed - user: "I believe it's a depth of field issue"
+Game debug strings (image 0x82044A04..): fb_blur / fb_dof toggle Fb_params_sim.active_fb_effects[FB_FULLSCREEN_BLUR /
+FB_DOF_BLUR]; handler sub_8217F360 -> Fb_params_sim = 0x838B4AD8, +177 full-screen blur, +178 depth of field.
+New: cvar depth_of_field (default off, OPTIONS > DISPLAY "Depth of Field", saved) holds +178 at 0 every frame; every
+change of +177 / +178 is logged with the floats +96..+136. Test: first cutscene with Off (sharp = DOF confirmed),
+then On (blur back) - the log lines show what the cutscene sets. If DOF confirmed, the real fix is the depth input the
+DOF pass reads (focal depths vs our depth values) - next step after this.
