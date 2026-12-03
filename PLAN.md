@@ -508,3 +508,5 @@ R42 result: CONFIRMED depth of field - sharp with Off, blurred with On. Off is t
 R43: RenderDoc capture of a blurred cutscene frame (DOF On); tools/renderdoc_dump.py (run in RenderDoc's Python
 shell) writes renderdoc_dump\dump.txt (every pass, its targets / inputs, min-max of depth-like inputs) + PNGs of the
 last 40 passes' inputs and outputs, next to the saved capture.
+R43 result: the F12 capture held only the presenter's copy to the screen (1 draw) - the window presents more often
+than the game draws. Added F9 (renderdoc_capture.cpp): RenderDoc in-app API Start/EndFrameCapture over 3 game frames.
