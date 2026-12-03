@@ -488,3 +488,8 @@ Window shape: SDK patch 0006 present_aspect_x / _y in d3d12 command_processor (w
 R38: test 21:9 and 4:3 (restart after choosing): frame shape, black bars, field of view, HUD, menus, shadows.
 R39: 21:9 crashed ~3 s after start (null read of guest 0xA8) with the frame widened to 1680. Now the frame stays
 1280 x 720; only the camera aspect (+16) and field of view change, and the window stretches it (HUD is stretched too).
+R40: Aspect ratio live + Auto. sub_8263D8D8 stores (width/height)/aspect at +16 of the view object from sub_8263D818;
+we keep that object and rewrite +16 when the shape changes, with present_aspect_x/_y (cvars, read every frame) and the
+field of view. "Auto" (new default) = the shape of the monitor the game window is on (checked twice a second). 32:9
+added (no buffer change any more). Theory to test: the camera reads +16 every frame (if not, live changes would only
+fix the window shape and field of view until a restart).

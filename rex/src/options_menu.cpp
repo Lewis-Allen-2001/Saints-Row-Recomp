@@ -133,10 +133,14 @@ std::vector<Row>& Rows() {
                  {"Off", "On"},
                  [] { return FlagOn("vsync") ? 1 : 0; },
                  [](uint8_t*, int c) { rex::cvar::SetFlagByName("vsync", c == 1 ? "true" : "false"); }});
-    r.push_back({Screen::kDisplay, "Aspect Ratio (restart)",
-                 {"4:3", "5:4", "3:2", "16:10", "16:9", "21:9"},
+    r.push_back({Screen::kDisplay, "Aspect Ratio",
+                 [] {
+                   std::vector<std::string> names;
+                   for (int i = 0; i < kAspectChoiceCount; ++i) names.push_back(kAspectChoices[i].name);
+                   return names;
+                 }(),
                  [] { return AspectChoiceIndex(REXCVAR_GET(aspect_ratio)); },
-                 [](uint8_t*, int c) {  // saved now, in effect at the next start (frame buffers are made once)
+                 [](uint8_t*, int c) {  // applied live by aspect_ratio.cpp (AspectPerFrame)
                    rex::cvar::SetFlagByName("aspect_ratio", kAspectChoices[c].name);
                  }});
     r.push_back({Screen::kDisplay, "FPS Counter",

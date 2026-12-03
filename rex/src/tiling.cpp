@@ -24,7 +24,6 @@ REX_EXTERN(sub_82183008) {
   constexpr uint32_t kConfigs = 0x827D6D38, kCount = 9, kSize = 156;
   uint32_t x2 = REX_LOAD_U32(kConfigs + 28);
   const uint32_t y2 = REX_LOAD_U32(kConfigs + 32);
-  // Another aspect ratio (aspect_ratio.cpp): the frame is narrower / wider than 1280.
   for (uint32_t i = 0; i < kCount; i++) {
     const uint32_t e = kConfigs + i * kSize;
     // Configs that are already 1x with one tile keep their own rectangle (2026-12-02): overwriting them with the

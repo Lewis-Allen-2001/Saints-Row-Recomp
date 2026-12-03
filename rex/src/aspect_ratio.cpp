@@ -1,42 +1,71 @@
-// aspect_ratio.cpp - picture shapes other than 16:9 (2026-12-03; OPTIONS > DISPLAY "Aspect Ratio (restart)").
+// aspect_ratio.cpp - picture shapes other than 16:9, changed live (OPTIONS > DISPLAY "Aspect Ratio").
 //
 // Facts from Saints Reborn by Whompay (Apache 2.0, see THIRD_PARTY_NOTICES.md); our own implementation.
 //  - The render set-up sub_82184260 hard-codes a 1280 x 720 frame and passes {+0 width, +4 height, +16 aspect
-//    (float)} to sub_8263D8D8, which sizes the frame buffers. We change only the aspect: widening the frame crashed
-//    (see the hook), so the 1280 x 720 frame is stretched to the chosen shape by the window.
+//    (float)} to sub_8263D8D8. That stores the pixel shape (width / height) / aspect at +16 of the render view
+//    object that sub_8263D818 returns (seen in the generated code, 2026-12-03).
 //  - sub_8210A860 returns (f1) the field of view: it widens the camera's 4:3 one (0x827D9778 +188) for 16:9 as
 //    2 atan(tan(fov / 2) * 4/3); for another shape the factor is ratio * 3/4. Not when the game uses its 4:3 field of
 //    view as it is (byte 0x8370D991). The game's own degree / radian constants are used.
 //  - The game's widescreen flag (byte 0x8370D672, set once from the video mode) is held at 0 below 16:10, as on a
 //    4:3 TV.
-//  - The window shows the frame at that shape: SDK patch 0006 present_aspect_x / _y.
-// The shape in effect is the one chosen when the game started (frame buffers are made once).
+// The frame keeps its 1280 x 720 size: widening it (R39, 1680 for 21:9) crashed ~3 s in with a null read (theory:
+// buffers the game sizes for 1280 wide). The window stretches the frame to the chosen shape (SDK patch 0006,
+// present_aspect_x / _y, read at every frame), so the HUD is stretched with it.
+// Live (R40): every frame the chosen shape is worked out ("Auto" = the shape of the monitor the game window is on)
+// and, when it changes, written to the view object (+16), the window's shape and the field of view.
 
 #include "generated/default/saintsrow_init.h"
 
 #include <rex/cvar.h>
+#include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/platform/env.h>
 
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <numeric>
 #include <string>
 
-REXCVAR_DEFINE_STRING(aspect_ratio, "16:9", "Saints Row",
-                      "Picture shape: 4:3, 5:4, 3:2, 16:10, 16:9 (the game's) or 21:9; applies at the next start");
+// Win32 calls declared by hand: <windows.h> clashes with names in the SDK / generated headers.
+extern "C" {
+struct SrAspPoint { long x, y; };
+struct SrAspRect { long left, top, right, bottom; };
+struct SrAspMonitorInfo { unsigned long cbSize; SrAspRect rcMonitor, rcWork; unsigned long dwFlags; };
+__declspec(dllimport) void* __stdcall GetForegroundWindow();
+__declspec(dllimport) unsigned long __stdcall GetWindowThreadProcessId(void*, unsigned long*);
+__declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
+__declspec(dllimport) void* __stdcall MonitorFromWindow(void*, unsigned long);
+__declspec(dllimport) void* __stdcall MonitorFromPoint(SrAspPoint, unsigned long);
+__declspec(dllimport) int __stdcall GetMonitorInfoW(void*, SrAspMonitorInfo*);
+}
+
+REXCVAR_DEFINE_STRING(aspect_ratio, "Auto", "Saints Row",
+                      "Picture shape: Auto (the monitor's), 4:3, 5:4, 3:2, 16:10, 16:9 (the game's), 21:9 or 32:9");
 
 struct AspectChoice {
   const char* name;
-  int x, y;
+  int x, y;  // 0, 0 = Auto
 };
-extern const AspectChoice kAspectChoices[] = {{"4:3", 4, 3},     {"5:4", 5, 4},   {"3:2", 3, 2},
-                                              {"16:10", 16, 10}, {"16:9", 16, 9}, {"21:9", 21, 9}};
-extern const int kAspectChoiceCount = 6, kAspectDefault = 4;
+extern const AspectChoice kAspectChoices[] = {{"Auto", 0, 0},    {"4:3", 4, 3},   {"5:4", 5, 4},
+                                              {"3:2", 3, 2},     {"16:10", 16, 10}, {"16:9", 16, 9},
+                                              {"21:9", 21, 9},   {"32:9", 32, 9}};
+extern const int kAspectChoiceCount = 8, kAspectDefault = 0;
 
 namespace {
 
-int g_running = kAspectDefault;  // the shape in effect this session
+constexpr float k169 = 16.0f / 9.0f;
+constexpr uint32_t kWideFlag = 0x8370D672;
+
+// Shape in effect (x : y); 16:9 = the game's own.
+int g_x = 16, g_y = 9;
+uint32_t g_view = 0;           // render view object (+16 pixel shape), from sub_8263D8D8
+float g_frame_ratio = k169;    // the frame's width / height (1280 / 720)
+int g_applied_x = 0, g_applied_y = 0;
+int g_wide_original = -1;      // the game's widescreen flag before we held it at 0
+int g_monitor_x = 16, g_monitor_y = 9;
+int g_monitor_poll = 0;
 
 float LoadF(uint8_t* base, uint32_t a) {
   const uint32_t u = REX_LOAD_U32(a);
@@ -44,63 +73,132 @@ float LoadF(uint8_t* base, uint32_t a) {
   std::memcpy(&f, &u, 4);
   return f;
 }
+void StoreF(uint8_t* base, uint32_t a, float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  REX_STORE_U32(a, u);
+}
 
-float Ratio() { return float(kAspectChoices[g_running].x) / float(kAspectChoices[g_running].y); }
+float Ratio() { return float(g_x) / float(g_y); }
+bool Is169() { return std::fabs(Ratio() - k169) < 0.01f; }
 
-}  // namespace
+// Monitor the game window is on (the main monitor until the window has focus); reduced to x : y.
+void ReadMonitor(bool use_window) {
+  void* monitor = nullptr;
+  if (use_window) {
+    void* w = GetForegroundWindow();
+    unsigned long pid = 0;
+    if (w && GetWindowThreadProcessId(w, &pid) && pid == GetCurrentProcessId())
+      monitor = MonitorFromWindow(w, 2 /* MONITOR_DEFAULTTONEAREST */);
+    if (!monitor) return;  // keep the last one
+  } else {
+    monitor = MonitorFromPoint({0, 0}, 1 /* MONITOR_DEFAULTTOPRIMARY */);
+  }
+  SrAspMonitorInfo info{};
+  info.cbSize = sizeof(info);
+  if (!monitor || !GetMonitorInfoW(monitor, &info)) return;
+  const int w = int(info.rcMonitor.right - info.rcMonitor.left), h = int(info.rcMonitor.bottom - info.rcMonitor.top);
+  if (w <= 0 || h <= 0) return;
+  const int g = std::gcd(w, h);
+  if (w / g != g_monitor_x || h / g != g_monitor_y)
+    REXLOG_INFO("[saintsrow] aspect ratio: monitor {}x{} ({}:{})", w, h, w / g, h / g);
+  g_monitor_x = w / g;
+  g_monitor_y = h / g;
+}
 
-int AspectChoiceIndex(const std::string& name) {
+int ChoiceIndexOf(const std::string& name) {
   for (int i = 0; i < kAspectChoiceCount; ++i)
     if (name == kAspectChoices[i].name) return i;
   return kAspectDefault;
 }
 
-// Width the chosen shape would have at 720 lines; 0 = the game's own 16:9. Only used to say a shape is chosen:
-// the frame itself stays 1280 wide (see sub_8263D8D8 below).
-int AspectFrameWidth() {
-  if (g_running == kAspectDefault) return 0;
-  return int(std::lround(720.0 * Ratio() / 16.0)) * 16;
-}
-
-// OnPreSetup, after saintsrow_options.txt: fix the shape for this session and tell the window (the GPU plugin's
-// settings aren't registered yet: REX_ environment variables).
-void CaptureAspectAtStartup() {
-  g_running = AspectChoiceIndex(REXCVAR_GET(aspect_ratio));
-  if (g_running != kAspectDefault) {
-    rex::platform::env::set("REX_PRESENT_ASPECT_X", std::to_string(kAspectChoices[g_running].x));
-    rex::platform::env::set("REX_PRESENT_ASPECT_Y", std::to_string(kAspectChoices[g_running].y));
+// The chosen shape -> g_x : g_y.
+void Resolve() {
+  const AspectChoice& c = kAspectChoices[ChoiceIndexOf(REXCVAR_GET(aspect_ratio))];
+  if (c.x > 0) {
+    g_x = c.x;
+    g_y = c.y;
+  } else {
+    g_x = g_monitor_x;
+    g_y = g_monitor_y;
   }
-  REXLOG_INFO("[saintsrow] aspect ratio: {} (frame width {})", kAspectChoices[g_running].name,
-              AspectFrameWidth() ? AspectFrameWidth() : 1280);
 }
 
-// Every frame: widescreen flag off below 16:10.
+// Window shape (SDK patch 0006): 0 = the video mode's 16:9.
+void ApplyWindowShape(bool startup) {
+  const std::string x = Is169() ? "0" : std::to_string(g_x), y = Is169() ? "0" : std::to_string(g_y);
+  if (startup) {  // the GPU plugin's settings aren't registered yet: REX_ environment variables
+    rex::platform::env::set("REX_PRESENT_ASPECT_X", x);
+    rex::platform::env::set("REX_PRESENT_ASPECT_Y", y);
+  } else {
+    rex::cvar::SetFlagByName("present_aspect_x", x);
+    rex::cvar::SetFlagByName("present_aspect_y", y);
+  }
+}
+
+}  // namespace
+
+int AspectChoiceIndex(const std::string& name) { return ChoiceIndexOf(name); }
+
+// OnPreSetup, after saintsrow_options.txt.
+void CaptureAspectAtStartup() {
+  ReadMonitor(false);
+  Resolve();
+  ApplyWindowShape(true);
+  g_applied_x = g_x;
+  g_applied_y = g_y;
+  REXLOG_INFO("[saintsrow] aspect ratio: {} -> {}:{}", REXCVAR_GET(aspect_ratio), g_x, g_y);
+}
+
+// Every frame (game thread): follow the chosen shape / the monitor, and hold the widescreen flag.
 void AspectPerFrame(uint8_t* base) {
-  if (g_running != kAspectDefault && Ratio() < 1.5f && base[0x8370D672] != 0) base[0x8370D672] = 0;
+  if (++g_monitor_poll >= 30) {  // twice a second at 60 fps
+    g_monitor_poll = 0;
+    ReadMonitor(true);
+  }
+  Resolve();
+  if (g_x != g_applied_x || g_y != g_applied_y) {
+    g_applied_x = g_x;
+    g_applied_y = g_y;
+    ApplyWindowShape(false);
+    if (g_view) StoreF(base, g_view + 16, g_frame_ratio / Ratio());
+    REXLOG_INFO("[saintsrow] aspect ratio: now {}:{} (view {:08X} pixel shape {:.3f})", g_x, g_y, g_view,
+                g_view ? LoadF(base, g_view + 16) : 0.0f);
+  }
+  const bool narrow = Ratio() < 1.5f;
+  if (narrow) {
+    if (g_wide_original < 0) g_wide_original = base[kWideFlag];
+    if (base[kWideFlag] != 0) base[kWideFlag] = 0;
+  } else if (g_wide_original >= 0) {
+    base[kWideFlag] = uint8_t(g_wide_original);
+    g_wide_original = -1;
+  }
 }
 
+REX_EXTERN(__imp__sub_8263D818);
 REX_EXTERN(__imp__sub_8263D8D8);
-REX_EXTERN(sub_8263D8D8) {  // size the frame buffers: r3 -> {+0 width, +4 height, +16 aspect}
-  const int width = AspectFrameWidth();
+REX_EXTERN(sub_8263D8D8) {  // frame set-up: r3 -> {+0 width, +4 height, +16 aspect}
   const uint32_t s = ctx.r3.u32;
-  if (width > 0 && s != 0 && REX_LOAD_U32(s + 4) == 720) {
-    const float ratio = Ratio();
-    uint32_t bits;
-    std::memcpy(&bits, &ratio, 4);
-    // The frame keeps its 1280 x 720 size: widening it (R39, 1680 for 21:9) crashed ~3 s in with a null read
-    // (theory: buffers the game sizes for 1280 wide). Only the shape the camera uses changes; the window stretches
-    // the frame to the chosen shape (SDK patch 0006).
-    REXLOG_INFO("[saintsrow] aspect ratio: frame stays {}x720, camera aspect {:.3f} (was {:.3f})", REX_LOAD_U32(s),
-                ratio, LoadF(base, s + 16));
-    REX_STORE_U32(s + 16, bits);
+  const bool ours = s != 0 && REX_LOAD_U32(s + 4) == 720;
+  if (ours) {
+    g_frame_ratio = float(REX_LOAD_U32(s)) / 720.0f;
+    StoreF(base, s + 16, Ratio());
   }
   __imp__sub_8263D8D8(ctx, base);
+  if (!ours) return;
+  {
+    rex::CallFrame frame(ctx);  // the view object it filled (same thread, same call as the game's)
+    __imp__sub_8263D818(frame.ctx, base);
+    g_view = frame.ctx.r3.u32;
+  }
+  REXLOG_INFO("[saintsrow] aspect ratio: frame {}x720 stays, view {:08X} pixel shape {:.3f} ({}:{})",
+              REX_LOAD_U32(s), g_view, g_view ? LoadF(base, g_view + 16) : 0.0f, g_x, g_y);
 }
 
 REX_EXTERN(__imp__sub_8210A860);
 REX_EXTERN(sub_8210A860) {  // field of view (f1)
   __imp__sub_8210A860(ctx, base);
-  if (AspectFrameWidth() == 0 || base[0x8370D991] != 0) return;
+  if (Is169() || base[0x8370D991] != 0) return;
   const float fov = LoadF(base, 0x827D9778 + 188);
   const double to_rad = double(LoadF(base, 0x8208973C)) * double(LoadF(base, 0x8202073C));
   const double from_rad = double(LoadF(base, 0x8203B42C)) * double(LoadF(base, 0x820896B8));
