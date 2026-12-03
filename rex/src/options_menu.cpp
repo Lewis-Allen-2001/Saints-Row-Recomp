@@ -48,8 +48,9 @@ namespace {
 
 constexpr uint32_t kMiniMapItem = 0x8282B16C, kSelectorVtable = 0x82068024, kChoiceColour = 0x82816CF0;
 constexpr uint32_t kDisplayCursor = 0x8370EB28, kMenuPointer = 0x8370DDC4;
-constexpr uint32_t kCrouchToggleItem = 0x8282A84C;  // last row of OPTIONS > CONTROLS (row 6)
-constexpr int kControlsFirstRow = 7;
+// OPTIONS > CONTROLS: rows 0-6 (Invert Y ... Crouch Toggle) and the game's own Restore to Defaults as row 7 (not added
+// through sub_8228BAB0). Ours go after the whole builder sub_82345E38, from row 8 - the game keeps Restore at 7.
+constexpr int kControlsFirstRow = 8;
 constexpr uint32_t kInputLeft = 39, kInputRight = 40;
 constexpr uint32_t kItemBytes = 1024, kRowBytes = 2048;
 
@@ -217,6 +218,8 @@ void OptionsMenuPoll(uint8_t* base) {
 }
 
 REX_EXTERN(__imp__sub_8228BAB0);
+void AddRows(PPCContext& ctx, uint8_t* base, Screen screen);
+
 REX_EXTERN(sub_8228BAB0) {  // add a row to the current list menu
   const uint32_t item = ctx.r4.u32;
   {
@@ -239,19 +242,15 @@ REX_EXTERN(sub_8228BAB0) {  // add a row to the current list menu
     }
   }
   __imp__sub_8228BAB0(ctx, base);
-  Screen screen;
-  if (item == kMiniMapItem) {
-    screen = Screen::kDisplay;
-  } else if (item == kCrouchToggleItem) {
-    screen = Screen::kControls;
-  } else {
-    return;
-  }
+  if (item != kMiniMapItem) return;
   std::lock_guard<std::recursive_mutex> lock(g_mutex);
   if (!EnsureMemory(base)) return;
-  if (screen == Screen::kDisplay) {
-    REX_STORE_U32(kDisplayCursor, 0);  // the screen's cursor isn't reset by the game: start on row 0
-  }
+  REX_STORE_U32(kDisplayCursor, 0);  // the screen's cursor isn't reset by the game: start on row 0
+  AddRows(ctx, base, Screen::kDisplay);
+}
+
+// Add our rows for a screen to the list being built (the row adder, as the game calls it).
+void AddRows(PPCContext& ctx, uint8_t* base, Screen screen) {
   for (Row* rp : RowsOf(screen)) {
     Row& row = *rp;
     BuildItem(base, row);
@@ -352,6 +351,14 @@ REX_EXTERN(sub_8216ED48) {  // input n pressed?
   __imp__sub_8216ED48(ctx, base);
 }
 
+REX_EXTERN(__imp__sub_82345E38);
+REX_EXTERN(sub_82345E38) {  // OPTIONS > CONTROLS list builder
+  __imp__sub_82345E38(ctx, base);
+  std::lock_guard<std::recursive_mutex> lock(g_mutex);
+  if (!EnsureMemory(base)) return;
+  AddRows(ctx, base, Screen::kControls);
+}
+
 REX_EXTERN(__imp__sub_82346B98);
 REX_EXTERN(sub_82346B98) {  // OPTIONS > CONTROLS input
   const uint32_t list = g_built ? REX_LOAD_U32(kMenuPointer) : 0;
@@ -362,9 +369,24 @@ REX_EXTERN(sub_82346B98) {  // OPTIONS > CONTROLS input
     return;
   }
   Row& row = *controls[r - kControlsFirstRow];
-  if (GuestBool(ctx, base, __imp__sub_82288750, 0)) {
+  const bool allowed = GuestBool(ctx, base, __imp__sub_82288750, 0);
+  {
+    static int lines = 0;  // diagnostic (2026-12-03): what our Controls row sees
+    static int last_r = -1;
+    if (r != last_r && lines < 40) {
+      ++lines;
+      REXLOG_INFO("[saintsrow] controls row {} ({}): input allowed {}, chosen {}", r, row.label, allowed,
+                  REX_LOAD_U32(row.item + 788));
+    }
+    last_r = r;
+  }
+  if (allowed) {
     const bool left = GuestBool(ctx, base, __imp__sub_8216ED48, kInputLeft);
     const bool right = !left && GuestBool(ctx, base, __imp__sub_8216ED48, kInputRight);
+    if (left || right) {
+      REXLOG_INFO("[saintsrow] controls row {}: {} -> chosen {}", r, left ? "left" : "right",
+                  REX_LOAD_U32(row.item + 788));
+    }
     if (left || right) {
       rex::CallFrame frame(ctx);
       frame.ctx.r3.u64 = row.item;

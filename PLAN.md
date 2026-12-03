@@ -447,3 +447,8 @@ Mouse Sensitivity moved there as row 7: added after Crouch Toggle; on our rows l
 (sub_82292CC8 / D68), and while the original handler runs sub_8216ED48 answers "no" for inputs 39 / 40 so its row-7
 code can't act. R32: check the row appears last in Controls, changes the mouse speed, up / down / back still work,
 other Controls rows unaffected, nothing odd in the help text.
+R32 result: row shows in Controls, but the game treats it as Restore to Defaults (help text) and left / right do
+nothing. Cause (theory): Controls has its own Restore to Defaults row 7 (not added through sub_8228BAB0); adding ours
+after Crouch Toggle made ours row 7 and pushed Restore to 8. Fix: Controls rows now added after the whole builder
+sub_82345E38 returns (ours from row 8, Restore stays 7). Left / right: unproven - diagnostic lines "[saintsrow] controls
+row N (...): input allowed X, chosen Y" and "... left/right -> chosen" show what our handler sees.
