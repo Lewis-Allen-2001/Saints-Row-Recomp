@@ -534,3 +534,9 @@ shadow_own_memory). The scale-2 half (Stock run, 960) may be a separate cause - 
 R48 result: FIXED - sharp cutscenes with normal depth of field and tree shadows, at resolution_scale 2 + shadow 1440.
 Cause: R11's enlarged pool request (bigger shadow map) failed -> shadow map + screen image 4 had address 0. (The R19
 -Stock blur at 960 is unexplained but no longer reproduces.) Depth of Field option default back to On.
+R49 (user chose the live switch over auto-restart): SDK patch 0007 - D3D12CommandProcessor::ApplyResolutionScaleChange,
+called at the end of IssueSwap (no submission open): when resolution_scale differs from the texture cache's scale it
+awaits the GPU, rebuilds render target cache -> texture cache -> pipeline cache (as SetupContext) and reloads the
+shader storage (root / title id saved in InitializeShaderStorage). BeginSubmission already resets all bindings.
+Expected: a short pause and a frame or two of wrong picture (resolved images and the EDRAM start empty). Menu row
+"Resolution" (no restart).
