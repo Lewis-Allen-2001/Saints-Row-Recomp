@@ -510,3 +510,6 @@ shell) writes renderdoc_dump\dump.txt (every pass, its targets / inputs, min-max
 last 40 passes' inputs and outputs, next to the saved capture.
 R43 result: the F12 capture held only the presenter's copy to the screen (1 draw) - the window presents more often
 than the game draws. Added F9 (renderdoc_capture.cpp): RenderDoc in-app API Start/EndFrameCapture over 3 game frames.
+R44: F9 capture works (5084 steps, 3 frames). No depth-format (R32_FLOAT) texture is read anywhere -> the game does
+not sample a resolved depth buffer; depth of field probably reads depth packed in a colour image. Late passes read
+2560x1440 RGBA8 images 54025 / 54040 / 54041 (ps6769, ps6733, ps7431). tools/renderdoc_dump2.py saves them with alpha.
