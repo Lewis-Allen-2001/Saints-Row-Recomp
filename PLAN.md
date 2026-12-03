@@ -553,3 +553,8 @@ CHECK_GLOBAL_LOCK used one global mutex (mfmsr locked/unlocked it each time) in 
 system (sub_826370B0). rex_setup.ps1 rewrites saintsrow_pch.h (before the build; again after it if codegen ran);
 REX_GUEST_GLOBAL_LOCK=1 = old behaviour (A/B). One full recompile. Measure: fps log lines in the same crowd / downtown
 route vs before (frames over 20 ms).
+R51 result: user "felt smoother"; header change confirmed in the build. No A/B run, numbers similar to earlier routes
+(~3 % of frames > 20 ms in busy stretches) - kept. Still 3 x ~2005 ms frames per session (fixed moments).
+R52: wait_spin.cpp (Saints Reborn's measured spin-then-block): WaitForSingleObject sub_827174E8 hooked; poll for
+wait_spin_kick_us (100) at 0x821894DC, wait_spin_join_us (100) at 0x82637174, wait_spin_worker_us (0) at 0x82636958
+before blocking. A/B: -GameArgs '--wait_spin_kick_us=0','--wait_spin_join_us=0'. Log: "wait spin ... won / blocked".

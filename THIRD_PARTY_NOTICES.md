@@ -27,3 +27,6 @@ Ideas and game addresses from Saints Reborn are used in this project (see SAINTS
   choice list) and the present_aspect_x / _y idea are from Saints Reborn by Whompay (Apache 2.0); our implementation.
 - rex_setup.ps1 (Set-PerThreadGuestLocks): per-thread guest interrupt locks instead of one process-wide mutex, with
   the REX_GUEST_GLOBAL_LOCK=1 fallback, follow Saints Reborn's SDK change by Whompay (Apache 2.0); our implementation.
+- rex/src/wait_spin.cpp: spin-then-block at the frame kick (0x821894DC), job join (0x82637174) and worker idle
+  (0x82636958) waits, and the measured gains behind the defaults, from Saints Reborn by Whompay (Apache 2.0); our
+  implementation (in our build the wait wrapper is sub_827174E8).
