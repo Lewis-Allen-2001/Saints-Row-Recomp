@@ -540,3 +540,7 @@ awaits the GPU, rebuilds render target cache -> texture cache -> pipeline cache 
 shader storage (root / title id saved in InitializeShaderStorage). BeginSubmission already resets all bindings.
 Expected: a short pause and a frame or two of wrong picture (resolved images and the EDRAM start empty). Menu row
 "Resolution" (no restart).
+R49 result: live 2x <-> 1x works both ways; ANY live switch TO 3x hung the GPU (DEVICE_HUNG ~3-5 s later; 6.4 s of
+first-time 3x pipeline builds before it). Starting at 3x works. R50: patch 0007 also releases completed work's
+resources (CheckSubmissionFence) and the destroyed caches' deferred deletions before building the new caches.
+1080p not offered: the SDK's scale is a whole number per axis (1280 x 1.5 = 1920 isn't possible). Labels 720p / 1440p / 4K.

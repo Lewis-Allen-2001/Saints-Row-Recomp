@@ -131,7 +131,7 @@ std::vector<Row>& Rows() {
                    SetWindowFullscreen(c == 0);
                  }});
     r.push_back({Screen::kDisplay, "Resolution",
-                 {"1280x720", "2560x1440", "3840x2160"},
+                 {"720p", "1440p", "4K"},
                  [] {  // resolution_scale (GPU plugin setting)
                    const int scale = std::atoi(rex::cvar::GetFlagByName("resolution_scale").c_str());
                    return scale >= 1 && scale <= 3 ? scale - 1 : 0;
