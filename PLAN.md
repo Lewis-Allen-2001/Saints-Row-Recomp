@@ -457,3 +457,11 @@ allowed, but our own sub_8216ED48(39/40) never true. The game's row-8 code (case
 itself (and would toggle Crouch Toggle's item 0x8282A84C - layout with Crouch at row 8). Fix: while the original
 handler runs on our row, sub_8216ED48 records the real 39 / 40 answer, returns no, and we apply it to our selector
 after. Log "[saintsrow] controls row 8: left/right -> chosen N".
+R34 result: left / right still nothing; NEW BUG: entering CONTROLS reset the Display rows. Log 17:36:15: right after the
+Controls builder, OptionsMenuPoll "applied" all 6 Display rows at choice 0 (Shadows Off, 30 fps, ...) - their items had
+never been filled (Display not opened yet), memory 0 -> read as a choice. Fix: Row::shown, set by BuildItem; unshown
+rows skipped. (Happened only now because Display used to be opened first.) User's saintsrow_options.txt was saved
+with those defaults - they re-set Display once.
+Left / right: no snoop line at all -> the game's row-8 code didn't ask 39 / 40. Diagnostic: every sub_8216ED48 query
+made while the original Controls handler runs on our row ("controls handler asks input N from <ret>: pressed") and
+handler calls ("controls handler on row N (call K)").

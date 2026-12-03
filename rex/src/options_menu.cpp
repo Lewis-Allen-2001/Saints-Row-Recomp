@@ -67,6 +67,7 @@ struct Row {
   uint32_t item = 0, label_text = 0;
   std::vector<uint32_t> choice_text;
   int applied = -1;
+  bool shown = false;  // its selector has been filled (BuildItem) - before that its memory means nothing
 };
 
 constexpr int kFpsValues[] = {30, 60, 90, 120, 144, 0};
@@ -188,6 +189,7 @@ void BuildItem(uint8_t* base, Row& row) {
   REX_STORE_U32(row.item + 788, uint32_t(chosen));
   Host(base, row.item + 792)[0] = 1;
   row.applied = chosen;
+  row.shown = true;
 }
 
 void SaveSettings() { SaveGameOptions(); }
@@ -207,6 +209,9 @@ void OptionsMenuPoll(uint8_t* base) {
   if (!g_built) return;
   bool changed = false;
   for (Row& row : Rows()) {
+    // 2026-12-03 bug: entering CONTROLS before DISPLAY "applied" the Display rows' empty memory (choice 0: Shadows
+    // Off, 30 fps ...). Rows whose screen hasn't been opened yet are skipped.
+    if (!row.shown) continue;
     const int chosen = int(REX_LOAD_U32(row.item + 788));
     if (chosen == row.applied || chosen < 0 || chosen >= int(row.choices.size())) continue;
     row.apply(base, chosen);
@@ -348,6 +353,18 @@ thread_local bool g_hide_left_right = false, g_seen_left = false, g_seen_right =
 }  // namespace
 
 REX_EXTERN(sub_8216ED48) {  // input n pressed?
+  if (g_hide_left_right) {  // diagnostic (2026-12-03): what the Controls handler asks while on our row
+    static int lines = 0;
+    if (lines < 200) {
+      PPCContext probe = ctx;
+      __imp__sub_8216ED48(probe, base);
+      if ((probe.r3.u32 & 0xFF) || lines < 40) {
+        ++lines;
+        REXLOG_INFO("[saintsrow] controls handler asks input {} from {:08X}: {}", ctx.r3.u32, uint32_t(ctx.lr),
+                    (probe.r3.u32 & 0xFF) != 0);
+      }
+    }
+  }
   if (g_hide_left_right && (ctx.r3.u32 == kInputLeft || ctx.r3.u32 == kInputRight)) {
     const uint32_t input = ctx.r3.u32;
     __imp__sub_8216ED48(ctx, base);
@@ -376,6 +393,10 @@ REX_EXTERN(sub_82346B98) {  // OPTIONS > CONTROLS input
     return;
   }
   Row& row = *controls[r - kControlsFirstRow];
+  {
+    static int calls = 0;
+    if (++calls <= 3 || calls % 300 == 0) REXLOG_INFO("[saintsrow] controls handler on row {} (call {})", r, calls);
+  }
   g_seen_left = g_seen_right = false;
   g_hide_left_right = true;
   __imp__sub_82346B98(ctx, base);
