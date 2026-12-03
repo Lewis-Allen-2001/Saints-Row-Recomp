@@ -486,3 +486,5 @@ the single-pass rect (x2 1280 -> that width). FOV: after sub_8210A860, f1 = atan
 Window shape: SDK patch 0006 present_aspect_x / _y in d3d12 command_processor (was always the video mode, pinned
 1280x720) - set through REX_PRESENT_ASPECT_X/Y env vars at start-up. EDRAM: 21:9 is the widest (9.7 MB one pass).
 R38: test 21:9 and 4:3 (restart after choosing): frame shape, black bars, field of view, HUD, menus, shadows.
+R39: 21:9 crashed ~3 s after start (null read of guest 0xA8) with the frame widened to 1680. Now the frame stays
+1280 x 720; only the camera aspect (+16) and field of view change, and the window stretches it (HUD is stretched too).

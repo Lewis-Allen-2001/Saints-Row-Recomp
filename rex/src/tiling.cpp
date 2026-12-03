@@ -11,7 +11,6 @@
 
 #include <cstdint>
 
-int AspectFrameWidth();  // aspect_ratio.cpp
 
 REXCVAR_DEFINE_BOOL(single_pass_rendering, true, "Saints Row",
                     "Draw each frame in one pass without MSAA strips (predicated tiling off)");
@@ -26,7 +25,6 @@ REX_EXTERN(sub_82183008) {
   uint32_t x2 = REX_LOAD_U32(kConfigs + 28);
   const uint32_t y2 = REX_LOAD_U32(kConfigs + 32);
   // Another aspect ratio (aspect_ratio.cpp): the frame is narrower / wider than 1280.
-  if (const int aspect_width = AspectFrameWidth(); aspect_width > 0 && x2 == 1280) x2 = uint32_t(aspect_width);
   for (uint32_t i = 0; i < kCount; i++) {
     const uint32_t e = kConfigs + i * kSize;
     // Configs that are already 1x with one tile keep their own rectangle (2026-12-02): overwriting them with the
