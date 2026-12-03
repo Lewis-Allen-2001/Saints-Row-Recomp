@@ -130,13 +130,13 @@ std::vector<Row>& Rows() {
                    rex::cvar::SetFlagByName("fullscreen", c == 0 ? "true" : "false");
                    SetWindowFullscreen(c == 0);
                  }});
-    r.push_back({Screen::kDisplay, "Resolution",
+    r.push_back({Screen::kDisplay, "Resolution (Requires Restart)",
                  {"720p", "1440p", "4K"},
                  [] {  // resolution_scale (GPU plugin setting)
                    const int scale = std::atoi(rex::cvar::GetFlagByName("resolution_scale").c_str());
                    return scale >= 1 && scale <= 3 ? scale - 1 : 0;
                  },
-                 [](uint8_t*, int c) {  // applied live after the next frame (SDK patch 0007) and saved
+                 [](uint8_t*, int c) {  // saved now, used at the next start (live switching hung the GPU, R49-R50)
                    rex::cvar::SetFlagByName("resolution_scale", std::to_string(c + 1));
                  }});
     r.push_back({Screen::kDisplay, "V-Sync",

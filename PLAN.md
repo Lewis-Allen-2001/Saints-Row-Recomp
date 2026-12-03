@@ -544,3 +544,5 @@ R49 result: live 2x <-> 1x works both ways; ANY live switch TO 3x hung the GPU (
 first-time 3x pipeline builds before it). Starting at 3x works. R50: patch 0007 also releases completed work's
 resources (CheckSubmissionFence) and the destroyed caches' deferred deletions before building the new caches.
 1080p not offered: the SDK's scale is a whole number per axis (1280 x 1.5 = 1920 isn't possible). Labels 720p / 1440p / 4K.
+R50 result: 4K reached live, but 4K -> 720p hung the GPU ~3 s later and 720p -> 1440p showed corruption. User:
+revert to restart. Patch 0007 removed; row "Resolution (Requires Restart)" (720p / 1440p / 4K), saved for next start.
