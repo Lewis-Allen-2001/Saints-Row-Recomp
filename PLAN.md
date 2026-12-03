@@ -475,3 +475,5 @@ R36 result: the sensitivity changed - but only while hovering Crouch Toggle. Cau
 (+62) counts 2 rows this version never shows: Crouch Toggle (7th on screen) = 8, the game's Restore to Defaults = 9
 (the handler's "row 9" case), ours = 10. Fix: kControlsFirstRow = 10. The handler's left / right table covers rows 2-8
 only, so on row 10 the game doesn't ask: we ask 39 / 40 ourselves, once each, before the handler (with "allowed").
+R37 result (17:47): Mouse Sensitivity in OPTIONS > CONTROLS works on its own row, Crouch Toggle unaffected - DONE.
+Remaining from the user's list: aspect ratio (game hooks: frame size, FOV, widescreen flag, presenter; restart).
