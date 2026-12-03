@@ -13,6 +13,8 @@
 // differing from what the PC-side rendering expects. The log line "[saintsrow] startup game settings" shows the
 // game's own values and what was written. -1 = leave the game's value.
 
+#include "generated/default/saintsrow_init.h"
+
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
@@ -195,6 +197,20 @@ void FullscreenEffects(uint8_t* base) {
   }
 }
 }  // namespace
+
+// R42: the cutscene camera sub_8210AE80 sets the focal depths (+104..+124) and +178 = 1 EVERY frame, before the
+// frame is drawn - clearing it at the end of the frame (R41) was too late. Cleared right after it runs instead.
+REX_EXTERN(__imp__sub_8210AE80);
+REX_EXTERN(sub_8210AE80) {
+  __imp__sub_8210AE80(ctx, base);
+  static int logged = 0;
+  if (base[kFbParams + 178] && logged < 5) {
+    ++logged;
+    REXLOG_INFO("[saintsrow] cutscene camera set depth of field ({})",
+                REXCVAR_GET(depth_of_field) ? "kept on" : "switched off");
+  }
+  if (!REXCVAR_GET(depth_of_field)) base[kFbParams + 178] = 0;
+}
 
 void EnforceGameSettings(uint8_t* base) {  // every frame (frame_rate.cpp)
   AspectPerFrame(base);
