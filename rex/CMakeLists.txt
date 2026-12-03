@@ -20,6 +20,7 @@ set(SAINTSROW_SOURCES
     src/frame_rate.cpp
     src/shadow_lock_fix.cpp
     src/options_menu.cpp
+    src/aspect_ratio.cpp
 )
 
 if(WIN32)

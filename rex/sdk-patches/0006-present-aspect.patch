@@ -1,0 +1,28 @@
+diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
+index e8b8c47..7b37f25 100644
+--- a/src/graphics/d3d12/command_processor.cpp
++++ b/src/graphics/d3d12/command_processor.cpp
+@@ -47,6 +47,10 @@ REXCVAR_DEFINE_BOOL(d3d12_submit_on_primary_buffer_end, true, "GPU/D3D12",
+                     "Submit command list when PM4 primary buffer ends")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
++REXCVAR_DEFINE_INT32(present_aspect_x, 0, "GPU/D3D12",
++                     "Saints Row port: aspect ratio the frame is shown at, X (0 = the video mode's)");
++REXCVAR_DEFINE_INT32(present_aspect_y, 0, "GPU/D3D12",
++                     "Saints Row port: aspect ratio the frame is shown at, Y (0 = the video mode's)");
+ REXCVAR_DEFINE_BOOL(rtv_clamp_7e3, true, "GPU/D3D12",
+                     "Saints Row port: clamp 7e3 render target output to the Xbox 360 range on the RTV path");
+ 
+@@ -1987,6 +1991,12 @@ void D3D12CommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontbu
+   kernel::xboxkrnl::VdQueryVideoMode(&video_mode);
+   uint32_t display_width = std::max(uint32_t(1), uint32_t(video_mode.display_width));
+   uint32_t display_height = std::max(uint32_t(1), uint32_t(video_mode.display_height));
++  // Saints Row port: the shape the window shows the frame at, when the game draws another aspect ratio than its
++  // video mode (present_aspect_x / _y; 0 = the video mode's).
++  if (REXCVAR_GET(present_aspect_x) > 0 && REXCVAR_GET(present_aspect_y) > 0) {
++    display_width = uint32_t(REXCVAR_GET(present_aspect_x));
++    display_height = uint32_t(REXCVAR_GET(present_aspect_y));
++  }
+ 
+   presenter->RefreshGuestOutput(
+       guest_output_width, guest_output_height, display_width, display_height,

@@ -19,6 +19,7 @@
 void ApplyStartupGameSettings(uint8_t* base);  // startup_settings.cpp
 void LoadGameOptions();                         // startup_settings.cpp: saintsrow_options.txt
 float CurrentFps();                             // frame_rate.cpp
+void CaptureAspectAtStartup();                  // aspect_ratio.cpp
 REXCVAR_DECLARE(bool, show_fps);                // startup_settings.cpp
 
 // FPS counter (OPTIONS > DISPLAY "FPS Counter" / show_fps): a small box in the top-left corner, drawn with the SDK's
@@ -60,6 +61,7 @@ class SaintsrowApp : public rex::ReXApp {
   void OnPreSetup(rex::RuntimeConfig& config) override {
     if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
     LoadGameOptions();  // in-game menu choices (after saintsrow.toml, so they win)
+    CaptureAspectAtStartup();  // the picture shape for this session (after the options file)
     SetupKeyboardMouse();
     // Black squares on character edges. Run R5: the exact (slow) render target path, --render_target_path_d3d12=rov,
     // removes them completely. R6: clamping the 7e3 HDR output on the fast path (rex/sdk-patches/0002, kept - it is
@@ -107,7 +109,7 @@ class SaintsrowApp : public rex::ReXApp {
                              "depth_float24_round", "resolution_scale", "draw_resolution_scale_x",
                              "draw_resolution_scale_y", "shadow_map_size", "video_mode_width", "video_mode_height",
                              "fullscreen", "mnk_mode", "mnk_mouse", "single_pass_rendering", "null_textures_white",
-                             "rtv_clamp_7e3", "game_tiling_scenario", "shadows", "fps_unlock", "fps_limit", "havok_step_fix",
+                             "rtv_clamp_7e3", "game_tiling_scenario", "shadows", "aspect_ratio", "present_aspect_x", "present_aspect_y", "fps_unlock", "fps_limit", "havok_step_fix",
                              "shadow_lock_fix", "vsync"}) {
       line += std::string(" ") + name + "=" + rex::cvar::GetFlagByName(name);
     }

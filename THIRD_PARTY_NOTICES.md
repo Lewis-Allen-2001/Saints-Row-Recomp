@@ -22,3 +22,6 @@ Ideas and game addresses from Saints Reborn are used in this project (see SAINTS
   Reborn's options_menu.cpp by Whompay (Apache 2.0); our implementation.
 - rex/src/startup_settings.cpp: aim assist flags 0x827ACBD5 / 0x827ACBD6, and the set of OPTIONS > DISPLAY rows
   (mouse sensitivity steps, display mode, V-Sync, FPS counter), follow Saints Reborn by Whompay (Apache 2.0).
+- rex/src/aspect_ratio.cpp and SDK patch 0006: the aspect ratio facts (frame struct of sub_8263D8D8, field of view
+  sub_8210A860 / camera +188 / byte 0x8370D991 and the game's angle constants, widescreen flag 0x8370D672, the
+  choice list) and the present_aspect_x / _y idea are from Saints Reborn by Whompay (Apache 2.0); our implementation.

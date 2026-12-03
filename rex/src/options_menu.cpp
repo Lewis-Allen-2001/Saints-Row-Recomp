@@ -43,6 +43,14 @@ void SetGameShadows(uint8_t* base, const std::string& name);  // startup_setting
 void SaveGameOptions();                                        // startup_settings.cpp: saintsrow_options.txt
 void SetGameAimAssist(uint8_t* base, bool on);                 // startup_settings.cpp
 void SetWindowFullscreen(bool fullscreen);                     // saintsrow_app.h (runs on the window's thread)
+struct AspectChoice {
+  const char* name;
+  int x, y;
+};
+extern const AspectChoice kAspectChoices[];              // aspect_ratio.cpp
+extern const int kAspectChoiceCount;                     // aspect_ratio.cpp
+int AspectChoiceIndex(const std::string& name);          // aspect_ratio.cpp
+REXCVAR_DECLARE(std::string, aspect_ratio);              // aspect_ratio.cpp
 
 namespace {
 
@@ -125,6 +133,12 @@ std::vector<Row>& Rows() {
                  {"Off", "On"},
                  [] { return FlagOn("vsync") ? 1 : 0; },
                  [](uint8_t*, int c) { rex::cvar::SetFlagByName("vsync", c == 1 ? "true" : "false"); }});
+    r.push_back({Screen::kDisplay, "Aspect Ratio (restart)",
+                 {"4:3", "5:4", "3:2", "16:10", "16:9", "21:9"},
+                 [] { return AspectChoiceIndex(REXCVAR_GET(aspect_ratio)); },
+                 [](uint8_t*, int c) {  // saved now, in effect at the next start (frame buffers are made once)
+                   rex::cvar::SetFlagByName("aspect_ratio", kAspectChoices[c].name);
+                 }});
     r.push_back({Screen::kDisplay, "FPS Counter",
                  {"Off", "On"},
                  [] { return REXCVAR_GET(show_fps) ? 1 : 0; },

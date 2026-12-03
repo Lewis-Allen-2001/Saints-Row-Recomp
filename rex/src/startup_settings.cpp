@@ -91,7 +91,7 @@ void SetGameShadows(uint8_t* base, const std::string& name) {
 // Read in OnPreSetup and applied as runtime values, so they win over saintsrow.toml.
 namespace {
 constexpr const char* kOptionNames[] = {"shadows",    "fps_limit", "mouse_sensitivity", "aim_assist",
-                                        "fullscreen", "vsync",     "show_fps"};
+                                        "fullscreen", "vsync",     "show_fps",          "aspect_ratio"};
 std::filesystem::path OptionsPath() { return rex::filesystem::GetExecutableFolder() / "saintsrow_options.txt"; }
 }  // namespace
 
@@ -157,7 +157,10 @@ void SetGameAimAssist(uint8_t* base, bool on) {
   base[0x827ACBD6] = on ? 1 : 0;
 }
 
+void AspectPerFrame(uint8_t* base);  // aspect_ratio.cpp
+
 void EnforceGameSettings(uint8_t* base) {  // every frame (frame_rate.cpp)
+  AspectPerFrame(base);
   if (!REXCVAR_GET(aim_assist) && (base[0x827ACBD5] || base[0x827ACBD6])) {
     base[0x827ACBD5] = 0;
     base[0x827ACBD6] = 0;

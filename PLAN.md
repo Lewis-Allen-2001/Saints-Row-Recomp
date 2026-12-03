@@ -477,3 +477,12 @@ R36 result: the sensitivity changed - but only while hovering Crouch Toggle. Cau
 only, so on row 10 the game doesn't ask: we ask 39 / 40 ourselves, once each, before the handler (with "allowed").
 R37 result (17:47): Mouse Sensitivity in OPTIONS > CONTROLS works on its own row, Crouch Toggle unaffected - DONE.
 Remaining from the user's list: aspect ratio (game hooks: frame size, FOV, widescreen flag, presenter; restart).
+## Aspect ratio (2026-12-03 17:48)
+rex/src/aspect_ratio.cpp: aspect_ratio = 4:3 / 5:4 / 3:2 / 16:10 / 16:9 (default) / 21:9, row "Aspect Ratio (restart)"
+in OPTIONS > DISPLAY, saved in saintsrow_options.txt, captured at OnPreSetup for the session. Frame: sub_8263D8D8
+{+0 w, +4 h, +16 aspect} -> width round(720 * ratio / 16) * 16 (4:3 960, 21:9 1680) and the aspect; tiling.cpp widens
+the single-pass rect (x2 1280 -> that width). FOV: after sub_8210A860, f1 = atan(tan(fov*to_rad) * ratio*3/4)*from_rad
+(camera 0x827D9778 +188; not when byte 0x8370D991 set). Widescreen flag 0x8370D672 = 0 below 16:10 (every frame).
+Window shape: SDK patch 0006 present_aspect_x / _y in d3d12 command_processor (was always the video mode, pinned
+1280x720) - set through REX_PRESENT_ASPECT_X/Y env vars at start-up. EDRAM: 21:9 is the widest (9.7 MB one pass).
+R38: test 21:9 and 4:3 (restart after choosing): frame shape, black bars, field of view, HUD, menus, shadows.
