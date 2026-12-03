@@ -8,7 +8,7 @@ import os
 import renderdoc as rd
 
 OUT_DIR = r"D:\SaintsRowRecomp\captures\renderdoc_dump2"
-MAX_SAVES = 16
+MAX_SAVES = 30
 
 
 def flatten(actions, out):
@@ -39,52 +39,78 @@ def read_ids(st):
     return ids
 
 
+def out_ids(st):
+    ids = []
+    try:
+        for x in st.GetOutputTargets():
+            r = getattr(x, "resource", getattr(x, "resourceId", rd.ResourceId.Null()))
+            if r != rd.ResourceId.Null():
+                ids.append(r)
+    except Exception:
+        pass
+    return ids
+
+
 def run(controller):
     os.makedirs(OUT_DIR, exist_ok=True)
+    log = open(os.path.join(OUT_DIR, "dump2.txt"), "w")
+
+    def say(line):
+        log.write(line + "\n")
+        log.flush()
+
     texs = {t.resourceId: t for t in controller.GetTextures()}
+
+    def desc(r):
+        t = texs.get(r)
+        return "%s %dx%d %s" % (str(r).split("::")[-1], t.width, t.height, t.format.Name()) if t else str(r)
+
     actions = []
     flatten(controller.GetRootActions(), actions)
-    draws = [a for a in actions if a.flags & rd.ActionFlags.Drawcall]
-    lines = ["capture %s, draws %d" % (pyrenderdoc.GetCaptureFilename(), len(draws))]
+    # Full-screen effect passes: non-indexed draws of a few vertices (a quad / triangle covering the screen).
+    passes = [a for a in actions if (a.flags & rd.ActionFlags.Drawcall) and not (a.flags & rd.ActionFlags.Indexed)
+              and a.numIndices <= 6]
+    say("capture %s, actions %d, effect passes %d" % (pyrenderdoc.GetCaptureFilename(), len(actions), len(passes)))
     saved = 0
     done = set()
-    # Full-screen (>= 1280 wide), uncompressed images that draws read = render results fed back into later passes
-    # (where depth of field gets its picture and its depth).
-    for a in draws:
-        if saved >= MAX_SAVES:
-            break
+    for a in passes:
         controller.SetFrameEvent(a.eventId, True)
         st = controller.GetPipelineState()
-        for r in read_ids(st):
-            t = texs.get(r)
-            if t is None or t.width < 1280 or t.height < 700 or t.format.Name().startswith("BC") \
-                    or "D32" in t.format.Name() or t.height > 2000 or r in done:
+        try:
+            ps = str(st.GetShader(rd.ShaderStage.Pixel)).split("::")[-1]
+        except Exception:
+            ps = "?"
+        reads = [r for r in read_ids(st) if r in texs]
+        outs = out_ids(st)
+        say("EID %d ps %s verts %d | RT %s | READ %s" % (a.eventId, ps, a.numIndices,
+                                                         ", ".join(desc(r) for r in outs),
+                                                         ", ".join(desc(r) for r in reads)))
+        for r in reads:
+            t = texs[r]
+            if saved >= MAX_SAVES or r in done or t.width < 320 or t.format.Name().startswith("BC") \
+                    or "D32" in t.format.Name():
                 continue
             done.add(r)
             try:
                 mn, mx = controller.GetMinMax(r, rd.Subresource(0, 0, 0), rd.CompType.UNorm)
-                mm = "min %s max %s" % ([round(v, 4) for v in mn.floatValue], [round(v, 4) for v in mx.floatValue])
+                say("   %s min %s max %s" % (desc(r), [round(v, 4) for v in mn.floatValue],
+                                            [round(v, 4) for v in mx.floatValue]))
             except Exception as e:
-                mm = "minmax error %s" % e
-            try:
-                ps = st.GetShader(rd.ShaderStage.Pixel)
-            except Exception:
-                ps = "?"
-            name = "eid%06d_%s.png" % (a.eventId, str(r).split("::")[-1])
-            lines.append("%s | eid %d ps %s | %s %dx%d %s | %s" % (name, a.eventId, ps, r, t.width, t.height,
-                                                                 t.format.Name(), mm))
+                say("   minmax error %s" % e)
             s = rd.TextureSave()
             s.resourceId = r
             s.destType = rd.FileType.PNG
             s.alpha = rd.AlphaMapping.Preserve
             s.typeCast = rd.CompType.UNorm
+            name = "eid%06d_%s.png" % (a.eventId, str(r).split("::")[-1])
             try:
                 controller.SaveTexture(s, os.path.join(OUT_DIR, name))
                 saved += 1
+                say("   saved " + name)
             except Exception as e:
-                lines.append("save error %s %s" % (name, e))
-    with open(os.path.join(OUT_DIR, "dump2.txt"), "w") as f:
-        f.write("\n".join(lines))
+                say("   save error %s %s" % (name, e))
+    say("done")
+    log.close()
     print("renderdoc_dump2: done, %d pictures -> %s" % (saved, OUT_DIR))
 
 
