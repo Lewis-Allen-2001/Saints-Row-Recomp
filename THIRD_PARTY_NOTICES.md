@@ -25,3 +25,5 @@ Ideas and game addresses from Saints Reborn are used in this project (see SAINTS
 - rex/src/aspect_ratio.cpp and SDK patch 0006: the aspect ratio facts (frame struct of sub_8263D8D8, field of view
   sub_8210A860 / camera +188 / byte 0x8370D991 and the game's angle constants, widescreen flag 0x8370D672, the
   choice list) and the present_aspect_x / _y idea are from Saints Reborn by Whompay (Apache 2.0); our implementation.
+- rex_setup.ps1 (Set-PerThreadGuestLocks): per-thread guest interrupt locks instead of one process-wide mutex, with
+  the REX_GUEST_GLOBAL_LOCK=1 fallback, follow Saints Reborn's SDK change by Whompay (Apache 2.0); our implementation.

@@ -145,6 +145,55 @@ if (-not (Test-Path (Join-Path $Proj "CMakePresets.json"))) {
     Pop-Location
 } else { Say "3/5 Project .\rex already exists - skipped" }
 
+# Per-thread guest interrupt locks (R51; idea: Saints Reborn by Whompay, Apache 2.0 - see THIRD_PARTY_NOTICES.md).
+# The generated header's REX_ENTER/LEAVE_GLOBAL_LOCK took ONE process-wide mutex whenever recompiled code turns
+# "interrupts off", and REX_CHECK_GLOBAL_LOCK (every mfmsr) locked and unlocked it too - 112 game functions, the job
+# system among them, contending across all game threads. On the Xbox 360 "interrupts off" only keeps the current
+# hardware thread from being preempted; the regions wrap lwarx/stwcx. updates, which are real compare-and-swaps here.
+# So only a per-thread depth is kept. Environment variable REX_GUEST_GLOBAL_LOCK=1 brings the shared mutex back.
+# Codegen rewrites the header when it runs, so this is applied before the build and checked again after it.
+function Set-PerThreadGuestLocks {
+    $pch = Join-Path $Proj "generated\default\saintsrow_pch.h"
+    if (-not (Test-Path $pch)) { return $false }
+    $text = [IO.File]::ReadAllText($pch)
+    if ($text.Contains("ppc_guest_lock_depth_")) { return $false }
+    $start = $text.IndexOf("inline std::atomic<i32>& ppc_global_lock_count_()")
+    if ($start -lt 0) { Write-Host "Guest lock change: header pattern not found - skipped" -ForegroundColor Yellow; return $false }
+    $unlock = $text.IndexOf("global_critical_region::mutex().unlock();", $start)
+    $end = if ($unlock -ge 0) { $text.IndexOf("} while (0)", $unlock) } else { -1 }
+    if ($end -lt 0) { Write-Host "Guest lock change: header pattern not found - skipped" -ForegroundColor Yellow; return $false }
+    $end += "} while (0)".Length
+    $new = @"
+// Saints Row port (rex_setup.ps1): per-thread guest interrupt locks - see the comment there.
+#include <cstdlib>
+inline i32& ppc_guest_lock_depth_() {
+  thread_local i32 depth = 0;
+  return depth;
+}
+inline const bool ppc_guest_global_lock_ = [] {
+  const char* v = std::getenv("REX_GUEST_GLOBAL_LOCK");
+  return v != nullptr && v[0] == '1';
+}();
+
+#define REX_CHECK_GLOBAL_LOCK() (u64(ppc_guest_lock_depth_() ? 0 : 0x8000))
+
+#define REX_ENTER_GLOBAL_LOCK()                                                     \
+  do {                                                                              \
+    if (ppc_guest_global_lock_) rex::thread::global_critical_region::mutex().lock(); \
+    ++ppc_guest_lock_depth_();                                                      \
+  } while (0)
+
+#define REX_LEAVE_GLOBAL_LOCK()                                                       \
+  do {                                                                                \
+    --ppc_guest_lock_depth_();                                                        \
+    if (ppc_guest_global_lock_) rex::thread::global_critical_region::mutex().unlock(); \
+  } while (0)
+"@
+    [IO.File]::WriteAllText($pch, $text.Substring(0, $start) + $new + $text.Substring($end))
+    Write-Host "Guest interrupt locks: per thread (generated header updated - every game source recompiles once)"
+    return $true
+}
+
 # ---- 4. codegen + build ----
 Say "4/5 Recompiling and building (the first time compiles ~34,000 functions: 15-60 minutes)"
 Push-Location $Proj
@@ -152,12 +201,17 @@ Push-Location $Proj
 # configures, and codegen writes that file during the build. So after the first codegen, configure again.
 $sourcesList = Join-Path $Proj "generated\default\sources.cmake"
 $hadSources = Test-Path $sourcesList
+Set-PerThreadGuestLocks | Out-Null
 Must "cmake" @("--preset", "win-amd64-release")
 & cmake --build --preset win-amd64-release 2>&1 | Tee-Object -FilePath (Join-Path $Kit "rex_build_log.txt")
 $buildCode = $LASTEXITCODE
 if (-not $hadSources -and (Test-Path $sourcesList)) {
     Write-Host "Codegen ran for the first time - configuring again to add the recompiled code, then building."
     Must "cmake" @("--preset", "win-amd64-release")
+    & cmake --build --preset win-amd64-release 2>&1 | Tee-Object -FilePath (Join-Path $Kit "rex_build_log.txt")
+    $buildCode = $LASTEXITCODE
+}
+if ($buildCode -eq 0 -and (Set-PerThreadGuestLocks)) {    # codegen ran during the build and rewrote the header
     & cmake --build --preset win-amd64-release 2>&1 | Tee-Object -FilePath (Join-Path $Kit "rex_build_log.txt")
     $buildCode = $LASTEXITCODE
 }

@@ -546,3 +546,10 @@ resources (CheckSubmissionFence) and the destroyed caches' deferred deletions be
 1080p not offered: the SDK's scale is a whole number per axis (1280 x 1.5 = 1920 isn't possible). Labels 720p / 1440p / 4K.
 R50 result: 4K reached live, but 4K -> 720p hung the GPU ~3 s later and 720p -> 1440p showed corruption. User:
 revert to restart. Patch 0007 removed; row "Resolution (Requires Restart)" (720p / 1440p / 4K), saved for next start.
+## Frame-rate dips, round 2 (2026-12-03 21:45, user: polish before friends test)
+Known: CPU-bound (R26). Saints Reborn's runtime CPU items: per-thread guest interrupt locks, native memcpy/memset,
+packfile RAM cache, real occlusion queries. R51: per-thread guest locks - the generated header's REX_ENTER/LEAVE/
+CHECK_GLOBAL_LOCK used one global mutex (mfmsr locked/unlocked it each time) in 112 game functions incl. the job
+system (sub_826370B0). rex_setup.ps1 rewrites saintsrow_pch.h (before the build; again after it if codegen ran);
+REX_GUEST_GLOBAL_LOCK=1 = old behaviour (A/B). One full recompile. Measure: fps log lines in the same crowd / downtown
+route vs before (frames over 20 ms).
