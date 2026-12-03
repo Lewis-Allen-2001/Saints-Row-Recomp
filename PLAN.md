@@ -513,3 +513,9 @@ than the game draws. Added F9 (renderdoc_capture.cpp): RenderDoc in-app API Star
 R44: F9 capture works (5084 steps, 3 frames). No depth-format (R32_FLOAT) texture is read anywhere -> the game does
 not sample a resolved depth buffer; depth of field probably reads depth packed in a colour image. Late passes read
 2560x1440 RGBA8 images 54025 / 54040 / 54041 (ps6769, ps6733, ps7431). tools/renderdoc_dump2.py saves them with alpha.
+R45 (F9 capture, renderdoc_dump2): depth of field chain - CoC pass (ps6769/6780) reads the scene, a bright image and
+a FULL-RES image that is ONE FLAT GREY (0x80) - the depth-bucket mask. It is made by ~25 one-vertex full-screen draws
+(ps4774) with the scene depth bound + depth test, then resolved. Uniform result = the depth test treats every pixel
+alike -> CoC uniform -> whole frame blurred. Saints Reborn notes agree effects read depth through masks (their 4x
+pre-pass 0E93C000), not depth textures (no R32 depth texture is read anywhere). R46 test: render_target_path_d3d12=rov
+(depth test in the shader, exact). Sharp -> RTV-path depth bug for these draws; blurred -> their position / depth.
