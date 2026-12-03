@@ -531,3 +531,6 @@ pool returned 0 for BOTH: the R11 enlargement (8.3 MB at 1440) exceeds the pool,
 AND the shadow map) has had NO memory whenever shadow_map_size > 960. That explains the 1440 half. R48: shadow map
 block from the SDK's physical system heap (4 KB aligned); the pool request is no longer enlarged (with
 shadow_own_memory). The scale-2 half (Stock run, 960) may be a separate cause - check after this.
+R48 result: FIXED - sharp cutscenes with normal depth of field and tree shadows, at resolution_scale 2 + shadow 1440.
+Cause: R11's enlarged pool request (bigger shadow map) failed -> shadow map + screen image 4 had address 0. (The R19
+-Stock blur at 960 is unexplained but no longer reproduces.) Depth of Field option default back to On.

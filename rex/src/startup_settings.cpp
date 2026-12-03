@@ -39,9 +39,9 @@ REXCVAR_DEFINE_STRING(shadows, "high", "Saints Row",
 REXCVAR_DEFINE_BOOL(aim_assist, true, "Saints Row",
                     "Controller aim assist (the game's slow-down and steer-to-target flags); OPTIONS > DISPLAY");
 REXCVAR_DEFINE_BOOL(show_fps, false, "Saints Row", "Small frames-per-second counter in the corner; OPTIONS > DISPLAY");
-REXCVAR_DEFINE_BOOL(depth_of_field, false, "Saints Row",
-                    "Cutscene depth of field (game default on); off while it blurs the whole frame in this port. "
-                    "OPTIONS > DISPLAY");
+REXCVAR_DEFINE_BOOL(depth_of_field, true, "Saints Row",
+                    "Cutscene depth of field (the game's; works since R48 - its masks shared the shadow map's "
+                    "missing memory). OPTIONS > DISPLAY");
 
 namespace {
 
