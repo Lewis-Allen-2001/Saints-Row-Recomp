@@ -22,7 +22,7 @@
 //   left click = RT, Q = B, E = Y (exit), middle click or V = right stick click.
 // On foot / in a vehicle: hold Q = weapon wheel (B), pointed with the mouse; 1-7 pick a weapon slot directly
 //   (1 melee / fists, 2 pistol, 3 SMG, 4 shotgun, 5 rifle, 6 launcher, 7 thrown).
-// Not ported: the mouse wheel zooming the map, the taxi / subway map controls.
+// Pause map and the maps opened in a vehicle (taxi, subway: Context::kMap): WASD / mouse move, the mouse wheel zooms.
 
 #include "generated/default/saintsrow_init.h"
 
@@ -229,6 +229,14 @@ int g_last_rx = 0, g_last_ry = 0;
 double g_radial_x = 0, g_radial_y = 0;   // pointer, in mouse counts, within kRadialRadius
 bool g_radial_was_held = false;
 double g_vx = 0, g_vy = 0;               // smoothed mouse speed for the map
+// Mouse wheel (R60; from the window's OnMouseWheel): the map zooms with the right stick (up = in). A notch is a
+// moment, the controller is sampled, so the stick stays pushed for 90 ms.
+std::atomic<int> g_wheel{0};
+std::atomic<int64_t> g_wheel_until_ms{0};
+int64_t SteadyMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
 std::chrono::steady_clock::time_point g_last_poll = std::chrono::steady_clock::now();
 
 void MouseForMenus(Context c, Pad& k, int& rx, int& ry) {
@@ -273,6 +281,7 @@ void MouseForMenus(Context c, Pad& k, int& rx, int& ry) {
     };
     if (!k.lx) k.lx = to_stick(g_vx);
     if (!k.ly) k.ly = to_stick(-g_vy);
+    if (SteadyMs() < g_wheel_until_ms.load()) ry = g_wheel.load() * 32767;
   } else {
     g_vx = g_vy = 0;
   }
@@ -351,6 +360,12 @@ REX_EXTERN(sub_827166D0) {  // XInputGetState(user r3, XINPUT_STATE* r4) -> resu
 }
 
 bool KbmRadialActive() { return g_radial_kbm.load(); }
+
+void KbmAddMouseWheel(int delta) {
+  if (!delta) return;
+  g_wheel.store(delta > 0 ? 1 : -1);
+  g_wheel_until_ms.store(SteadyMs() + 90);
+}
 bool KbmMouseTaken() { return g_radial_held.load() || g_map_mouse.load(); }
 
 // ---- Weapon wheel opened with Q (R58; facts from Saints Reborn). The wheel is a screen: open sub_8229DA78,

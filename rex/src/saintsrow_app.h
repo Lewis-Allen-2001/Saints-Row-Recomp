@@ -44,6 +44,7 @@ class FpsCounterDialog : public rex::ui::ImGuiDialog {
 };
 
 bool KbmRebornLayout();  // kbm_layout.cpp
+void KbmAddMouseWheel(int delta);  // kbm_layout.cpp
 
 class SaintsrowApp : public rex::ReXApp {
  public:
@@ -94,6 +95,9 @@ class SaintsrowApp : public rex::ReXApp {
       if (window()) window()->SetCursorVisibility(rex::ui::Window::CursorVisibility::kHidden);
     });
   }
+
+  // Mouse wheel: zooms the pause / taxi / subway map (kbm_layout.cpp). GetAsyncKeyState can't see the wheel.
+  void OnMouseWheel(rex::ui::MouseEvent& e) override { KbmAddMouseWheel(e.scroll_y()); }
 
   // "Display Mode" row: the window may only be switched on its own thread.
   static void SetFullscreen(bool fullscreen) {

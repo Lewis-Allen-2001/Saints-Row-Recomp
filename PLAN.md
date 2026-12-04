@@ -605,3 +605,6 @@ R58 result: 1-7, Tab map, Q wheel with mouse all work. Bug: in a vehicle the map
 a waypoint (vehicle keys: W = A). R59: Context::kMap = in a vehicle + a game screen up (0x839E0DF8 / 0x839E0FB0 /
 0x82FFE434 / 0x82FFE43C) + gameplay camera idle > 200 ms (mouse_camera.cpp CameraIdleMs) - Saints Reborn's
 map_screen test; pause-menu controls (W / S stick, mouse pans, click = A, Esc / Tab = B).
+R59 result: map while driving fixed. R60 (user: wheel zoom + taxi / subway maps, then button prompts): mouse wheel via
+the app's OnMouseWheel (WindowInputListener) -> kbm_layout KbmAddMouseWheel: right stick +-32767 for 90 ms in the
+pause map / kMap (up = zoom in). Taxi / subway maps open while in the vehicle -> already Context::kMap (R59).
