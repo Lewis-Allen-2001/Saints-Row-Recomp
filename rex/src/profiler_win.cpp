@@ -31,6 +31,7 @@ struct SrProfFn {
 #define NOMINMAX
 #include <windows.h>
 #include <tlhelp32.h>
+#include <dbghelp.h>
 
 namespace {
 using Fn = SrProfFn;
@@ -44,6 +45,7 @@ struct ThreadInfo {
   uint64_t samples = 0, waiting = 0;
   std::unordered_map<uint32_t, uint64_t> guest;   // game function -> samples
   std::map<std::string, uint64_t> other;           // module -> samples (not waiting)
+  std::unordered_map<uintptr_t, uint64_t> sdk;     // SDK DLL positions, named at report time (debug symbols)
 };
 
 std::string Narrow(const wchar_t* w) {
@@ -90,7 +92,49 @@ bool IsWaitModule(const std::string& m) {
   return m == "ntdll.dll" || m == "kernelbase.dll" || m == "kernel32.dll" || m == "win32u.dll";
 }
 
-void Report(std::unordered_map<DWORD, ThreadInfo>& threads, uint64_t ticks) {
+// SDK function names (R63b): with the SDK built with debug symbols (rex_setup.ps1), DbgHelp names positions in
+// rexgpu-xenos.dll / rexruntime.dll. Loaded at run time; without it or without symbols the module name is used.
+using SymInitFn = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
+using SymOptFn = DWORD(WINAPI*)(DWORD);
+using SymFromAddrFn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);
+SymFromAddrFn g_sym_from_addr = nullptr;
+bool g_symbols = false;
+
+void InitSymbols() {
+  HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll");
+  if (!dbghelp) return;
+  auto opt = reinterpret_cast<SymOptFn>(reinterpret_cast<void*>(GetProcAddress(dbghelp, "SymSetOptions")));
+  auto init = reinterpret_cast<SymInitFn>(reinterpret_cast<void*>(GetProcAddress(dbghelp, "SymInitialize")));
+  g_sym_from_addr = reinterpret_cast<SymFromAddrFn>(reinterpret_cast<void*>(GetProcAddress(dbghelp, "SymFromAddr")));
+  if (!opt || !init || !g_sym_from_addr) return;
+  opt(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_NO_PROMPTS | SYMOPT_FAIL_CRITICAL_ERRORS);
+  g_symbols = init(GetCurrentProcess(), nullptr, TRUE) != 0;
+}
+
+std::string SymbolOf(uintptr_t rip, const std::string& module) {
+  if (g_symbols) {
+    alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 512] = {};
+    auto* info = reinterpret_cast<SYMBOL_INFO*>(buffer);
+    info->SizeOfStruct = sizeof(SYMBOL_INFO);
+    info->MaxNameLen = 511;
+    DWORD64 displacement = 0;
+    if (g_sym_from_addr(GetCurrentProcess(), rip, &displacement, info)) {
+      std::string name(info->Name);
+      if (name.size() > 90) name = name.substr(0, 90);
+      return module.substr(0, module.find('.')) + "!" + name;
+    }
+  }
+  return module;
+}
+
+void Report(std::unordered_map<DWORD, ThreadInfo>& threads, uint64_t ticks,
+            std::unordered_map<uintptr_t, std::string>& modules) {
+  for (auto& [tid, t] : threads) {  // name the SDK positions
+    for (auto& [rip, n] : t.sdk) {
+      t.other[SymbolOf(rip, ModuleOf(rip, modules))] += n;
+    }
+    t.sdk.clear();
+  }
   std::vector<ThreadInfo*> busy;
   std::unordered_map<uint32_t, uint64_t> all;
   uint64_t all_busy = 0;
@@ -111,7 +155,7 @@ void Report(std::unordered_map<DWORD, ThreadInfo>& threads, uint64_t ticks) {
     for (auto& [m, n] : t->other) top.push_back({n, m});
     std::sort(top.begin(), top.end(), [](auto& a, auto& b) { return a.first > b.first; });
     std::string line;
-    for (size_t i = 0; i < top.size() && i < 8; ++i)
+    for (size_t i = 0; i < top.size() && i < 12; ++i)
       line += std::format("{}{} {:.1f}%", i ? ", " : "", top[i].second, 100.0 * top[i].first / t->samples);
     g_log(std::format("profile   {}: busy {:.0f}% - {}", t->name, 100.0 * b / t->samples, line));
   }
@@ -130,7 +174,9 @@ void Sampler() {
   if (g_fns.empty()) return;
   g_lo = g_fns.front().host;
   g_hi = g_fns.back().host + 0x10000;
-  g_log(std::format("profile: sampling every 4 ms, {} game functions mapped", g_fns.size()));
+  InitSymbols();
+  g_log(std::format("profile: sampling every 4 ms, {} game functions mapped, SDK symbols {}", g_fns.size(),
+                    g_symbols ? "loading" : "unavailable"));
 
   const DWORD self = GetCurrentThreadId(), pid = GetCurrentProcessId();
   std::unordered_map<DWORD, ThreadInfo> threads;
@@ -184,15 +230,18 @@ void Sampler() {
       const std::string m = ModuleOf(rip, modules);
       if (IsWaitModule(m))
         ++t.waiting;
+      else if (g_symbols && m.rfind("rex", 0) == 0)
+        ++t.sdk[rip];
       else
         ++t.other[m];
     }
     if (std::chrono::steady_clock::now() >= next_report) {
-      Report(threads, ticks);
+      Report(threads, ticks, modules);
       for (auto& [tid, t] : threads) {
         t.samples = t.waiting = 0;
         t.guest.clear();
         t.other.clear();
+        t.sdk.clear();
       }
       ticks = 0;
       next_report += std::chrono::seconds(10);

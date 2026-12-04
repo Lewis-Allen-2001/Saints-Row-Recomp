@@ -633,3 +633,14 @@ over 20 ms. Known since R26: CPU-bound. Two changes:
   RIP -> game function via PPCFuncMappings (sorted by host address) or module; every 10 s the log lists busy
   threads with their top functions and the top game functions overall. Evidence for the next step (no guessing).
 Test run: .\rex_test.ps1 -GameArgs '--profile_log=true' - drive around downtown for a few minutes.
+R63 result (log 098, profile on; user: "smoother by a few fps"): every slow stretch (55-85 fps, driving / downtown)
+has the SDK's GPU command thread ("GPU Commands", rexgpu-xenos.dll ~60-70 %, NVIDIA driver ~8 %, rexruntime ~8 %)
+91-94 % busy while the game's main thread spends 20-33 % in sub_825DAA80 - the game's D3D "wait for the GPU" spin
+(delay loop, reads the ring read pointer at device+10768). Fast stretches (114-120 fps at the 120 cap): command thread
+39-55 %. => The bottleneck is the SDK's single GPU command thread translating the game's GPU commands, not game code.
+Other finds: our button-prompt scan thread 6-11 % of a core (16 scattered reads per 4 KB page over 3 x 512 MB every
+5 s); SDK TimerQueue thread 11-17 %; job threads 822447B0 / 82232D48 up to ~13 % each (not limiting).
+R63b: (1) SDK built with our flags (rex_setup.ps1 $SdkFlags): -march=x86-64-v3 (was v2) -ffp-contract=off, plus
+debug symbols (-g -gcodeview -> PDBs); profiler_win.cpp names SDK positions with DbgHelp (SymFromAddr), so the next
+profile shows which command-thread functions cost the time. Full SDK rebuild (stamp includes the flags). (2) Prompt
+scan: a cheap 8-byte prefilter (+0x40) before hashing a page; periodic scan every 10 s.

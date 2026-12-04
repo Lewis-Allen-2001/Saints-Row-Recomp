@@ -90,9 +90,15 @@ if (-not (Test-Path (Join-Path $Game "default.xex"))) { Stop-Here "default.xex n
 # the stamp, so the SDK is rebuilt (incrementally - only the touched files recompile).
 $patches = @(Get-ChildItem (Join-Path $Kit "rex\sdk-patches") -Filter "*.patch" -ErrorAction SilentlyContinue | Sort-Object Name)
 $patchKey = ($patches | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA1).Hash.Substring(0, 8) }) -join "-"
-$stamp = Join-Path $Sdk ".built-$SdkCommit-$patchKey"
+# R63b: our compiler flags for the SDK (its preset: -march=x86-64-v2). x86-64-v3 = AVX2 / FMA / BMI like the game code,
+# -ffp-contract=off keeps float results as before (no FMA contraction), -g -gcodeview = debug symbols (PDB files, no
+# speed cost) so our profiler can name the SDK functions the GPU command thread spends its time in. A change here
+# changes the stamp, so the SDK is rebuilt (all of it).
+$SdkFlags = "-march=x86-64-v3 -ffp-contract=off -g -gcodeview"
+$flagsKey = (Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($SdkFlags))) -Algorithm SHA1).Hash.Substring(0, 8)
+$stamp = Join-Path $Sdk ".built-$SdkCommit-$patchKey-f$flagsKey"
 if (-not (Test-Path $stamp)) {
-    Say "2/5 Building the ReXGlue SDK (stock, $($SdkCommit.Substring(0,7))) - first time only, 15-40 minutes"
+    Say "2/5 Building the ReXGlue SDK ($($SdkCommit.Substring(0,7)), our patches and flags) - only when they change, 15-40 minutes"
     if (-not (Test-Path (Join-Path $Sdk ".git"))) { Must "git" @("clone", "https://github.com/rexglue/rexglue-sdk.git", $Sdk) }
     Push-Location $Sdk
     Must "git" @("-c", "advice.detachedHead=false", "checkout", "--force", $SdkCommit)
@@ -115,7 +121,7 @@ if (-not (Test-Path $stamp)) {
         }
     }
     Reset-IfOtherCompiler (Join-Path $Sdk "out\build\win-amd64")
-    Must "cmake" @("--preset", "win-amd64")
+    Must "cmake" @("--preset", "win-amd64", "-DCMAKE_C_FLAGS=$SdkFlags", "-DCMAKE_CXX_FLAGS=$SdkFlags")
     $sdkLog = Join-Path $Kit "rex_sdk_build_log.txt"
     & cmake --build out/build/win-amd64 --target install --config Release 2>&1 | Tee-Object -FilePath $sdkLog
     if ($LASTEXITCODE -ne 0) { Stop-Here "SDK build failed - the errors are in rex_sdk_build_log.txt" }

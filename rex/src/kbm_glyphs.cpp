@@ -7,7 +7,7 @@
 // own game files - holds, per texture, the DXT blocks covering the buttons: the original and one version per control
 // context (menus, on foot, vehicle, character creator), plus the texture's first 4 KB to find it by.
 // A background thread finds the loaded textures in guest physical memory (only while keyboard pictures are wanted:
-// a few scans after the device or context changes, then every 5 s for textures loaded later) and writes the wanted
+// a few scans after the device or context changes, then every 10 s for textures loaded later) and writes the wanted
 // version; the GPU's texture cache is told the memory changed and uploads the new picture.
 
 #include <rex/filesystem.h>
@@ -26,6 +26,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // VirtualQuery declared by hand: <windows.h> clashes with names in the SDK / generated headers.
@@ -55,6 +56,14 @@ struct Texture {
 };
 std::vector<Texture> g_textures;
 std::unordered_multimap<uint64_t, unsigned> g_keys, g_small_keys;  // first-4 KB / first-64-byte hash -> texture
+// R63: the 8 bytes at +0x40 of each first-4 KB key page. The scan reads them before hashing a page (the profiler
+// showed the scan's 16 scattered reads per page costing 6-11 % of a core every 5 s).
+std::unordered_set<uint64_t> g_first;
+uint64_t First(const uint8_t* p) {
+  uint64_t v;
+  std::memcpy(&v, p + 0x40, 8);
+  return v;
+}
 
 struct Found {
   uint32_t address;
@@ -130,6 +139,7 @@ bool Load() {
       bool dup = false;
       for (auto [it, end] = keys.equal_range(k); it != end; ++it) dup = dup || it->second == index;
       if (!dup) keys.emplace(k, index);
+      if (!t.small) g_first.insert(First(pv.data()));
     }
     g_textures.push_back(std::move(t));
   }
@@ -138,6 +148,7 @@ bool Load() {
     g_textures.clear();
     g_keys.clear();
     g_small_keys.clear();
+    g_first.clear();
     REXLOG_WARN("[saintsrow] button prompts: {} is damaged; not used", path.string());
     return false;
   }
@@ -182,6 +193,7 @@ void Scan(uint8_t* base) {
                             (p == 0x02 || p == 0x04 || p == 0x20 || p == 0x40 || p == 0x08);
       if (readable)
         for (uint8_t* page = region; page + 0x1000 <= rend; page += 0x1000) {
+          if (g_first.count(First(page)))
           for (auto [it, e] = g_keys.equal_range(Key(page)); it != e; ++it) {
             const Texture& t = g_textures[it->second];
             if (page + t.size <= rend && VersionOf(page, t, -1) >= 0)
@@ -224,7 +236,7 @@ void Worker() {
         next_scan = now + milliseconds(kQuickScansMs[quick + 1] - kQuickScansMs[quick]);
         ++quick;
       } else {
-        next_scan = now + seconds(5);
+        next_scan = now + seconds(10);
       }
       Scan(base);
       if (g_found.size() != last_count) {
