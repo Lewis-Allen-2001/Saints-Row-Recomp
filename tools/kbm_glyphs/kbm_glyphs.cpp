@@ -510,11 +510,13 @@ const std::map<std::string, Map> kMaps = {
     {"foot",
      {{"a", {"key", "R"}}, {"b", {"key", "Q"}}, {"x", {"key", "SPACE"}}, {"y", {"key", "E"}}, {"lb", {"key", "F"}},
       {"rb", {"key", "SHIFT"}}, {"lt", {"mouse", "right"}}, {"rt", {"mouse", "left"}}, {"ls", {"mouse", "move"}},
-      {"rs", {"mouse", "move"}}, {"dpad", kArrows4}, {"select", {"key", "TAB"}}}},
+      {"rs", {"mouse", "move"}}, {"dpad", kArrows4}, {"select", {"key", "TAB"}},
+      {"lt_tab", {"plate", "Q"}}, {"rt_tab", {"plate", "E"}}}},  // tab pictures only show in menus
     {"vehicle",
      {{"a", {"key", "W"}}, {"b", {"key", "Q"}}, {"x", {"key", "S"}}, {"y", {"key", "E"}}, {"lb", {"key", "Z"}},
       {"rb", {"key", "C"}}, {"lt", {"key", "SPACE"}}, {"rt", {"mouse", "left"}}, {"ls", {"mouse", "move"}},
-      {"rs", {"mouse", "move"}}, {"dpad", kArrows4}, {"select", {"key", "TAB"}}}},
+      {"rs", {"mouse", "move"}}, {"dpad", kArrows4}, {"select", {"key", "TAB"}},
+      {"lt_tab", {"plate", "Q"}}, {"rt_tab", {"plate", "E"}}}},  // tab pictures only show in menus
     {"creator",
      {{"a", {"mouse", "left"}}, {"b", {"mouse", "right"}}, {"y", {"key", "Y"}}, {"x", {"key", "X"}},
       {"lt", {"plate", "Q"}}, {"rt", {"plate", "E"}}, {"lt_tab", {"plate", "Q"}}, {"rt_tab", {"plate", "E"}},

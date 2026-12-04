@@ -120,8 +120,12 @@ Context CurrentContext(uint8_t* base) {
   if (REX_LOAD_U32(kCreatorFlag) == 1 || screen == kCreatorScreen) return Context::kCreator;
   if (screen == kPauseScreen) return Context::kPause;
   if (base[kCutscene] || base[kScriptedCutscene]) return Context::kCutscene;
-  if (!PlayerInVehicle(base)) return Context::kOnFoot;
-  return AnyScreenUp(base) && CameraIdleMs() > 200 ? Context::kMap : Context::kVehicle;
+  // R62: the pause menu's own screen is only active on its first page - its tabs and sub-menus (options, stats...)
+  // put other screens up, and the keys fell back to the on-foot ones (LT / RT prompts, Q opening the weapon wheel).
+  // A game screen up while the gameplay camera is idle (or the game's paused flag is set) is a menu.
+  const bool menu_up = AnyScreenUp(base) && (CameraIdleMs() > 200 || REX_LOAD_U32(0x8370DAE4) != 0);
+  if (!PlayerInVehicle(base)) return menu_up ? Context::kPause : Context::kOnFoot;
+  return menu_up ? Context::kMap : Context::kVehicle;
 }
 
 const char* Name(Context c) {

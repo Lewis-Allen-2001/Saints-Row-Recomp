@@ -615,3 +615,10 @@ pictures (4x supersampled, 5x7 pixel font) per context (menus, foot, vehicle, cr
 kbm_glyphs.bin next to the exe (never committed). Tested here on the user's packfiles: 27 textures, 842 KB, preview
 looked right. rex/src/kbm_glyphs.cpp: background thread finds the textures in physical memory (3 views, VirtualQuery)
 and writes the wanted version, then TriggerPhysicalMemoryCallbacks; device = last used (kbm_layout.cpp hook).
+
+## R62 - pause menu tabs and sub-menus keep the menu keys
+- The pause screen (0x82FFB84C) is only the active screen on the pause menu's first page; its tabs and sub-menus
+  put other screens up, so the layout fell back to on foot after ~0.7 s (log 096): Q / E weren't LT / RT and the
+  tab prompts kept the Xbox LT / RT pictures (the on-foot picture set had no tab entries).
+- Fix: on foot, a game screen up with the gameplay camera idle > 200 ms (or the paused flag 0x8370DAE4 set) is the
+  pause menu, the same test the in-vehicle map uses. The tab pictures are Q / E in every picture set.
