@@ -573,3 +573,15 @@ whose file cache already holds repeated reads in RAM - a cache would only save s
 ReadFile (sub_82716408) now timed: 10 s stats (reads, MB, total / longest ms, main-thread share). (b) v0.10 ALREADY
 does host occlusion queries (occlusion_query_enable, default on) but DisableHostOcclusionQueries() silently falls
 back to "all visible" for the rest of the session; SDK patch 0007 logs when that happens.
+R55 results: file reads tiny (5-50 ms per 10 s, almost all off the main thread) -> no packfile cache. Occlusion
+queries switched off 11 s into the session. Upper-bound test (fake 0 = all hidden): 98.3 vs 95.3 fps, downtown 64.9 vs
+63.0 - no real performance in queries. But "all visible" = distant light flares through buildings (user saw it).
+R56 (user: option 3, do it properly): SDK patch 0007 (replaces the log-only one) - async occlusion queries:
+- cause of the switch-off: EndSubmission closed the open query (D3D12 queries can't span command lists), so the
+  guest's END found none and DisableHostOcclusionQueries ran. Now a guest query spans submissions as "parts" (end
+  part in EndSubmission, reopen in BeginSubmission), results summed.
+- no per-query GPU wait: parts are resolved to the readback buffer; results written to guest memory when their
+  submission completes (CheckSubmissionFence -> WriteCompletedOcclusionQueries), like the real GPU.
+- begin while open -> finish the open one; unmatched end / null address -> fallback, never switch off.
+- OnPrimaryBufferEnd awaits pending results so a guest that waits on one can't deadlock.
+Log: "... occlusion query results written asynchronously (N hidden)" every 4096.

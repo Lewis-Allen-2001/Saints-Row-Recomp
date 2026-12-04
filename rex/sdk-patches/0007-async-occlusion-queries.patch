@@ -1,0 +1,231 @@
+diff --git a/include/rex/graphics/d3d12/command_processor.h b/include/rex/graphics/d3d12/command_processor.h
+index 96d362b..b31e67b 100644
+--- a/include/rex/graphics/d3d12/command_processor.h
++++ b/include/rex/graphics/d3d12/command_processor.h
+@@ -658,7 +658,24 @@ class D3D12CommandProcessor : public CommandProcessor {
+     uint32_t sample_count_address = 0;
+     uint32_t host_index = UINT32_MAX;
+     bool valid = false;
++    // Saints Row port (patch 0007): a guest query may span submissions - one host query per submission ("part"),
++    // results summed. host_open = a host query is open in the current submission.
++    bool host_open = false;
++    std::vector<uint32_t> parts;
++    uint64_t last_part_submission = 0;
+   } active_occlusion_query_;
++  // Saints Row port (patch 0007): ended guest queries whose results are written to guest memory once the GPU has
++  // completed their submissions (asynchronously, as the real GPU writes them).
++  struct PendingOcclusionQuery {
++    uint32_t sample_count_address;
++    std::vector<uint32_t> host_indices;
++    uint64_t submission;
++  };
++  std::deque<PendingOcclusionQuery> occlusion_queries_pending_;
++  void BeginOcclusionQueryPart();
++  void EndOcclusionQueryPart();
++  void FinishGuestOcclusionQuery();
++  void WriteCompletedOcclusionQueries();
+   struct VertexBufferState {
+     uint32_t address = UINT32_MAX;
+     uint32_t size = UINT32_MAX;
+diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
+index 7b37f25..f49140d 100644
+--- a/src/graphics/d3d12/command_processor.cpp
++++ b/src/graphics/d3d12/command_processor.cpp
+@@ -172,8 +172,7 @@ bool D3D12CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffe
+   auto* sample_counts =
+       memory_->TranslatePhysical<xenos::xe_gpu_depth_sample_counts*>(sample_count_addr);
+   if (!sample_counts) {
+-    DisableHostOcclusionQueries();
+-    return true;
++    return true;  // Saints Row port (patch 0007): skip this one, keep host queries on
+   }
+ 
+   auto write_fallback_result = [sample_counts, kQueryFinished]() -> bool {
+@@ -199,28 +198,22 @@ bool D3D12CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffe
+       sample_counts->ZFail_A == kQueryFinished || sample_counts->ZFail_B == kQueryFinished;
+   bool is_end = is_end_via_z_pass || is_end_via_z_fail;
+ 
++  // Saints Row port (patch 0007): never give up on host queries. A begin while a query is open ends the open one
++  // (its result goes to its own address); an end that matches no open query gets the fallback result.
+   if (!is_end) {
+-    if (active_occlusion_query_.valid &&
+-        active_occlusion_query_.sample_count_address != sample_count_addr) {
+-      DisableHostOcclusionQueries();
+-      return write_fallback_result();
++    if (active_occlusion_query_.valid) {
++      FinishGuestOcclusionQuery();
+     }
+     if (!BeginGuestOcclusionQuery(sample_count_addr)) {
+       return write_fallback_result();
+     }
+     return true;
+   }
+-
+   if (!active_occlusion_query_.valid ||
+       active_occlusion_query_.sample_count_address != sample_count_addr) {
+-    DisableHostOcclusionQueries();
+-    return write_fallback_result();
+-  }
+-
+-  if (!EndGuestOcclusionQuery(sample_count_addr, sample_counts)) {
+     return write_fallback_result();
+   }
+-
++  FinishGuestOcclusionQuery();
+   return true;
+ }
+ 
+@@ -2274,6 +2267,12 @@ void D3D12CommandProcessor::OnPrimaryBufferEnd() {
+       CanEndSubmissionImmediately()) {
+     EndSubmission(false);
+   }
++  // Saints Row port (patch 0007): when the guest kicks a command buffer, the results of the queries it ended are
++  // finished and written, so a guest waiting for one can't wait forever (the GPU thread would otherwise sit idle
++  // until more commands arrive).
++  if (!occlusion_queries_pending_.empty()) {
++    CheckSubmissionFence(occlusion_queries_pending_.back().submission);
++  }
+ }
+ 
+ Shader* D3D12CommandProcessor::LoadShader(xenos::ShaderType shader_type, uint32_t guest_address,
+@@ -3205,6 +3204,8 @@ void D3D12CommandProcessor::CheckSubmissionFence(uint64_t await_submission) {
+   primitive_processor_->CompletedSubmissionUpdated();
+ 
+   texture_cache_->CompletedSubmissionUpdated(submission_completed_);
++
++  WriteCompletedOcclusionQueries();
+ }
+ 
+ void D3D12CommandProcessor::LogDeviceRemovalDiagnostics(ID3D12Device* device, HRESULT reason) {
+@@ -3340,6 +3341,12 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
+     primitive_processor_->BeginSubmission();
+ 
+     texture_cache_->BeginSubmission(submission_current_);
++
++    // Saints Row port (patch 0007): continue a guest query that spans submissions.
++    if (active_occlusion_query_.valid && !active_occlusion_query_.host_open &&
++        occlusion_query_resources_available_) {
++      BeginOcclusionQueryPart();
++    }
+   }
+ 
+   if (is_opening_frame) {
+@@ -3415,10 +3422,10 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+   if (submission_open_) {
+     assert_false(scratch_buffer_used_);
+ 
+-    if (active_occlusion_query_.valid && occlusion_query_heap_) {
+-      deferred_command_list_.D3DEndQuery(occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION,
+-                                         active_occlusion_query_.host_index);
+-      active_occlusion_query_ = {};
++    // Saints Row port (patch 0007): a D3D12 query can't span command lists - end this part; the guest query
++    // continues in the next submission (BeginSubmission opens the next part).
++    if (active_occlusion_query_.valid && active_occlusion_query_.host_open && occlusion_query_heap_) {
++      EndOcclusionQueryPart();
+     }
+ 
+     pipeline_cache_->EndSubmission();
+@@ -4897,7 +4904,7 @@ bool D3D12CommandProcessor::AcquireOcclusionQueryIndex(uint32_t& host_index_out)
+ }
+ 
+ void D3D12CommandProcessor::DisableHostOcclusionQueries() {
+-  if (active_occlusion_query_.valid && occlusion_query_heap_) {
++  if (active_occlusion_query_.valid && active_occlusion_query_.host_open && occlusion_query_heap_) {
+     uint32_t host_index = active_occlusion_query_.host_index;
+     // Clear before EndSubmission to prevent the EndSubmission safety net from issuing a second
+     // EndQuery for the same index.
+@@ -4912,33 +4919,80 @@ void D3D12CommandProcessor::DisableHostOcclusionQueries() {
+   }
+   occlusion_query_cursor_ = 0;
+   occlusion_query_resources_available_ = false;
++  occlusion_queries_pending_.clear();
+ }
+ 
+ bool D3D12CommandProcessor::BeginGuestOcclusionQuery(uint32_t sample_count_address) {
+   if (!REXCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_) {
+     return false;
+   }
+-  if (active_occlusion_query_.valid) {
+-    REXGPU_WARN(
+-        "D3D12CommandProcessor: Occlusion query begin issued while another query is active");
+-    DisableHostOcclusionQueries();
++  if (!BeginSubmission(true)) {
+     return false;
+   }
++  active_occlusion_query_ = {};
++  active_occlusion_query_.sample_count_address = sample_count_address;
++  active_occlusion_query_.valid = true;
++  BeginOcclusionQueryPart();
++  return true;
++}
+ 
++// Saints Row port (patch 0007): asynchronous occlusion queries.
++void D3D12CommandProcessor::BeginOcclusionQueryPart() {
+   uint32_t host_index = 0;
+-  if (!AcquireOcclusionQueryIndex(host_index)) {
+-    return false;
++  AcquireOcclusionQueryIndex(host_index);
++  deferred_command_list_.D3DBeginQuery(occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, host_index);
++  active_occlusion_query_.host_index = host_index;
++  active_occlusion_query_.host_open = true;
++}
++
++void D3D12CommandProcessor::EndOcclusionQueryPart() {
++  const uint32_t host_index = active_occlusion_query_.host_index;
++  deferred_command_list_.D3DEndQuery(occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, host_index);
++  deferred_command_list_.D3DResolveQueryData(occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, host_index,
++                                             1, occlusion_query_readback_.Get(),
++                                             sizeof(uint64_t) * host_index);
++  active_occlusion_query_.parts.push_back(host_index);
++  active_occlusion_query_.last_part_submission = submission_current_;
++  active_occlusion_query_.host_open = false;
++}
++
++void D3D12CommandProcessor::FinishGuestOcclusionQuery() {
++  if (!active_occlusion_query_.valid) {
++    return;
+   }
+-  if (!BeginSubmission(true)) {
+-    return false;
++  if (active_occlusion_query_.host_open && BeginSubmission(true)) {
++    EndOcclusionQueryPart();
+   }
++  if (!active_occlusion_query_.parts.empty()) {
++    occlusion_queries_pending_.push_back({active_occlusion_query_.sample_count_address,
++                                          std::move(active_occlusion_query_.parts),
++                                          active_occlusion_query_.last_part_submission});
++  }
++  active_occlusion_query_ = {};
++}
+ 
+-  deferred_command_list_.D3DBeginQuery(occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION,
+-                                       host_index);
+-  active_occlusion_query_.sample_count_address = sample_count_address;
+-  active_occlusion_query_.host_index = host_index;
+-  active_occlusion_query_.valid = true;
+-  return true;
++void D3D12CommandProcessor::WriteCompletedOcclusionQueries() {
++  while (!occlusion_queries_pending_.empty() &&
++         occlusion_queries_pending_.front().submission <= submission_completed_) {
++    const PendingOcclusionQuery& query = occlusion_queries_pending_.front();
++    if (occlusion_query_readback_mapping_) {
++      uint64_t samples = 0;
++      for (uint32_t host_index : query.host_indices) {
++        samples += occlusion_query_readback_mapping_[host_index];
++      }
++      auto* sample_counts =
++          memory_->TranslatePhysical<xenos::xe_gpu_depth_sample_counts*>(query.sample_count_address);
++      WriteGuestOcclusionResult(sample_counts, NormalizeOcclusionSamples(samples));
++      static uint64_t written = 0, hidden = 0;
++      ++written;
++      hidden += samples == 0;
++      if ((written & 0xFFF) == 0) {
++        REXGPU_INFO("Saints Row port: {} occlusion query results written asynchronously ({} hidden)", written,
++                    hidden);
++      }
++    }
++    occlusion_queries_pending_.pop_front();
++  }
+ }
+ 
+ bool D3D12CommandProcessor::EndGuestOcclusionQuery(
