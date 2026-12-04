@@ -652,3 +652,8 @@ GetRegisterInfo (a switch over all registers with a guarded static per case) onl
 table built once; (2) type-0 packets with consecutive registers use WriteRegisterRangeFromRing, so the D3D12
 command processor's range path copies shader / fetch constant blocks at once (as Xenia canary does) instead of one
 virtual WriteRegister per register. Same register results; patch change -> SDK rebuild.
+R64 result (log 101; user: "a lot smoother", ~3 micro-stutters): register-write cost gone (WriteRegister +
+GetRegisterInfo ~26 % -> ~2.5 % of the command thread). Driving 84-100 fps (was 53-67), frames > 20 ms while driving
+3-21 per 10 s (was 100-190). Command thread still ~87 % busy in the slow stretches, now spread out: NVIDIA driver
+~13 %, UpdateBindings ~6.5 %, vcruntime (memcpy) ~5 %, IssueDraw ~3 %, GetGuestTextureLayout ~2.8 %,
+UpdateSystemConstantValues ~2 %. Next candidates if wanted: cache GetGuestTextureLayout; look at UpdateBindings.
