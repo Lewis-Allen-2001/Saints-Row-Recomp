@@ -585,3 +585,7 @@ R56 (user: option 3, do it properly): SDK patch 0007 (replaces the log-only one)
 - begin while open -> finish the open one; unmatched end / null address -> fallback, never switch off.
 - OnPrimaryBufferEnd awaits pending results so a guest that waits on one can't deadlock.
 Log: "... occlusion query results written asynchronously (N hidden)" every 4096.
+R56 result: queries worked (365k results, ~90 % hidden) but fps 95 -> 72 and 17 % frames > 20 ms (the per-kick
+await in OnPrimaryBufferEnd, ~700 queries/s), and flares STILL showed through buildings - so those flares aren't
+caused by "all visible" answers (maybe distant buildings aren't in the depth buffer when flares are tested; could be
+original behaviour). Patch 0007 removed (back to the SDK's own handling).
