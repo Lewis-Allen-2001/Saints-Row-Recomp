@@ -594,3 +594,10 @@ layer, not SDK binds). kbm_layout.cpp hooks sub_827166D0 (XInputGetState -> XamI
 the state by context (front end / pause / creator / cutscene / on foot / vehicle, their addresses); SDK keybinds
 cleared; packet number advanced when keys change. kbm_layout = classic restores the old fixed binds. Not ported:
 1-7 weapon slots, mouse weapon wheel, mouse on the pause map, taxi / subway map controls.
+R58 (user: Tab didn't open the map; add 1-7 weapon slots, mouse weapon wheel, mouse on the map). Saints Row 1 has no
+map button (Back unused; the map is the pause menu's first page) -> Tab = Start in play, B in the pause menu.
+Mouse shared: mouse_camera.cpp MouseReadDelta; the camera skips it while kbm_layout uses it (Q wheel / pause map);
+wheel open: camera turn input zeroed. Hooks (Saints Reborn facts): wheel open / close sub_8229DA78 / 8229DD58 with
+pause_on_weapon_switch 0x8370DED5 = 0, update sub_8229DFB0 reads the right stick (mouse pointer) in the left's place
+(stick block 0x83710690); 1-7 -> after player controls sub_8216A038: sub_8229CD70 fills slots 0x82FFE658, slot index
+0x8370DE98, then the close. Pause map: mouse speed -> left stick. Not ported: wheel zoom, taxi / subway maps.

@@ -51,8 +51,11 @@ void* OurFocusedWindow() {
   return pid == GetCurrentProcessId() ? w : nullptr;
 }
 
+}  // namespace
+
 // Mouse movement since the last call, in counts; re-centres the cursor. 0,0 when the window isn't focused.
-void ReadMouse(double& dx, double& dy) {
+// Shared with kbm_layout.cpp (weapon wheel, pause map), which takes the mouse while it uses it.
+void MouseReadDelta(double& dx, double& dy) {
   dx = dy = 0;
   void* w = OurFocusedWindow();
   if (!w || IsIconic(w)) {
@@ -69,12 +72,20 @@ void ReadMouse(double& dx, double& dy) {
   SetCursorPos(c.x, c.y);
   if (!g_captured) { g_captured = true; while (ShowCursor(0) >= 0) {} }
 }
-}  // namespace
+
+bool KbmRadialActive();  // kbm_layout.cpp: the Q weapon wheel is open (the mouse points at it)
+bool KbmMouseTaken();    // kbm_layout.cpp: the mouse is used by the wheel / the pause map
 
 REX_EXTERN(__imp__sub_8210D518);  // the original (recompiled) function
 REX_EXTERN(sub_8210D518) {
-  double dx, dy;
-  ReadMouse(dx, dy);
+  if (KbmRadialActive()) {
+    // Weapon wheel open: the right stick carries the mouse pointer, so the camera doesn't turn with it.
+    StoreF(base, kCamera + 320, 0.0f);
+    StoreF(base, kCamera + 324, 0.0f);
+    StoreF(base, kCamera + 336, 0.0f);
+  }
+  double dx = 0, dy = 0;
+  if (!KbmMouseTaken()) MouseReadDelta(dx, dy);
   const double dt = ctx.f1.f64 > 1e-4 ? ctx.f1.f64 : 1.0 / 30.0;
   const float slowH = LoadF(base, kSlowPanH), slowV = LoadF(base, kSlowPanV), fast = LoadF(base, kFastPanThreshold);
   if (dx != 0 || dy != 0) {

@@ -7,9 +7,11 @@
 // sub_827166D0 = XInputGetState(user r3, state r4) -> XamInputGetState. The mouse camera stays in mouse_camera.cpp.
 //
 // Everywhere: Esc = Start (B in the front end and in the pause menu, after the opening press is released), M = Start,
-// Tab = Back, Enter = A, Backspace = B, arrow keys = D-pad, A / D = left stick left / right.
+// Enter = A, Backspace = B, arrow keys = D-pad, A / D = left stick left / right. Tab = map: Start in play (the map is
+// the pause menu's first page - Saints Row 1 has no map button; Back does nothing), B in the pause menu (closes it).
 // Front end: X = X, Y = Y, Q / E = LT / RT (tabs).
-// Pause menu: W / S = left stick up / down, left click = A, Y = Y, X = X, Q / E = LT / RT.
+// Pause menu: W / S = left stick up / down, the mouse pans the map (left stick), left click = A, Y = Y, X = X,
+//   Q / E = LT / RT.
 // Character creator: W / S = D-pad up / down, left click = A, right click or Tab = B, Y = Y, X = X (randomise),
 //   Q / E = LT / RT.
 // Cutscene: left / right click = Y (skip), left click also A.
@@ -18,16 +20,23 @@
 //   middle click or V = right stick click.
 // In a vehicle: W = A (accelerate), S = X (brake / reverse), Space = LT (handbrake), Shift = right stick click (nitrous), Ctrl = left stick click (hydraulics), Z = LB (look left), C = RB (look right), X = both (look back),
 //   left click = RT, Q = B, E = Y (exit), middle click or V = right stick click.
-// Not ported (they need more of Saints Reborn's game hooks): number keys picking weapon slots, the mouse-pointed
-// weapon wheel, the mouse on the pause map, the taxi / subway map controls.
+// On foot / in a vehicle: hold Q = weapon wheel (B), pointed with the mouse; 1-7 pick a weapon slot directly
+//   (1 melee / fists, 2 pistol, 3 SMG, 4 shotgun, 5 rifle, 6 launcher, 7 thrown).
+// Not ported: the mouse wheel zooming the map, the taxi / subway map controls.
 
 #include "generated/default/saintsrow_init.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include <rex/hook.h>
+
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 extern "C" {
@@ -36,6 +45,8 @@ __declspec(dllimport) void* __stdcall GetForegroundWindow();
 __declspec(dllimport) unsigned long __stdcall GetWindowThreadProcessId(void*, unsigned long*);
 __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
 }
+
+void MouseReadDelta(double& dx, double& dy);  // mouse_camera.cpp
 
 REXCVAR_DEFINE_STRING(kbm_layout, "reborn", "Saints Row",
                       "Keyboard / mouse layout: reborn (changes with on foot / vehicle / menus, as Saints Reborn) or "
@@ -114,6 +125,7 @@ const char* Name(Context c) {
 
 Context g_last_context = Context::kFrontEnd;
 bool g_esc_blocked = false;  // Esc held across a context change: ignored until released
+bool g_tab_blocked = false;  // the same for Tab (it opens and closes the map)
 
 Pad ReadKeys(Context c) {
   Pad p;
@@ -124,10 +136,11 @@ Pad ReadKeys(Context c) {
   const bool esc_is_b = c == Context::kFrontEnd || c == Context::kPause;
 
   // Everywhere.
-  press((esc && !esc_is_b) || Down('M'), kStart);
-  press(Down(kVkTab), kBack);
+  const bool in_play = c == Context::kOnFoot || c == Context::kVehicle;
+  press((esc && !esc_is_b) || Down('M') || (Down(kVkTab) && in_play && !g_tab_blocked), kStart);
+  press(Down(kVkTab) && c == Context::kFrontEnd, kBack);
   press(Down(kVkReturn), kA);
-  press(Down(kVkBack) || (esc && esc_is_b), kB);
+  press(Down(kVkBack) || (esc && esc_is_b) || (Down(kVkTab) && c == Context::kPause && !g_tab_blocked), kB);
   press(Down(kVkUpArrow), kUp);
   press(Down(kVkDownArrow), kDown);
   press(Down(kVkLeftArrow), kLeft);
@@ -194,6 +207,82 @@ Pad ReadKeys(Context c) {
   return p;
 }
 
+// ---- The mouse in the weapon wheel and on the pause map (R58). ----
+std::atomic<bool> g_radial_held{false};  // Q held in play: the wheel uses the mouse
+std::atomic<bool> g_map_mouse{false};    // pause menu: the mouse pans the map
+std::atomic<bool> g_radial_kbm{false};   // the wheel was opened with Q (set by its open hook)
+int g_last_rx = 0, g_last_ry = 0;
+double g_radial_x = 0, g_radial_y = 0;   // pointer, in mouse counts, within kRadialRadius
+bool g_radial_was_held = false;
+double g_vx = 0, g_vy = 0;               // smoothed mouse speed for the map
+std::chrono::steady_clock::time_point g_last_poll = std::chrono::steady_clock::now();
+
+void MouseForMenus(Context c, Pad& k, int& rx, int& ry) {
+  const auto now = std::chrono::steady_clock::now();
+  const double dt = std::clamp(std::chrono::duration<double>(now - g_last_poll).count(), 0.001, 0.1);
+  g_last_poll = now;
+  if (g_radial_held.load()) {
+    // Weapon wheel: the pointer goes out on the right stick; the wheel's update reads it in the left stick's place
+    // (sub_8229DFB0 hook), so WASD still moves the player.
+    double dx, dy;
+    MouseReadDelta(dx, dy);
+    if (!g_radial_was_held) g_radial_x = g_radial_y = 0;
+    g_radial_was_held = true;
+    g_radial_x += dx;
+    g_radial_y += dy;
+    constexpr double kRadialRadius = 120.0;
+    const double len = std::hypot(g_radial_x, g_radial_y);
+    if (len > kRadialRadius) {
+      g_radial_x *= kRadialRadius / len;
+      g_radial_y *= kRadialRadius / len;
+    }
+    if (len > 25.0) {
+      rx = int(g_radial_x / len * 32767.0);
+      ry = int(-g_radial_y / len * 32767.0);
+    }
+    return;
+  }
+  g_radial_was_held = false;
+  if (c == Context::kPause && g_map_mouse.load()) {
+    // Pause map: it pans with the left stick; mouse speed becomes stick deflection (WASD wins on its axis).
+    double dx, dy;
+    MouseReadDelta(dx, dy);
+    const double a = 1.0 - std::exp(-dt / 0.03);
+    g_vx += (dx / dt - g_vx) * a;
+    g_vy += (dy / dt - g_vy) * a;
+    auto to_stick = [](double v) -> int {
+      const double speed = std::fabs(v);
+      if (speed < 8.0) return 0;
+      constexpr double kDeadZone = 8700.0;
+      const double m = kDeadZone + (32767.0 - kDeadZone) * std::min(1.0, speed / 800.0);
+      return int(v < 0 ? -m : m);
+    };
+    if (!k.lx) k.lx = to_stick(g_vx);
+    if (!k.ly) k.ly = to_stick(-g_vy);
+  } else {
+    g_vx = g_vy = 0;
+  }
+}
+
+// ---- 1-7: weapon slots without the wheel (R58). The wheel's slots are 10 words at 0x82FFE658, filled from the
+// player's inventory by sub_8229CD70 (0 fists, 1 melee, 2 pistol, 3 SMG, 4 shotgun, 5 rifle, 6 launcher, 7 thrown).
+// Closing the wheel (sub_8229DD58) equips the slot whose index is at 0x8370DE98 unless 0x8370DE69 (cancelled) is set
+// or an item is chosen at 0x82FFE654. A key fills those like the wheel and runs the close, without its unpause
+// (flag 0x8370DED5 = 0). Run after the player controls (sub_8216A038), on the game thread. ----
+std::atomic<int> g_weapon_key{0};
+bool g_weapon_down[8] = {};
+
+void WeaponKeys(Context c) {
+  const bool can_pick = (c == Context::kOnFoot || c == Context::kVehicle) && !Down('Q');
+  for (int i = 1; i <= 7; ++i) {
+    const bool d = Down('0' + i);
+    if (d && !g_weapon_down[i] && can_pick) g_weapon_key.store(i);
+    g_weapon_down[i] = d;
+  }
+}
+
+constexpr uint32_t kPauseOnWeaponSwitch = 0x8370DED5;
+
 int16_t Load16(uint8_t* base, uint32_t a) { return int16_t(uint16_t(base[a] << 8 | base[a + 1])); }
 void Store16(uint8_t* base, uint32_t a, uint16_t v) {
   base[a] = uint8_t(v >> 8);
@@ -209,17 +298,29 @@ REX_EXTERN(sub_827166D0) {  // XInputGetState(user r3, XINPUT_STATE* r4) -> resu
   const Context c = CurrentContext(base);
   if (c != g_last_context) {
     g_esc_blocked = Down(kVkEscape);
+    g_tab_blocked = Down(kVkTab);
     static int logged = 0;
     if (logged++ < 100) REXLOG_INFO("[saintsrow] keyboard layout: {}", Name(c));
     g_last_context = c;
   }
   if (!Down(kVkEscape)) g_esc_blocked = false;
-  if (!GameHasFocus()) return;
-  const Pad k = ReadKeys(c);
+  if (!Down(kVkTab)) g_tab_blocked = false;
+  const bool focus = GameHasFocus();
+  const bool in_play = c == Context::kOnFoot || c == Context::kVehicle;
+  g_radial_held.store(focus && in_play && Down('Q'));
+  g_map_mouse.store(focus && c == Context::kPause);
+  if (!focus) return;
+  Pad k = ReadKeys(c);
+  int rx = 0, ry = 0;
+  MouseForMenus(c, k, rx, ry);
+  WeaponKeys(c);
   // Games skip a state whose packet number didn't change: advance it whenever the keyboard part changes.
   static Pad last;
   static uint32_t packet_extra = 0;
-  if (k.buttons != last.buttons || k.lt != last.lt || k.rt != last.rt || k.lx != last.lx || k.ly != last.ly) {
+  if (k.buttons != last.buttons || k.lt != last.lt || k.rt != last.rt || k.lx != last.lx || k.ly != last.ly ||
+      rx != g_last_rx || ry != g_last_ry) {
+    g_last_rx = rx;
+    g_last_ry = ry;
     ++packet_extra;
     last = k;
   }
@@ -231,4 +332,86 @@ REX_EXTERN(sub_827166D0) {  // XInputGetState(user r3, XINPUT_STATE* r4) -> resu
   base[pad + 3] = std::max(base[pad + 3], k.rt);
   if (k.lx) Store16(base, pad + 4, uint16_t(int16_t(std::clamp(k.lx, -32767, 32767))));
   if (k.ly) Store16(base, pad + 6, uint16_t(int16_t(std::clamp(k.ly, -32767, 32767))));
+  if (rx) Store16(base, pad + 8, uint16_t(int16_t(rx)));
+  if (ry) Store16(base, pad + 10, uint16_t(int16_t(ry)));
+}
+
+bool KbmRadialActive() { return g_radial_kbm.load(); }
+bool KbmMouseTaken() { return g_radial_held.load() || g_map_mouse.load(); }
+
+// ---- Weapon wheel opened with Q (R58; facts from Saints Reborn). The wheel is a screen: open sub_8229DA78,
+// update sub_8229DFB0, close sub_8229DD58. Open pauses the game and close unpauses it only when
+// "pause_on_weapon_switch" (0x8370DED5) is set; the player controls do nothing while paused, so with Q the flag reads
+// 0 for open and close (the same decision for both, so the pause count stays balanced). The update reads the left
+// stick; for Q the right stick (the mouse pointer) is put in its place: the stick block at 0x83710690 holds two floats
+// per stick (+0 / +4 left, +40 / +44 right) and "centred" bytes (+36 / +37, +76 / +77). ----
+REX_EXTERN(__imp__sub_8229DA78);
+REX_EXTERN(sub_8229DA78) {
+  g_radial_kbm.store(KbmRebornLayout() && g_radial_held.load());
+  if (!g_radial_kbm.load()) {
+    __imp__sub_8229DA78(ctx, base);
+    return;
+  }
+  const uint8_t pause = base[kPauseOnWeaponSwitch];
+  base[kPauseOnWeaponSwitch] = 0;
+  __imp__sub_8229DA78(ctx, base);
+  base[kPauseOnWeaponSwitch] = pause;
+}
+
+REX_EXTERN(__imp__sub_8229DD58);
+REX_EXTERN(sub_8229DD58) {
+  const bool kbm = g_radial_kbm.exchange(false);
+  if (!kbm) {
+    __imp__sub_8229DD58(ctx, base);
+    return;
+  }
+  const uint8_t pause = base[kPauseOnWeaponSwitch];
+  base[kPauseOnWeaponSwitch] = 0;
+  __imp__sub_8229DD58(ctx, base);
+  base[kPauseOnWeaponSwitch] = pause;
+}
+
+REX_EXTERN(__imp__sub_8229DFB0);
+REX_EXTERN(sub_8229DFB0) {
+  if (!g_radial_kbm.load()) {
+    __imp__sub_8229DFB0(ctx, base);
+    return;
+  }
+  constexpr uint32_t kSticks = 0x83710690;
+  uint8_t saved[80];
+  std::memcpy(saved, base + kSticks, sizeof(saved));
+  std::memcpy(base + kSticks, saved + 40, 8);
+  base[kSticks + 36] = saved[76];
+  base[kSticks + 37] = saved[77];
+  __imp__sub_8229DFB0(ctx, base);
+  std::memcpy(base + kSticks, saved, 8);
+  base[kSticks + 36] = saved[36];
+  base[kSticks + 37] = saved[37];
+}
+
+REX_EXTERN(__imp__sub_8229CD70);
+REX_EXTERN(__imp__sub_8216A038);
+REX_EXTERN(sub_8216A038) {  // player controls, once per frame
+  __imp__sub_8216A038(ctx, base);
+  const int key = g_weapon_key.exchange(0);
+  if (!key || !KbmRebornLayout()) return;
+  constexpr uint32_t kSlots = 0x82FFE658;
+  const uint32_t player = REX_LOAD_U32(kPlayer);
+  if (!player || REX_LOAD_U32(0x8370DAE4) != 0) return;  // no player / game paused
+  rex::CallFrame frame(ctx);
+  __imp__sub_8229CD70(frame.ctx, base);  // fill the slots from the inventory
+  int slot = key;
+  if (key == 1) {  // melee; fists when there is none or it is already in hand
+    const uint32_t melee = REX_LOAD_U32(kSlots + 4);
+    slot = (melee == 0 || melee == REX_LOAD_U32(player + 3548)) ? 0 : 1;
+  }
+  if (REX_LOAD_U32(kSlots + slot * 4) == 0) return;  // nothing in that slot
+  REX_STORE_U32(0x82FFE654, 0);
+  base[0x8370DE69] = 0;
+  REX_STORE_U32(0x8370DE98, uint32_t(slot));
+  const uint8_t pause = base[kPauseOnWeaponSwitch];
+  base[kPauseOnWeaponSwitch] = 0;
+  rex::CallFrame close(ctx);
+  __imp__sub_8229DD58(close.ctx, base);
+  base[kPauseOnWeaponSwitch] = pause;
 }
