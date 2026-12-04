@@ -622,3 +622,14 @@ and writes the wanted version, then TriggerPhysicalMemoryCallbacks; device = las
   tab prompts kept the Xbox LT / RT pictures (the on-foot picture set had no tab entries).
 - Fix: on foot, a game screen up with the gameplay camera idle > 200 ms (or the paused flag 0x8370DAE4 set) is the
   pause menu, the same test the in-vehicle map uses. The tab pictures are Q / E in every picture set.
+
+## R63 - optimisation (user: "optimise the game a bit more")
+Logs 095 / 096: menus / calm areas 100-150 fps, outdoors on foot 72-96, driving 56-75 with up to 23 % of frames
+over 20 ms. Known since R26: CPU-bound. Two changes:
+- native_crt.cpp: the game's memset sub_82702DD0 / memcpy sub_82702900 (both checked in our generated code) run as
+  host memset / memmove (Saints Reborn's item; native_crt = false for the A/B). Ranges crossing 0xE0000000 or
+  touching 0x7F000000-0x7FFFFFFF (GPU registers) go to the originals.
+- profiler.cpp + profiler_win.cpp: our own sampling profiler (profile_log, off by default): every 4 ms each thread's
+  RIP -> game function via PPCFuncMappings (sorted by host address) or module; every 10 s the log lists busy
+  threads with their top functions and the top game functions overall. Evidence for the next step (no guessing).
+Test run: .\rex_test.ps1 -GameArgs '--profile_log=true' - drive around downtown for a few minutes.

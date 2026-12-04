@@ -25,6 +25,9 @@ set(SAINTSROW_SOURCES
     src/wait_spin.cpp
     src/kbm_layout.cpp
     src/kbm_glyphs.cpp
+    src/native_crt.cpp
+    src/profiler.cpp
+    src/profiler_win.cpp
 )
 
 if(WIN32)

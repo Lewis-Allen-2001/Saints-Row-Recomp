@@ -42,6 +42,7 @@ void OptionsMenuPoll(uint8_t* base);   // options_menu.cpp
 void EnforceGameSettings(uint8_t* base);  // startup_settings.cpp
 void RenderDocPoll();                    // renderdoc_capture.cpp
 void FileReadStatsPoll();                // wait_spin.cpp
+void ProfilerPoll();                     // profiler.cpp
 
 namespace {
 
@@ -166,4 +167,5 @@ REX_EXTERN(sub_8262FFE0) {  // per-frame render entry
   EnforceGameSettings(base);
   RenderDocPoll();
   FileReadStatsPoll();
+  ProfilerPoll();
 }
