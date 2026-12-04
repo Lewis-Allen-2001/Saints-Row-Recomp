@@ -2,7 +2,7 @@
 
 ## Saints Reborn by Whompay
 https://github.com/whompay/SaintsReborn - Apache License 2.0.
-Ideas and game addresses from Saints Reborn are used in this project (see SAINTSREBORN_NOTES.md), currently:
+Ideas and game addresses from Saints Reborn are used in this project (see docs/SAINTSREBORN_NOTES.md), currently:
 - runtime/tiling.cpp - single-pass rendering (render configs at 0x827D6D38, hook on sub_82183008).
 - runtime/occlusion.cpp - occlusion query GetData (sub_825D4748) and its query / report layout.
 - rex/saintsrow_manifest.toml - the list of vtable-only function addresses (also found independently by our XenonRecomp run).

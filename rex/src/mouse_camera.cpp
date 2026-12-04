@@ -1,6 +1,6 @@
 // Mouse camera (2026-12-01): the mouse turns the on-foot / vehicle camera directly, instead of pretending to be a
 // thumbstick. Our own code; the camera addresses come from Saints Reborn's notes (Apache License 2.0, see
-// SAINTSREBORN_NOTES.md item 5 and THIRD_PARTY_NOTICES.md).
+// docs/SAINTSREBORN_NOTES.md item 5 and THIRD_PARTY_NOTICES.md).
 //
 // sub_8210D518 updates the third-person camera once per frame, f1 = frame time in seconds. The camera object is at
 // 0x827D9778: +320 horizontal and +336 vertical turn input. While it runs, the game's stick-style acceleration is

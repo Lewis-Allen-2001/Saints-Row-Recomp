@@ -86,48 +86,7 @@ REX_EXTERN(sub_827174E8) {  // WaitForSingleObject(handle r3, milliseconds r4)
   __imp__sub_827174E8(ctx, base);
 }
 
-// ---- Long waits (R53): the ~2.00 s freezes, three per session, at cutscene starts. Every game wait / sleep wrapper
-// that calls the kernel (found from the generated code: KeDelayExecutionThread, NtWaitForSingleObjectEx,
-// NtWaitForMultipleObjectsEx, KeWaitForSingleObject, KeWaitForMultipleObjects) is timed; a call taking over
-// long_wait_log_ms is logged with its caller (return address) and arguments. ----
-REXCVAR_DEFINE_INT32(long_wait_log_ms, 500, "Saints Row",
-                     "Log game waits / sleeps longer than this many milliseconds, with their caller (0 = off)")
-    .range(0, 60000);
-
-namespace {
-std::atomic<int> g_long_wait_lines{0};
-void LogIfLong(const char* name, uint32_t lr, uint32_t r3, uint32_t r4, uint32_t r5,
-               std::chrono::steady_clock::time_point start, uint32_t result) {
-  const int32_t limit = REXCVAR_GET(long_wait_log_ms);
-  if (limit <= 0) return;
-  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-  if (ms < limit || g_long_wait_lines.fetch_add(1) >= 200) return;
-  REXLOG_INFO("[saintsrow] long wait: {} took {} ms, called from {:08X} (r3 {:08X} r4 {:08X} r5 {:08X}) -> {:08X}", name,
-              ms, lr, r3, r4, r5, result);
-}
-}  // namespace
-
-#define SR_TIMED_WAIT(fn, label)                                                                  \
-  REX_EXTERN(__imp__##fn);                                                                         \
-  REX_EXTERN(fn) {                                                                                 \
-    const uint32_t lr = uint32_t(ctx.lr), r3 = ctx.r3.u32, r4 = ctx.r4.u32, r5 = ctx.r5.u32;       \
-    const auto start = std::chrono::steady_clock::now();                                           \
-    __imp__##fn(ctx, base);                                                                        \
-    LogIfLong(label, lr, r3, r4, r5, start, ctx.r3.u32);                                           \
-  }
-
-SR_TIMED_WAIT(sub_8271BEF0, "sleep (KeDelayExecutionThread)")
-SR_TIMED_WAIT(sub_82717030, "wait 82717030 (NtWaitForSingleObjectEx)")
-SR_TIMED_WAIT(sub_8271C2E8, "WaitForSingleObjectEx")
-SR_TIMED_WAIT(sub_8275AFC0, "wait 8275AFC0 (NtWaitForMultipleObjectsEx)")
-SR_TIMED_WAIT(sub_825DF548, "D3D wait 825DF548 (KeWaitForSingleObject)")
-SR_TIMED_WAIT(sub_825DF970, "D3D wait 825DF970 (KeWaitForSingleObject)")
-SR_TIMED_WAIT(sub_825E28E0, "D3D wait 825E28E0 (KeWaitForSingleObject)")
-SR_TIMED_WAIT(sub_8260CAD8, "wait 8260CAD8 (KeWaitForSingleObject)")
-SR_TIMED_WAIT(sub_8260CBA0, "wait 8260CBA0 (KeWaitForSingleObject)")
-SR_TIMED_WAIT(sub_8260D180, "wait 8260D180 (KeWaitForMultipleObjects)")
-
-// ---- Minimum load time (R54). Found with the long-wait log: at every cutscene / mission transition the main thread
+// ---- Minimum load time (R54). Found with a wait-timing log (R53, since removed): at every cutscene / mission transition the main thread
 // slept 1292-1802 ms from 0x821F7F38. sub_821F7640 polls until loading is done (sub_82103F08, Sleep(1) between
 // polls), measures the time since the transition began and, if under 2000 ms, calls Sleep(2000 - elapsed): a
 // minimum 2 s load time. On the Xbox 360 it hid behind the transition; here the picture just freezes. Loading is
@@ -145,51 +104,4 @@ REX_EXTERN(sub_82716020) {  // Sleep(milliseconds r3)
     return;
   }
   __imp__sub_82716020(ctx, base);
-}
-
-// ---- File reads (R55): is a packfile RAM cache worth it? ReadFile (sub_82716408: NtReadFile, waits for async reads)
-// is timed; every 10 s the log shows reads, MB, total / longest ms, and the share on the main (frame) thread. The SDK
-// passes reads straight to Windows, whose file cache already serves repeated reads from RAM. ----
-namespace {
-std::atomic<uint64_t> g_reads, g_read_bytes, g_read_us, g_read_max_us, g_main_reads, g_main_read_us;
-std::atomic<uint64_t> g_main_thread_id{0};
-std::chrono::steady_clock::time_point g_read_window = std::chrono::steady_clock::now();
-uint64_t ThreadId() {
-  static thread_local const uint64_t id = std::hash<std::thread::id>()(std::this_thread::get_id());
-  return id;
-}
-}  // namespace
-
-// Every frame end (main thread): note the main thread; every 10 s write the read statistics.
-void FileReadStatsPoll() {
-  g_main_thread_id.store(ThreadId(), std::memory_order_relaxed);
-  const auto now = std::chrono::steady_clock::now();
-  if (now - g_read_window < std::chrono::seconds(10)) return;
-  g_read_window = now;
-  const uint64_t n = g_reads.exchange(0), bytes = g_read_bytes.exchange(0), us = g_read_us.exchange(0),
-                 max_us = g_read_max_us.exchange(0), mn = g_main_reads.exchange(0), mus = g_main_read_us.exchange(0);
-  if (n == 0) return;
-  REXLOG_INFO("[saintsrow] file reads (10 s): {} reads, {:.1f} MB, {:.1f} ms total, longest {:.1f} ms | main thread {} "
-              "reads, {:.1f} ms",
-              n, bytes / 1048576.0, us / 1000.0, max_us / 1000.0, mn, mus / 1000.0);
-}
-
-REX_EXTERN(__imp__sub_82716408);
-REX_EXTERN(sub_82716408) {  // ReadFile(handle r3, buffer r4, bytes r5, read r6, overlapped r7)
-  const uint32_t lr = uint32_t(ctx.lr), r3 = ctx.r3.u32, r4 = ctx.r4.u32, r5 = ctx.r5.u32;
-  const auto start = std::chrono::steady_clock::now();
-  __imp__sub_82716408(ctx, base);
-  const auto end = std::chrono::steady_clock::now();
-  const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(end - start).count());
-  g_reads.fetch_add(1, std::memory_order_relaxed);
-  g_read_bytes.fetch_add(r5, std::memory_order_relaxed);
-  g_read_us.fetch_add(us, std::memory_order_relaxed);
-  uint64_t prev = g_read_max_us.load(std::memory_order_relaxed);
-  while (us > prev && !g_read_max_us.compare_exchange_weak(prev, us)) {
-  }
-  if (ThreadId() == g_main_thread_id.load(std::memory_order_relaxed)) {
-    g_main_reads.fetch_add(1, std::memory_order_relaxed);
-    g_main_read_us.fetch_add(us, std::memory_order_relaxed);
-  }
-  LogIfLong("ReadFile", lr, r3, r4, r5, start, ctx.r3.u32);
 }

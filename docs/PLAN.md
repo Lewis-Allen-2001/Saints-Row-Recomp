@@ -657,3 +657,14 @@ GetRegisterInfo ~26 % -> ~2.5 % of the command thread). Driving 84-100 fps (was 
 3-21 per 10 s (was 100-190). Command thread still ~87 % busy in the slow stretches, now spread out: NVIDIA driver
 ~13 %, UpdateBindings ~6.5 %, vcruntime (memcpy) ~5 %, IssueDraw ~3 %, GetGuestTextureLayout ~2.8 %,
 UpdateSystemConstantValues ~2 %. Next candidates if wanted: cache GetGuestTextureLayout; look at UpdateBindings.
+
+## R65 - tidy-up and test build for friends (user: "tidy up the code ... package it up so my friends can test")
+Removed: the old XenonRecomp phase (runtime/, recomp/, patches/, setup/test/step scripts, FINDINGS.md, old tools),
+RenderDoc capture (renderdoc_capture.cpp, dump scripts), diagnostic logging (wait timing / ReadFile stats in
+wait_spin.cpp, "menu row" log, depth-of-field logs). Notes moved to docs/. Kept: fps log, layout / prompt changes,
+profiler (off by default).
+Added: package.ps1 -> dist\\SaintsRowPC-test-<date>-<commit>.zip (exe, SDK DLLs, default saintsrow.toml,
+tools\\kbm_glyphs.exe, Play.bat / play.ps1, "Report a problem.bat" / report.ps1, README.txt, notices, version.txt).
+play.ps1: AVX2 + VC++ runtime checks, asks for the tester's game folder once (game_folder.txt), makes kbm_glyphs.bin,
+starts the exe with --game_data_root. report.ps1: Notepad description + newest 3 logs + settings + PC details ->
+zip on the Desktop. .github/ISSUE_TEMPLATE/bug_report.md for GitHub reports.

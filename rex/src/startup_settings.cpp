@@ -170,31 +170,11 @@ void AspectPerFrame(uint8_t* base);  // aspect_ratio.cpp
 // handler (sub_8217F360 for fb_dof) puts Fb_params_sim at 0x838B4AD8: byte +177 = full-screen blur, +178 = depth of
 // field; the floats around +96..+136 hold the focal depths / radii. Cutscenes switch depth of field on; in this port
 // it blurs the whole frame (R13 screenshots vs Saints Reborn). With depth_of_field off we hold +178 at 0.
-// Every change the game makes is logged (up to 200 lines) with those floats, to see which effect a cutscene uses.
 namespace {
 constexpr uint32_t kFbParams = 0x838B4AD8;
-int g_fb_last_blur = -1, g_fb_last_dof = -1, g_fb_log_lines = 0;
 
 void FullscreenEffects(uint8_t* base) {
-  const int blur = base[kFbParams + 177], dof = base[kFbParams + 178];
-  if ((blur != g_fb_last_blur || dof != g_fb_last_dof) && g_fb_log_lines < 200) {
-    ++g_fb_log_lines;
-    std::string floats;
-    for (uint32_t o = 96; o <= 136; o += 4) {
-      const uint32_t u = ReadBE32(base, kFbParams + o);
-      float f;
-      std::memcpy(&f, &u, 4);
-      floats += " +" + std::to_string(o) + "=" + std::to_string(f);
-    }
-    REXLOG_INFO("[saintsrow] fullscreen effects: blur {} depth_of_field {}{} |{}", blur, dof,
-                (dof && !REXCVAR_GET(depth_of_field)) ? " (held off)" : "", floats);
-  }
-  g_fb_last_blur = blur;
-  g_fb_last_dof = dof;
-  if (dof && !REXCVAR_GET(depth_of_field)) {
-    base[kFbParams + 178] = 0;
-    g_fb_last_dof = 0;
-  }
+  if (base[kFbParams + 178] && !REXCVAR_GET(depth_of_field)) base[kFbParams + 178] = 0;
 }
 }  // namespace
 
@@ -203,12 +183,6 @@ void FullscreenEffects(uint8_t* base) {
 REX_EXTERN(__imp__sub_8210AE80);
 REX_EXTERN(sub_8210AE80) {
   __imp__sub_8210AE80(ctx, base);
-  static int logged = 0;
-  if (base[kFbParams + 178] && logged < 5) {
-    ++logged;
-    REXLOG_INFO("[saintsrow] cutscene camera set depth of field ({})",
-                REXCVAR_GET(depth_of_field) ? "kept on" : "switched off");
-  }
   if (!REXCVAR_GET(depth_of_field)) base[kFbParams + 178] = 0;
 }
 

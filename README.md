@@ -1,32 +1,37 @@
-# Saints Row (Xbox 360) PC recompilation
+# Saints Row (Xbox 360) PC port
 
-A static recompilation of Saints Row (Xbox 360) to a native Windows program, built with XenonRecomp.
+A native Windows version of Saints Row (Xbox 360), statically recompiled with the
+[ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) (v0.10.0) plus our own game fixes, keyboard / mouse layer and
+SDK patches.
 
-**This repository holds no game data.** You need your own copy of the game. The C++ that XenonRecomp generates from the game's executable (`ppc/`) is derived from the game, so it is not committed either: each person generates it locally with the scripts.
+**This repository holds no game data.** You need your own copy of the game. The C++ the SDK generates from the game's
+executable is derived from the game, so it's generated locally and never committed (nor are game files, `rex/assets/`,
+build output or `kbm_glyphs.bin`).
 
-- `test.ps1`: one-step test. Builds, runs the game hands-free (presses A on its own), stops after 60 s and writes `test_summary.txt`.
-- `PLAN.md`: the step-by-step plan and the rules we follow.
-- `FINDINGS.md`: what we have learned, what was ruled out, and which workarounds are active.
-- `runtime/`: the PC side: memory, Xbox kernel/XAM functions, virtual GPU, audio, input, window.
-- `recomp/`: XenonRecomp config, function-boundary fixes and switch tables for this game.
-- `patches/`: our fixes to third-party tools, applied by `setup.ps1`.
+## Building and testing (developer)
 
----
+Needs Visual Studio 2022 (C++ workload, clang), CMake, Ninja and git. Run from an x64 Native Tools prompt.
 
-## Workspace notes
+- `.\rex_test.ps1` pulls, builds the SDK (with `rex\sdk-patches`, first time / when they change) and the game, runs
+  it and writes `rex_test_summary.txt`. Options: `-Seconds 300`, `-GameArgs '--name=value'`.
+- `.\rex_setup.ps1` does the build and run on its own (`-Game <folder>`, `-Sdk <folder>`, `-NoRun`).
+- `--profile_log=true` turns on the built-in sampling profiler (busy threads and functions in the log every 10 s).
 
-## What I found
-- **default.xex**: title ID 545107D1, base 0x82000000, image 0x2160000 (~35 MB of code and data), entry point 0x827178B0. It's AES-encrypted with simple (non-LZX) compression. It imports only `xboxkrnl.exe` and `xam.xex`.
-- **Packfiles** (`.vpp_xbox2`) use Volition VPP v3, big-endian. Some are stored as-is and some use per-file zlib. `tools\vpp_unpack.py` handles both. It was tested on `shaders` (232 files) and `misc` (2,642 files).
-- **The game logic is mostly Lua**: `misc` alone has 883 plain-text `.lua` mission and cutscene scripts, plus 1,072 `.xtbl` XML data tables. Those run unchanged on PC once the engine runs.
-- **There are PC leftovers**: `.vf3_pc` fonts (a cancelled PC version), which the PC build can use directly.
-- **The shaders are compiled Xbox 360 GPU code**: `.fxo_xbox2`, `.vso`, `.pso`, built with the "Xbox 360 Shader Compiler 2.0". They need XenosRecomp, and possibly some adapting because they're effect files. **This is the hardest part of this port.**
-- Videos are Bink 1 (`.bik`), which FFmpeg can decode. Music is `.wma`.
+## Test build for friends
 
-## Steps
-1. Open **x64 Native Tools Command Prompt for VS 2022** and change to this folder:
-   `cd /d "D:\SaintsRowRecomp\SR-PC-Kit"`
-2. `powershell -ExecutionPolicy Bypass -File .\setup.ps1`. This builds XenonRecomp and XenosRecomp and analyses the XEX.
-3. Optional: `powershell -ExecutionPolicy Bypass -File .\unpack_assets.ps1` unpacks all game data into `assets\`.
-4. Decrypt the XEX to a flat image, run `python tools\find_recomp_addrs.py default.bin`, fill in `recomp\saintsrow_config.toml`, then run XenonRecomp on it. The output is C++ code in `ppc\`.
-5. Then comes the long part: build the PC program around that code (memory, kernel/XAM functions, graphics, audio, input). Use UnleashedRecomp as the reference.
+`.\package.ps1` (after a build) makes `dist\SaintsRowPC-test-<date>-<commit>.zip`: the exe, the SDK DLLs, default
+settings, `Play.bat` (asks for the tester's own game folder, checks the PC, makes the keyboard button pictures) and
+`Report a problem.bat` (zips the tester's description, newest logs, settings and PC details onto their Desktop).
+Tester instructions: `package/README.txt`.
+
+## Layout
+
+- `rex/src/` - our code: game fixes, frame rate, aspect ratio, resolution, options menu rows, keyboard / mouse
+  layout and button prompts, native memcpy / memset, profiler.
+- `rex/sdk-patches/` - our changes to the SDK, applied in order by `rex_setup.ps1`.
+- `rex/saintsrow_manifest.toml`, `rex/saintsrow.default.toml` - codegen manifest and default settings.
+- `tools/kbm_glyphs/` - draws the keyboard / mouse button pictures over the game's button textures.
+- `package/` - the tester scripts and README that go into the zip.
+- `docs/PLAN.md` - the full work log (what was tried, measured and why); `docs/SAINTSREBORN_NOTES.md`,
+  `docs/REXGLUE_NOTES.md` - research notes.
+- `THIRD_PARTY_NOTICES.md` - credits (ReXGlue SDK, Saints Reborn by Whompay).

@@ -1,7 +1,0 @@
-cmake_minimum_required(VERSION 3.20)
-project(xexdump)
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../deps/XenonRecomp xenon EXCLUDE_FROM_ALL)
-add_executable(xexdump main.cpp)
-target_link_libraries(xexdump PRIVATE XenonUtils)

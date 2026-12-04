@@ -1,7 +1,8 @@
 # Saints Row PC port - settings.
 # rex_setup.ps1 copies this file next to saintsrow.exe as saintsrow.toml the first time (an existing saintsrow.toml
 # is never overwritten - edit that one). Changes apply the next time the game starts.
-# Most settings can also be changed in the game: F4 opens the settings overlay (it saves to saintsrow.toml).
+# Several settings can also be changed in the game: OPTIONS > DISPLAY (shadows, frame rate limit, depth of field,
+# aspect ratio, resolution).
 
 # ---- Render resolution ----
 # Saints Row always draws its picture at 1280 x 720. This draws it at a multiple of that size instead (sharper, but
@@ -12,8 +13,7 @@
 resolution_scale = 2
 
 # ---- Screen ----
-# true = fullscreen, false = a window (window_width x window_height; 0 = default size). Alt+Enter is not needed:
-# fullscreen can also be switched in the F4 overlay.
+# true = fullscreen, false = a window (window_width x window_height; 0 = default size).
 fullscreen = true
 window_width = 0
 window_height = 0

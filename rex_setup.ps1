@@ -1,8 +1,7 @@
-﻿# rex_setup.ps1 - our own Saints Row port on the ReXGlue SDK, phase 1 (2026-12-01).
+﻿# rex_setup.ps1 - builds and runs the Saints Row PC port on the ReXGlue SDK.
 #
-# Builds the STOCK ReXGlue SDK (no Saints Reborn patch) and a fresh project of our own in .\rex, from your
-# default.xex, then starts it. Goal of phase 1: see how far the unmodified SDK gets with this game (and which
-# analysis errors / fixes our manifest needs). Our old runtime (runtime\, test.ps1) is untouched.
+# Builds the ReXGlue SDK with our patches (rex\sdk-patches) and flags (only when they change), generates the game's
+# C++ from your default.xex, builds the project in .\rex, makes the keyboard button pictures and starts the game.
 #
 # Usage (from the SR-PC-Kit folder):
 #   .\rex_setup.ps1                 SDK (first time only) + project + build + run

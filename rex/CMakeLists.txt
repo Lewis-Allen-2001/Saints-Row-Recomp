@@ -21,7 +21,6 @@ set(SAINTSROW_SOURCES
     src/shadow_lock_fix.cpp
     src/options_menu.cpp
     src/aspect_ratio.cpp
-    src/renderdoc_capture.cpp
     src/wait_spin.cpp
     src/kbm_layout.cpp
     src/kbm_glyphs.cpp
