@@ -601,3 +601,7 @@ wheel open: camera turn input zeroed. Hooks (Saints Reborn facts): wheel open / 
 pause_on_weapon_switch 0x8370DED5 = 0, update sub_8229DFB0 reads the right stick (mouse pointer) in the left's place
 (stick block 0x83710690); 1-7 -> after player controls sub_8216A038: sub_8229CD70 fills slots 0x82FFE658, slot index
 0x8370DE98, then the close. Pause map: mouse speed -> left stick. Not ported: wheel zoom, taxi / subway maps.
+R58 result: 1-7, Tab map, Q wheel with mouse all work. Bug: in a vehicle the map couldn't be navigated and W picked
+a waypoint (vehicle keys: W = A). R59: Context::kMap = in a vehicle + a game screen up (0x839E0DF8 / 0x839E0FB0 /
+0x82FFE434 / 0x82FFE43C) + gameplay camera idle > 200 ms (mouse_camera.cpp CameraIdleMs) - Saints Reborn's
+map_screen test; pause-menu controls (W / S stick, mouse pans, click = A, Esc / Tab = B).

@@ -47,6 +47,7 @@ __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
 }
 
 void MouseReadDelta(double& dx, double& dy);  // mouse_camera.cpp
+int64_t CameraIdleMs();                       // mouse_camera.cpp
 
 REXCVAR_DEFINE_STRING(kbm_layout, "reborn", "Saints Row",
                       "Keyboard / mouse layout: reborn (changes with on foot / vehicle / menus, as Saints Reborn) or "
@@ -100,7 +101,16 @@ struct Pad {
   int lx = 0, ly = 0;
 };
 
-enum class Context { kFrontEnd, kPause, kCreator, kCutscene, kOnFoot, kVehicle };
+// kMap (R59): a screen opened while sitting in a vehicle - the map from Tab / Start there isn't the pause screen
+// (0x82FFB84C), so the vehicle keys stayed on (W = A picked a waypoint). Saints Reborn's test: in a vehicle, a game
+// screen up (0x839E0DF8, 0x839E0FB0, 0x82FFE434 or 0x82FFE43C set), the gameplay camera idle > 200 ms (paused), no
+// cutscene. It gets the pause menu's controls.
+enum class Context { kFrontEnd, kPause, kCreator, kCutscene, kOnFoot, kVehicle, kMap };
+
+bool AnyScreenUp(uint8_t* base) {
+  return REX_LOAD_U32(0x839E0DF8) != 0 || REX_LOAD_U32(0x839E0FB0) != 0 || REX_LOAD_U32(0x82FFE434) != 0 ||
+         REX_LOAD_U32(0x82FFE43C) != 0;
+}
 
 Context CurrentContext(uint8_t* base) {
   if (REX_LOAD_U32(kPlayer) == 0) return Context::kFrontEnd;
@@ -108,7 +118,8 @@ Context CurrentContext(uint8_t* base) {
   if (REX_LOAD_U32(kCreatorFlag) == 1 || screen == kCreatorScreen) return Context::kCreator;
   if (screen == kPauseScreen) return Context::kPause;
   if (base[kCutscene] || base[kScriptedCutscene]) return Context::kCutscene;
-  return PlayerInVehicle(base) ? Context::kVehicle : Context::kOnFoot;
+  if (!PlayerInVehicle(base)) return Context::kOnFoot;
+  return AnyScreenUp(base) && CameraIdleMs() > 200 ? Context::kMap : Context::kVehicle;
 }
 
 const char* Name(Context c) {
@@ -119,6 +130,7 @@ const char* Name(Context c) {
     case Context::kCutscene: return "cutscene";
     case Context::kOnFoot: return "on foot";
     case Context::kVehicle: return "vehicle";
+    case Context::kMap: return "map (in a vehicle)";
   }
   return "?";
 }
@@ -133,14 +145,15 @@ Pad ReadKeys(Context c) {
     if (down) p.buttons |= button;
   };
   const bool esc = Down(kVkEscape) && !g_esc_blocked;
-  const bool esc_is_b = c == Context::kFrontEnd || c == Context::kPause;
+  const bool menu = c == Context::kPause || c == Context::kMap;
+  const bool esc_is_b = c == Context::kFrontEnd || menu;
 
   // Everywhere.
   const bool in_play = c == Context::kOnFoot || c == Context::kVehicle;
   press((esc && !esc_is_b) || Down('M') || (Down(kVkTab) && in_play && !g_tab_blocked), kStart);
   press(Down(kVkTab) && c == Context::kFrontEnd, kBack);
   press(Down(kVkReturn), kA);
-  press(Down(kVkBack) || (esc && esc_is_b) || (Down(kVkTab) && c == Context::kPause && !g_tab_blocked), kB);
+  press(Down(kVkBack) || (esc && esc_is_b) || (Down(kVkTab) && menu && !g_tab_blocked), kB);
   press(Down(kVkUpArrow), kUp);
   press(Down(kVkDownArrow), kDown);
   press(Down(kVkLeftArrow), kLeft);
@@ -156,6 +169,7 @@ Pad ReadKeys(Context c) {
       if (Down('E')) p.rt = 0xFF;
       break;
     case Context::kPause:
+    case Context::kMap:
       p.ly = w_s * 32767;
       press(Down(kVkLButton), kA);
       press(Down('Y'), kY);
@@ -243,7 +257,7 @@ void MouseForMenus(Context c, Pad& k, int& rx, int& ry) {
     return;
   }
   g_radial_was_held = false;
-  if (c == Context::kPause && g_map_mouse.load()) {
+  if ((c == Context::kPause || c == Context::kMap) && g_map_mouse.load()) {
     // Pause map: it pans with the left stick; mouse speed becomes stick deflection (WASD wins on its axis).
     double dx, dy;
     MouseReadDelta(dx, dy);
@@ -308,7 +322,7 @@ REX_EXTERN(sub_827166D0) {  // XInputGetState(user r3, XINPUT_STATE* r4) -> resu
   const bool focus = GameHasFocus();
   const bool in_play = c == Context::kOnFoot || c == Context::kVehicle;
   g_radial_held.store(focus && in_play && Down('Q'));
-  g_map_mouse.store(focus && c == Context::kPause);
+  g_map_mouse.store(focus && (c == Context::kPause || c == Context::kMap));
   if (!focus) return;
   Pad k = ReadKeys(c);
   int rx = 0, ry = 0;

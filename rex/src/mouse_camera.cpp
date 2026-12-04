@@ -11,6 +11,8 @@
 
 #include <rex/cvar.h>
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -73,11 +75,20 @@ void MouseReadDelta(double& dx, double& dy) {
   if (!g_captured) { g_captured = true; while (ShowCursor(0) >= 0) {} }
 }
 
+// When the gameplay camera last ran (it stops while a screen pauses the game) - kbm_layout.cpp's map test.
+std::atomic<int64_t> g_camera_last_ms{0};
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+int64_t CameraIdleMs() { return NowMs() - g_camera_last_ms.load(); }
+
 bool KbmRadialActive();  // kbm_layout.cpp: the Q weapon wheel is open (the mouse points at it)
 bool KbmMouseTaken();    // kbm_layout.cpp: the mouse is used by the wheel / the pause map
 
 REX_EXTERN(__imp__sub_8210D518);  // the original (recompiled) function
 REX_EXTERN(sub_8210D518) {
+  g_camera_last_ms.store(NowMs());
   if (KbmRadialActive()) {
     // Weapon wheel open: the right stick carries the mouse pointer, so the camera doesn't turn with it.
     StoreF(base, kCamera + 320, 0.0f);
