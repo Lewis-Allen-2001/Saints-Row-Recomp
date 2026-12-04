@@ -9,6 +9,8 @@
 // ~5 % faster. Wait points (return addresses into the game):
 //   0x821894DC  frame kick: the main thread hands over the frame and waits             (wait_spin_kick_us)
 //   0x82637174  job join: the main / render threads wait for a job they posted          (wait_spin_join_us)
+//               R52 A/B: the spin caught the job only 1 in 3 times and the runs tied (100.9 vs 98.0 fps,
+//               user preferred off) - off by default since R53; the frame kick spin stays (Saints Reborn's default).
 //   0x82636958  worker idle: a job worker waits for the next job (off by default)       (wait_spin_worker_us)
 // 0 turns one off. Every 2^16 waits per point the log shows how often the spin won.
 
@@ -25,7 +27,7 @@
 REXCVAR_DEFINE_INT32(wait_spin_kick_us, 100, "Saints Row",
                      "Frame kick wait (0x821894DC): poll this many microseconds before blocking (0 = off)")
     .range(0, 1000);
-REXCVAR_DEFINE_INT32(wait_spin_join_us, 100, "Saints Row",
+REXCVAR_DEFINE_INT32(wait_spin_join_us, 0, "Saints Row",
                      "Job join wait (0x82637174): poll this many microseconds before blocking (0 = off)")
     .range(0, 1000);
 REXCVAR_DEFINE_INT32(wait_spin_worker_us, 0, "Saints Row",
@@ -81,3 +83,45 @@ REX_EXTERN(sub_827174E8) {  // WaitForSingleObject(handle r3, milliseconds r4)
   ctx.lr = lr;
   __imp__sub_827174E8(ctx, base);
 }
+
+// ---- Long waits (R53): the ~2.00 s freezes, three per session, at cutscene starts. Every game wait / sleep wrapper
+// that calls the kernel (found from the generated code: KeDelayExecutionThread, NtWaitForSingleObjectEx,
+// NtWaitForMultipleObjectsEx, KeWaitForSingleObject, KeWaitForMultipleObjects) is timed; a call taking over
+// long_wait_log_ms is logged with its caller (return address) and arguments. ----
+REXCVAR_DEFINE_INT32(long_wait_log_ms, 500, "Saints Row",
+                     "Log game waits / sleeps longer than this many milliseconds, with their caller (0 = off)")
+    .range(0, 60000);
+
+namespace {
+std::atomic<int> g_long_wait_lines{0};
+void LogIfLong(const char* name, uint32_t lr, uint32_t r3, uint32_t r4, uint32_t r5,
+               std::chrono::steady_clock::time_point start, uint32_t result) {
+  const int32_t limit = REXCVAR_GET(long_wait_log_ms);
+  if (limit <= 0) return;
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  if (ms < limit || g_long_wait_lines.fetch_add(1) >= 200) return;
+  REXLOG_INFO("[saintsrow] long wait: {} took {} ms, called from {:08X} (r3 {:08X} r4 {:08X} r5 {:08X}) -> {:08X}", name,
+              ms, lr, r3, r4, r5, result);
+}
+}  // namespace
+
+#define SR_TIMED_WAIT(fn, label)                                                                  \
+  REX_EXTERN(__imp__##fn);                                                                         \
+  REX_EXTERN(fn) {                                                                                 \
+    const uint32_t lr = uint32_t(ctx.lr), r3 = ctx.r3.u32, r4 = ctx.r4.u32, r5 = ctx.r5.u32;       \
+    const auto start = std::chrono::steady_clock::now();                                           \
+    __imp__##fn(ctx, base);                                                                        \
+    LogIfLong(label, lr, r3, r4, r5, start, ctx.r3.u32);                                           \
+  }
+
+SR_TIMED_WAIT(sub_8271BEF0, "sleep (KeDelayExecutionThread)")
+SR_TIMED_WAIT(sub_82716408, "wait 82716408 (NtWaitForSingleObjectEx)")
+SR_TIMED_WAIT(sub_82717030, "wait 82717030 (NtWaitForSingleObjectEx)")
+SR_TIMED_WAIT(sub_8271C2E8, "WaitForSingleObjectEx")
+SR_TIMED_WAIT(sub_8275AFC0, "wait 8275AFC0 (NtWaitForMultipleObjectsEx)")
+SR_TIMED_WAIT(sub_825DF548, "D3D wait 825DF548 (KeWaitForSingleObject)")
+SR_TIMED_WAIT(sub_825DF970, "D3D wait 825DF970 (KeWaitForSingleObject)")
+SR_TIMED_WAIT(sub_825E28E0, "D3D wait 825E28E0 (KeWaitForSingleObject)")
+SR_TIMED_WAIT(sub_8260CAD8, "wait 8260CAD8 (KeWaitForSingleObject)")
+SR_TIMED_WAIT(sub_8260CBA0, "wait 8260CBA0 (KeWaitForSingleObject)")
+SR_TIMED_WAIT(sub_8260D180, "wait 8260D180 (KeWaitForMultipleObjects)")

@@ -558,3 +558,8 @@ R51 result: user "felt smoother"; header change confirmed in the build. No A/B r
 R52: wait_spin.cpp (Saints Reborn's measured spin-then-block): WaitForSingleObject sub_827174E8 hooked; poll for
 wait_spin_kick_us (100) at 0x821894DC, wait_spin_join_us (100) at 0x82637174, wait_spin_worker_us (0) at 0x82636958
 before blocking. A/B: -GameArgs '--wait_spin_kick_us=0','--wait_spin_join_us=0'. Log: "wait spin ... won / blocked".
+R52 result (A/B, same route): spin on 100.9 fps / 1.05 % > 20 ms, off 98.0 / 1.17 % - a tie; user felt off smoother;
+job-join spin won only 1 in 3. R53: join spin default 0, kick spin 100 stays. Both runs ~1 % slow frames (was ~3 %).
+The 3 x ~2005 ms freezes coincide with cutscene starts (DOF switches on within 1 s). R53: every game wait / sleep
+wrapper timed (sub_8271BEF0 sleep, 82716408 / 82717030 / 8271C2E8 / 8275AFC0, D3D 825DF548 / 825DF970 / 825E28E0,
+8260CAD8 / 8260CBA0 / 8260D180); waits > long_wait_log_ms (500) logged with caller and arguments.
