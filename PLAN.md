@@ -644,3 +644,11 @@ R63b: (1) SDK built with our flags (rex_setup.ps1 $SdkFlags): -march=x86-64-v3 (
 debug symbols (-g -gcodeview -> PDBs); profiler_win.cpp names SDK positions with DbgHelp (SymFromAddr), so the next
 profile shows which command-thread functions cost the time. Full SDK rebuild (stamp includes the flags). (2) Prompt
 scan: a cheap 8-byte prefilter (+0x40) before hashing a page; periodic scan every 10 s.
+R63b result (log 100; user: "felt smoother"): SDK symbols work. Still the same limit (GPU command thread 89-93 % in
+the slow stretches). Its time, named: CommandProcessor::WriteRegister ~9 %, D3D12CommandProcessor::WriteRegister ~7 %,
+RegisterFile::GetRegisterInfo ~10 % (!), UpdateBindings ~5 %, ExecutePacketType0 ~3 %, NVIDIA driver ~8 %.
+R64: SDK patch 0007 (src/graphics/command_processor.cpp): (1) WriteRegister looked every register write up in
+GetRegisterInfo (a switch over all registers with a guarded static per case) only for a debug message - now a
+table built once; (2) type-0 packets with consecutive registers use WriteRegisterRangeFromRing, so the D3D12
+command processor's range path copies shader / fetch constant blocks at once (as Xenia canary does) instead of one
+virtual WriteRegister per register. Same register results; patch change -> SDK rebuild.
