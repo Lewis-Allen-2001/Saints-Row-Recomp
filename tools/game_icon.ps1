@@ -68,7 +68,7 @@ for ($i = 0; $i -lt $blocks; $i++) {
     if ($zeros -gt 0) { $z = New-Object byte[] $zeros; $image.Write($z, 0, $zeros) }
 }
 $img = $image.ToArray()
-$loadAddress = [uint32]0x82000000
+$loadAddress = [int64]2181038080   # 0x82000000 (a PowerShell 0x8... literal would be a negative Int32)
 
 # ---- the XDBF resource and its title icon ----
 $png = $null
