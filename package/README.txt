@@ -7,23 +7,25 @@ expect bugs, and please report them (see "Reporting a problem" below).
 You need your OWN copy of the Xbox 360 game. No game files come with this build.
 
 
+QUICK START
+-----------
+1. Right-click the zip file and choose "Extract All...". Put it somewhere with about 8 GB free (not in Program Files).
+2. Open the new folder and double-click Play.bat.
+   (If Windows says "Windows protected your PC", click "More info", then "Run anyway".)
+3. The first time, it asks for your game: pick the Saints Row disc image (.iso file) or default.xex from an
+   extracted copy of the game. An .iso is copied out once (a few minutes). It's remembered from then on.
+4. Say Yes to the Desktop shortcut, and start the game from there next time.
+
+That's it - no installing needed.
+
+
 WHAT YOU NEED
 -------------
 - Windows 10 or 11, 64-bit.
-- A processor with AVX2 (Intel 4th generation / AMD Ryzen or newer).
-- A DirectX 12 graphics card. Up-to-date drivers help.
-- The Microsoft Visual C++ Redistributable (x64). Play.bat tells you if it's missing.
-- Your Saints Row (Xbox 360) game files, extracted: a folder with default.xex and a "packfiles" folder in it.
-
-
-STARTING THE GAME
------------------
-1. Unzip this whole folder somewhere (not inside Program Files).
-2. Double-click Play.bat.
-3. The first time, choose your game folder (the one with default.xex). It's remembered for next time.
-   (To choose another folder later, delete game_folder.txt.)
-
-Keyboard button pictures are made from your game files the first time; this takes a few seconds.
+- A processor from roughly 2013 or newer (Intel 4th generation / AMD Ryzen). Play.bat tells you if it's too old.
+- A graphics card that supports DirectX 12, with up-to-date drivers.
+- Your own copy of Saints Row for Xbox 360, as a disc image (.iso) or extracted files. Digital "Games on Demand"
+  copies need converting to an .iso or folder first.
 
 
 CONTROLS
@@ -68,6 +70,9 @@ Resolution (needs a restart: 1280x720, 2560x1440 or 3840x2160 internal resolutio
 F7 cycles the shadow quality (high / low / off).
 Other settings are in saintsrow.toml (open it with Notepad; the comments explain each one).
 Please don't use the F4 overlay - it can save settings that break the game; use the in-game options instead.
+
+
+To pick a different copy of the game later, delete game_folder.txt (and the "game" folder, if an .iso was copied).
 
 
 KNOWN ISSUES

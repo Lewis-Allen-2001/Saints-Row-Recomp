@@ -668,3 +668,15 @@ tools\\kbm_glyphs.exe, Play.bat / play.ps1, "Report a problem.bat" / report.ps1,
 play.ps1: AVX2 + VC++ runtime checks, asks for the tester's game folder once (game_folder.txt), makes kbm_glyphs.bin,
 starts the exe with --game_data_root. report.ps1: Notepad description + newest 3 logs + settings + PC details ->
 zip on the Desktop. .github/ISSUE_TEMPLATE/bug_report.md for GitHub reports.
+
+## R66 - easier install for non-technical testers
+- package.ps1 copies the Microsoft C++ runtime DLLs (VS VC\Redist\MSVC\<newest>\x64\Microsoft.VC14x.CRT) next to the
+  exe: no Visual C++ Redistributable install (play.ps1 still offers it if they're missing).
+- play.ps1 first start: refuses to run from inside the zip (Play.bat checks too, with a message), Unblock-File on the
+  folder (no "downloaded from the internet" prompts for the exe), AVX2 check, then one file picker that takes the
+  game's disc image (.iso) or default.xex. An .iso is copied out with our own Xbox DVD file system reader (C# via
+  Add-Type: volume descriptor "MICROSOFT*XBOX*MEDIA" at +0x10000 from the partition start - 0 / 0xFD90000 XGD2 /
+  0x2080000 XGD3 / 0x18300000 XGD1; directory entries = binary tree of left / right (4-byte units), sector, size,
+  attributes, name) into .\game, with a free-space check and progress. Offers a Desktop shortcut (minimised window,
+  exe icon). Untested on a real image here (no C# compiler in the workspace).
+- README.txt: a 4-step quick start at the top.

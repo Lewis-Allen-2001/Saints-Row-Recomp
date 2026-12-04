@@ -1,7 +1,7 @@
 # package.ps1 - makes the test build zip for friends from the current build (run .\rex_test.ps1 first).
 #   .\package.ps1                  -> dist\SaintsRowPC-test-<date>-<commit>.zip
 #
-# The zip holds: saintsrow.exe and the SDK DLLs, a fresh saintsrow.toml (our defaults, not your own settings),
+# The zip holds: saintsrow.exe and the SDK DLLs, the Microsoft C++ runtime DLLs, a fresh saintsrow.toml (our defaults, not your own settings),
 # tools\kbm_glyphs.exe (makes the keyboard button pictures from the tester's own game files), Play.bat /
 # "Report a problem.bat" and their scripts, README.txt, THIRD_PARTY_NOTICES.md, LICENSE-ReXGlue.txt and version.txt.
 # Never in it: game files, kbm_glyphs.bin (made from game textures), logs, your saintsrow_options.txt / game_folder.txt.
@@ -27,6 +27,26 @@ New-Item -ItemType Directory -Force $stage, (Join-Path $stage "tools"), (Join-Pa
 Copy-Item $exe $stage
 Get-ChildItem $build -Filter "*.dll" | ForEach-Object { Copy-Item $_.FullName $stage }
 Copy-Item $glyphTool (Join-Path $stage "tools")
+
+# The Microsoft C++ runtime DLLs next to the exe (Microsoft allows this "app-local" copy), so testers don't have to
+# install the Visual C++ Redistributable.
+$crt = $null
+$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+if (Test-Path $vswhere) {
+    $vs = (& $vswhere -latest -products * -property installationPath | Select-Object -First 1)
+    if ($vs) {
+        $crt = Get-ChildItem (Join-Path $vs "VC\Redist\MSVC") -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^\d' } | Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Get-ChildItem (Join-Path $_.FullName "x64") -Directory -Filter "Microsoft.VC14*.CRT" -ErrorAction SilentlyContinue } |
+            Select-Object -First 1
+    }
+}
+if ($crt) {
+    Get-ChildItem $crt.FullName -Filter "*.dll" | ForEach-Object { Copy-Item $_.FullName $stage }
+    Write-Host "C++ runtime DLLs from $($crt.FullName)"
+} else {
+    Write-Host "Warning: Visual C++ runtime DLLs not found - testers may need the Visual C++ Redistributable (Play.bat offers it)." -ForegroundColor Yellow
+}
 Copy-Item (Join-Path $Kit "rex\saintsrow.default.toml") (Join-Path $stage "saintsrow.toml")
 foreach ($f in "play.ps1", "Play.bat", "report.ps1", "Report a problem.bat", "README.txt") {
     Copy-Item -LiteralPath (Join-Path $Kit "package\$f") $stage
