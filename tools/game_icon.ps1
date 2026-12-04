@@ -31,9 +31,9 @@ $headerCount = [int](BE32 $d 20)
 $formatInfo = -1; $resourceInfo = -1
 for ($i = 0; $i -lt $headerCount; $i++) {
     $key = BE32 $d (24 + $i * 8)
-    $value = [int](BE32 $d (28 + $i * 8))
-    if ($key -eq 0x3FF) { $formatInfo = $value }
-    if ($key -eq 0x2FF) { $resourceInfo = $value }
+    $value = [int64](BE32 $d (28 + $i * 8))   # some header values are addresses above 2^31
+    if ($key -eq 0x3FF) { $formatInfo = [int]$value }
+    if ($key -eq 0x2FF) { $resourceInfo = [int]$value }
 }
 if ($formatInfo -lt 0 -or $resourceInfo -lt 0) { throw "default.xex has no resource / format information" }
 $encryption = BE16 $d ($formatInfo + 4)
