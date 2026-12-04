@@ -10,6 +10,9 @@ param(
     [Parameter(Mandatory = $true)][string]$Out
 )
 $ErrorActionPreference = "Stop"
+# .NET file calls don't follow PowerShell's current folder, so make both paths full paths first.
+$Xex = (Resolve-Path -LiteralPath $Xex).ProviderPath
+$Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 
 function BE16([byte[]]$b, [int]$o) { return [int]$b[$o] * 256 + [int]$b[$o + 1] }
 function BE32([byte[]]$b, [int]$o) { return [uint32]([BitConverter]::ToUInt32([byte[]]@($b[$o + 3], $b[$o + 2], $b[$o + 1], $b[$o]), 0)) }
