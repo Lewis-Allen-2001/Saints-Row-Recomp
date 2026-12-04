@@ -125,3 +125,23 @@ SR_TIMED_WAIT(sub_825E28E0, "D3D wait 825E28E0 (KeWaitForSingleObject)")
 SR_TIMED_WAIT(sub_8260CAD8, "wait 8260CAD8 (KeWaitForSingleObject)")
 SR_TIMED_WAIT(sub_8260CBA0, "wait 8260CBA0 (KeWaitForSingleObject)")
 SR_TIMED_WAIT(sub_8260D180, "wait 8260D180 (KeWaitForMultipleObjects)")
+
+// ---- Minimum load time (R54). Found with the long-wait log: at every cutscene / mission transition the main thread
+// slept 1292-1802 ms from 0x821F7F38. sub_821F7640 polls until loading is done (sub_82103F08, Sleep(1) between
+// polls), measures the time since the transition began and, if under 2000 ms, calls Sleep(2000 - elapsed): a
+// minimum 2 s load time. On the Xbox 360 it hid behind the transition; here the picture just freezes. Loading is
+// already finished at that point, so the padding is skipped (skip_min_load_time = false restores it). ----
+REXCVAR_DEFINE_BOOL(skip_min_load_time, true, "Saints Row",
+                    "Skip the game's 2-second minimum load time at cutscene / mission transitions (loading is done)");
+
+REX_EXTERN(__imp__sub_82716020);
+REX_EXTERN(sub_82716020) {  // Sleep(milliseconds r3)
+  if (uint32_t(ctx.lr) == 0x821F7F38 && REXCVAR_GET(skip_min_load_time)) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 10)
+      REXLOG_INFO("[saintsrow] minimum load time: skipped a {} ms pad", ctx.r3.u32);
+    ctx.r3.u64 = 0;
+    return;
+  }
+  __imp__sub_82716020(ctx, base);
+}

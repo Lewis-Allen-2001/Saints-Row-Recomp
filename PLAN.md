@@ -563,3 +563,7 @@ job-join spin won only 1 in 3. R53: join spin default 0, kick spin 100 stays. Bo
 The 3 x ~2005 ms freezes coincide with cutscene starts (DOF switches on within 1 s). R53: every game wait / sleep
 wrapper timed (sub_8271BEF0 sleep, 82716408 / 82717030 / 8271C2E8 / 8275AFC0, D3D 825DF548 / 825DF970 / 825E28E0,
 8260CAD8 / 8260CBA0 / 8260D180); waits > long_wait_log_ms (500) logged with caller and arguments.
+R53 result: each ~2 s freeze = main thread Sleep(2000 - elapsed) from 0x821F7F38 in sub_821F7640, after its loading
+poll (sub_82103F08) finished: a 2 s minimum load time (1292 / 1658 / 1802 ms pads this run). Other long waits in the
+log are idle threads (job workers 82636930 / 82636958, 8250BC4C) - normal. R54: Sleep wrapper sub_82716020 skips
+the pad when called from 0x821F7F38 (skip_min_load_time, default on).
