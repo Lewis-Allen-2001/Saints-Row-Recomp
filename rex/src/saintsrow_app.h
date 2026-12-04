@@ -43,6 +43,8 @@ class FpsCounterDialog : public rex::ui::ImGuiDialog {
   }
 };
 
+bool KbmRebornLayout();  // kbm_layout.cpp
+
 class SaintsrowApp : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
@@ -109,7 +111,7 @@ class SaintsrowApp : public rex::ReXApp {
                              "depth_float24_round", "resolution_scale", "draw_resolution_scale_x",
                              "draw_resolution_scale_y", "shadow_map_size", "video_mode_width", "video_mode_height",
                              "fullscreen", "mnk_mode", "mnk_mouse", "single_pass_rendering", "null_textures_white",
-                             "rtv_clamp_7e3", "game_tiling_scenario", "shadows", "aspect_ratio", "depth_of_field", "shadow_own_memory", "wait_spin_kick_us", "wait_spin_join_us", "wait_spin_worker_us", "skip_min_load_time", "present_aspect_x", "present_aspect_y", "fps_unlock", "fps_limit", "havok_step_fix",
+                             "rtv_clamp_7e3", "game_tiling_scenario", "shadows", "aspect_ratio", "depth_of_field", "shadow_own_memory", "wait_spin_kick_us", "wait_spin_join_us", "wait_spin_worker_us", "skip_min_load_time", "kbm_layout", "present_aspect_x", "present_aspect_y", "fps_unlock", "fps_limit", "havok_step_fix",
                              "shadow_lock_fix", "vsync"}) {
       line += std::string(" ") + name + "=" + rex::cvar::GetFlagByName(name);
     }
@@ -133,6 +135,18 @@ class SaintsrowApp : public rex::ReXApp {
     using rex::cvar::SetFlagByName;
     SetFlagByName("mnk_mode", "true");
     SetFlagByName("mnk_mouse", "false");   // the mouse drives the camera directly (mouse_camera.cpp), not the stick
+    if (KbmRebornLayout()) {
+      // kbm_layout.cpp merges the keys into the controller state, by context (Saints Reborn's layout); the SDK's
+      // fixed bindings would press buttons on top, so they are all cleared.
+      for (const char* bind : {"a", "b", "x", "y", "left_trigger", "right_trigger", "left_shoulder", "right_shoulder",
+                               "lstick_up", "lstick_down", "lstick_left", "lstick_right", "lstick_press", "rstick_up",
+                               "rstick_down", "rstick_left", "rstick_right", "rstick_press", "dpad_up", "dpad_down",
+                               "dpad_left", "dpad_right", "back", "start", "guide"}) {
+        SetFlagByName(std::string("keybind_") + bind, "");
+      }
+      return;
+    }
+    // kbm_layout = classic: the earlier fixed bindings.
     SetFlagByName("keybind_lstick_up", "W");          // move
     SetFlagByName("keybind_lstick_down", "S");
     SetFlagByName("keybind_lstick_left", "A");

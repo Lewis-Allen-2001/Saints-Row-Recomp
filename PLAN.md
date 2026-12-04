@@ -589,3 +589,8 @@ R56 result: queries worked (365k results, ~90 % hidden) but fps 95 -> 72 and 17 
 await in OnPrimaryBufferEnd, ~700 queries/s), and flares STILL showed through buildings - so those flares aren't
 caused by "all visible" answers (maybe distant buildings aren't in the depth buffer when flares are tested; could be
 original behaviour). Patch 0007 removed (back to the SDK's own handling).
+R56 user: leave the flares. R57 (user: copy Saints Reborn's key layout): their layout is context-dependent (own input
+layer, not SDK binds). kbm_layout.cpp hooks sub_827166D0 (XInputGetState -> XamInputGetState) and merges keys into
+the state by context (front end / pause / creator / cutscene / on foot / vehicle, their addresses); SDK keybinds
+cleared; packet number advanced when keys change. kbm_layout = classic restores the old fixed binds. Not ported:
+1-7 weapon slots, mouse weapon wheel, mouse on the pause map, taxi / subway map controls.

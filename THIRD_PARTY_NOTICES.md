@@ -30,3 +30,7 @@ Ideas and game addresses from Saints Reborn are used in this project (see SAINTS
 - rex/src/wait_spin.cpp: spin-then-block at the frame kick (0x821894DC), job join (0x82637174) and worker idle
   (0x82636958) waits, and the measured gains behind the defaults, from Saints Reborn by Whompay (Apache 2.0); our
   implementation (in our build the wait wrapper is sub_827174E8).
+- rex/src/kbm_layout.cpp: the context-dependent keyboard / mouse layout (on foot, vehicle, menus, creator,
+  cutscenes) and the game-state addresses it reads (player 0x8309ABEC, active screen 0x839E0DF8, pause / creator
+  screens, creator flag 0x827B04D4, cutscene flags 0x8370D990 / 991, the vehicle test) from Saints Reborn's kbm.cpp
+  by Whompay (Apache 2.0); our implementation.

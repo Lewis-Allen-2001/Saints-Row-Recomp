@@ -23,6 +23,7 @@ set(SAINTSROW_SOURCES
     src/aspect_ratio.cpp
     src/renderdoc_capture.cpp
     src/wait_spin.cpp
+    src/kbm_layout.cpp
 )
 
 if(WIN32)
