@@ -31,6 +31,7 @@ Tester instructions: `package/README.txt`.
 - `rex/sdk-patches/` - our changes to the SDK, applied in order by `rex_setup.ps1`.
 - `rex/saintsrow_manifest.toml`, `rex/saintsrow.default.toml` - codegen manifest and default settings.
 - `tools/kbm_glyphs/` - draws the keyboard / mouse button pictures over the game's button textures.
+- `tools/game_icon.ps1` - takes the game's own icon out of default.xex for saintsrow.exe (made locally, not committed).
 - `package/` - the tester scripts and README that go into the zip.
 - `docs/PLAN.md` - the full work log (what was tried, measured and why); `docs/SAINTSREBORN_NOTES.md`,
   `docs/REXGLUE_NOTES.md` - research notes.

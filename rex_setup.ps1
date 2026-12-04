@@ -199,6 +199,13 @@ inline const bool ppc_guest_global_lock_ = [] {
     return $true
 }
 
+# ---- the game's own icon for saintsrow.exe (taken from default.xex, never committed) ----
+$icon = Join-Path $Proj "out\icon\saintsrow.ico"
+if (-not (Test-Path $icon)) {
+    try { & (Join-Path $Kit "tools\game_icon.ps1") -Xex (Join-Path $Game "default.xex") -Out $icon }
+    catch { Write-Host "Game icon not made ($($_.Exception.Message)) - the exe gets no icon" -ForegroundColor Yellow }
+}
+
 # ---- 4. codegen + build ----
 Say "4/5 Recompiling and building (the first time compiles ~34,000 functions: 15-60 minutes)"
 Push-Location $Proj

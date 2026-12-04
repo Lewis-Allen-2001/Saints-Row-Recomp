@@ -36,3 +36,13 @@ else()
 endif()
 
 rexglue_setup_target(saintsrow)
+
+# The game's own icon (rex_setup.ps1 takes it out of default.xex into out/icon - never committed). The first icon
+# in the exe is also the one the game window and taskbar use.
+set(SAINTSROW_ICON "${CMAKE_CURRENT_SOURCE_DIR}/out/icon/saintsrow.ico")
+if(WIN32 AND EXISTS "${SAINTSROW_ICON}")
+    enable_language(RC)
+    set(SAINTSROW_ICON_RC "${CMAKE_CURRENT_BINARY_DIR}/saintsrow_icon.rc")
+    file(CONFIGURE OUTPUT "${SAINTSROW_ICON_RC}" CONTENT "1 ICON \"${SAINTSROW_ICON}\"\n")
+    target_sources(saintsrow PRIVATE "${SAINTSROW_ICON_RC}")
+endif()
