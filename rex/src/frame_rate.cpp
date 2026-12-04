@@ -41,6 +41,7 @@ void PollShadowHotkey(uint8_t* base);  // startup_settings.cpp
 void OptionsMenuPoll(uint8_t* base);   // options_menu.cpp
 void EnforceGameSettings(uint8_t* base);  // startup_settings.cpp
 void RenderDocPoll();                    // renderdoc_capture.cpp
+void FileReadStatsPoll();                // wait_spin.cpp
 
 namespace {
 
@@ -164,4 +165,5 @@ REX_EXTERN(sub_8262FFE0) {  // per-frame render entry
   OptionsMenuPoll(base);
   EnforceGameSettings(base);
   RenderDocPoll();
+  FileReadStatsPoll();
 }

@@ -1,0 +1,16 @@
+diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
+index 7b37f25..e08ae6d 100644
+--- a/src/graphics/d3d12/command_processor.cpp
++++ b/src/graphics/d3d12/command_processor.cpp
+@@ -4897,6 +4897,11 @@ bool D3D12CommandProcessor::AcquireOcclusionQueryIndex(uint32_t& host_index_out)
+ }
+ 
+ void D3D12CommandProcessor::DisableHostOcclusionQueries() {
++  // Saints Row port (patch 0007): say so - from here on every query reports the fake sample count (all visible).
++  if (occlusion_query_resources_available_) {
++    REXGPU_WARN("Saints Row port: host occlusion queries switched off for this session (query state the SDK does "
++                "not handle); the game now gets 'all visible' for every query");
++  }
+   if (active_occlusion_query_.valid && occlusion_query_heap_) {
+     uint32_t host_index = active_occlusion_query_.host_index;
+     // Clear before EndSubmission to prevent the EndSubmission safety net from issuing a second

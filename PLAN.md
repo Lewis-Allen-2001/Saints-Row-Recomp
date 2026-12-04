@@ -567,3 +567,9 @@ R53 result: each ~2 s freeze = main thread Sleep(2000 - elapsed) from 0x821F7F38
 poll (sub_82103F08) finished: a 2 s minimum load time (1292 / 1658 / 1802 ms pads this run). Other long waits in the
 log are idle threads (job workers 82636930 / 82636958, 8250BC4C) - normal. R54: Sleep wrapper sub_82716020 skips
 the pad when called from 0x821F7F38 (skip_min_load_time, default on).
+R54 result: 3 pads skipped (1322 / 1749 / 1855 ms), no 2 s frames, 0.35 % frames > 20 ms; user: smooth.
+R55 (user: do the packfile cache + occlusion queries): evidence first. (a) The SDK hands reads straight to Windows,
+whose file cache already holds repeated reads in RAM - a cache would only save syscall overhead, not first reads.
+ReadFile (sub_82716408) now timed: 10 s stats (reads, MB, total / longest ms, main-thread share). (b) v0.10 ALREADY
+does host occlusion queries (occlusion_query_enable, default on) but DisableHostOcclusionQueries() silently falls
+back to "all visible" for the rest of the session; SDK patch 0007 logs when that happens.

@@ -23,6 +23,8 @@
 #include <chrono>
 #include <cstdint>
 #include <immintrin.h>
+#include <functional>
+#include <thread>
 
 REXCVAR_DEFINE_INT32(wait_spin_kick_us, 100, "Saints Row",
                      "Frame kick wait (0x821894DC): poll this many microseconds before blocking (0 = off)")
@@ -115,7 +117,6 @@ void LogIfLong(const char* name, uint32_t lr, uint32_t r3, uint32_t r4, uint32_t
   }
 
 SR_TIMED_WAIT(sub_8271BEF0, "sleep (KeDelayExecutionThread)")
-SR_TIMED_WAIT(sub_82716408, "wait 82716408 (NtWaitForSingleObjectEx)")
 SR_TIMED_WAIT(sub_82717030, "wait 82717030 (NtWaitForSingleObjectEx)")
 SR_TIMED_WAIT(sub_8271C2E8, "WaitForSingleObjectEx")
 SR_TIMED_WAIT(sub_8275AFC0, "wait 8275AFC0 (NtWaitForMultipleObjectsEx)")
@@ -144,4 +145,51 @@ REX_EXTERN(sub_82716020) {  // Sleep(milliseconds r3)
     return;
   }
   __imp__sub_82716020(ctx, base);
+}
+
+// ---- File reads (R55): is a packfile RAM cache worth it? ReadFile (sub_82716408: NtReadFile, waits for async reads)
+// is timed; every 10 s the log shows reads, MB, total / longest ms, and the share on the main (frame) thread. The SDK
+// passes reads straight to Windows, whose file cache already serves repeated reads from RAM. ----
+namespace {
+std::atomic<uint64_t> g_reads, g_read_bytes, g_read_us, g_read_max_us, g_main_reads, g_main_read_us;
+std::atomic<uint64_t> g_main_thread_id{0};
+std::chrono::steady_clock::time_point g_read_window = std::chrono::steady_clock::now();
+uint64_t ThreadId() {
+  static thread_local const uint64_t id = std::hash<std::thread::id>()(std::this_thread::get_id());
+  return id;
+}
+}  // namespace
+
+// Every frame end (main thread): note the main thread; every 10 s write the read statistics.
+void FileReadStatsPoll() {
+  g_main_thread_id.store(ThreadId(), std::memory_order_relaxed);
+  const auto now = std::chrono::steady_clock::now();
+  if (now - g_read_window < std::chrono::seconds(10)) return;
+  g_read_window = now;
+  const uint64_t n = g_reads.exchange(0), bytes = g_read_bytes.exchange(0), us = g_read_us.exchange(0),
+                 max_us = g_read_max_us.exchange(0), mn = g_main_reads.exchange(0), mus = g_main_read_us.exchange(0);
+  if (n == 0) return;
+  REXLOG_INFO("[saintsrow] file reads (10 s): {} reads, {:.1f} MB, {:.1f} ms total, longest {:.1f} ms | main thread {} "
+              "reads, {:.1f} ms",
+              n, bytes / 1048576.0, us / 1000.0, max_us / 1000.0, mn, mus / 1000.0);
+}
+
+REX_EXTERN(__imp__sub_82716408);
+REX_EXTERN(sub_82716408) {  // ReadFile(handle r3, buffer r4, bytes r5, read r6, overlapped r7)
+  const uint32_t lr = uint32_t(ctx.lr), r3 = ctx.r3.u32, r4 = ctx.r4.u32, r5 = ctx.r5.u32;
+  const auto start = std::chrono::steady_clock::now();
+  __imp__sub_82716408(ctx, base);
+  const auto end = std::chrono::steady_clock::now();
+  const uint64_t us = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(end - start).count());
+  g_reads.fetch_add(1, std::memory_order_relaxed);
+  g_read_bytes.fetch_add(r5, std::memory_order_relaxed);
+  g_read_us.fetch_add(us, std::memory_order_relaxed);
+  uint64_t prev = g_read_max_us.load(std::memory_order_relaxed);
+  while (us > prev && !g_read_max_us.compare_exchange_weak(prev, us)) {
+  }
+  if (ThreadId() == g_main_thread_id.load(std::memory_order_relaxed)) {
+    g_main_reads.fetch_add(1, std::memory_order_relaxed);
+    g_main_read_us.fetch_add(us, std::memory_order_relaxed);
+  }
+  LogIfLong("ReadFile", lr, r3, r4, r5, start, ctx.r3.u32);
 }
