@@ -55,6 +55,14 @@ void* OurFocusedWindow() {
 
 }  // namespace
 
+// When the gameplay camera last ran (it stops while a screen pauses the game) - kbm_layout.cpp's map test - and when
+// the mouse last moved (button prompts follow the device used last).
+std::atomic<int64_t> g_camera_last_ms{0}, g_mouse_moved_ms{0};
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
 // Mouse movement since the last call, in counts; re-centres the cursor. 0,0 when the window isn't focused.
 // Shared with kbm_layout.cpp (weapon wheel, pause map), which takes the mouse while it uses it.
 void MouseReadDelta(double& dx, double& dy) {
@@ -69,19 +77,15 @@ void MouseReadDelta(double& dx, double& dy) {
   ClientToScreen(w, &c);
   SrPoint p; GetCursorPos(&p);
   if (g_captured) { dx = p.x - c.x; dy = p.y - c.y; }
+  if (std::abs(dx) + std::abs(dy) > 2) g_mouse_moved_ms.store(NowMs());  // button prompts: the mouse was used
   SrRect clip; GetWindowRect(w, &clip);
   ClipCursor(&clip);
   SetCursorPos(c.x, c.y);
   if (!g_captured) { g_captured = true; while (ShowCursor(0) >= 0) {} }
 }
 
-// When the gameplay camera last ran (it stops while a screen pauses the game) - kbm_layout.cpp's map test.
-std::atomic<int64_t> g_camera_last_ms{0};
-int64_t NowMs() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-      .count();
-}
 int64_t CameraIdleMs() { return NowMs() - g_camera_last_ms.load(); }
+int64_t MouseIdleMs() { return NowMs() - g_mouse_moved_ms.load(); }
 
 bool KbmRadialActive();  // kbm_layout.cpp: the Q weapon wheel is open (the mouse points at it)
 bool KbmMouseTaken();    // kbm_layout.cpp: the mouse is used by the wheel / the pause map

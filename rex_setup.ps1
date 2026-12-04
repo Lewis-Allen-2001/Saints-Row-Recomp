@@ -228,6 +228,21 @@ if (-not (Test-Path $settings)) {
     Copy-Item (Join-Path $Proj "saintsrow.default.toml") $settings
     Write-Host "Settings file created: $settings"
 } else { Write-Host "Settings: $settings" }
+# Keyboard / mouse button prompts (R61): tools\kbm_glyphs reads the button textures from the player's own packfiles
+# and makes kbm_glyphs.bin next to the exe (it holds parts of the game's textures, so it is never committed). Made
+# again when the tool changes. Without it the game just shows the controller's buttons.
+$glyphSrc = Join-Path $Kit "tools\kbm_glyphs\kbm_glyphs.cpp"
+$glyphBin = Join-Path $exe.DirectoryName "kbm_glyphs.bin"
+if ((Test-Path $glyphSrc) -and (-not (Test-Path $glyphBin) -or (Get-Item $glyphSrc).LastWriteTime -gt (Get-Item $glyphBin).LastWriteTime)) {
+    $glyphDir = Join-Path $Proj "out\kbm_glyphs"
+    New-Item -ItemType Directory -Force $glyphDir | Out-Null
+    $glyphExe = Join-Path $glyphDir "kbm_glyphs.exe"
+    $glyphLog = Join-Path $Kit "kbm_glyphs_log.txt"
+    & cl /nologo /O2 /EHsc /std:c++20 "/I$(Join-Path $Sdk 'thirdparty\stb')" $glyphSrc "/Fe$glyphExe" "/Fo$glyphDir\" 2>&1 | Out-File $glyphLog
+    if ($LASTEXITCODE -eq 0) { & $glyphExe (Join-Path $Game "packfiles") $glyphBin 2>&1 | Out-File -Append $glyphLog }
+    if ($LASTEXITCODE -eq 0 -and (Test-Path $glyphBin)) { Write-Host "Keyboard button prompts made: $glyphBin" }
+    else { Write-Host "Keyboard button prompts not made (controller buttons stay) - see kbm_glyphs_log.txt" -ForegroundColor Yellow }
+}
 Write-Host "Built: $($exe.FullName)"
 
 # ---- 5. run ----

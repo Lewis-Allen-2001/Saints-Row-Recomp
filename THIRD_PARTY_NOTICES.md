@@ -34,3 +34,9 @@ Ideas and game addresses from Saints Reborn are used in this project (see SAINTS
   cutscenes) and the game-state addresses it reads (player 0x8309ABEC, active screen 0x839E0DF8, pause / creator
   screens, creator flag 0x827B04D4, cutscene flags 0x8370D990 / 991, the vehicle test) from Saints Reborn's kbm.cpp
   by Whompay (Apache 2.0); our implementation.
+- tools/kbm_glyphs/kbm_glyphs.cpp and rex/src/kbm_glyphs.cpp: swapping the button prompts for keyboard / mouse
+  pictures follows Saints Reborn's design (tools/glyphgen, project/src/glyphs.cpp) by Whompay (Apache 2.0): the file
+  formats read (packfile, peg, vf3 fonts, Xenos tiling), which textures and where the controller buttons sit in them,
+  the key assignment per context, and finding / patching the textures in guest memory. Our implementation; the
+  pictures are drawn by our own code (built-in pixel font), no art is copied. stb_image (public domain / MIT, from the
+  SDK's thirdparty folder) decompresses the packfiles.

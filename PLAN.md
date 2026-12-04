@@ -608,3 +608,10 @@ map_screen test; pause-menu controls (W / S stick, mouse pans, click = A, Esc / 
 R59 result: map while driving fixed. R60 (user: wheel zoom + taxi / subway maps, then button prompts): mouse wheel via
 the app's OnMouseWheel (WindowInputListener) -> kbm_layout KbmAddMouseWheel: right stick +-32767 for 90 ms in the
 pause map / kMap (up = zoom in). Taxi / subway maps open while in the vehicle -> already Context::kMap (R59).
+R61 button prompts: tools/kbm_glyphs/kbm_glyphs.cpp (built + run by rex_setup.ps1 with cl; stb_image from the SDK
+for zlib - the game's streams lack a final block, so 03 00 is appended) reads interface-backend / px_base /
+px_pause_menu_base pegs and the px_thin fonts from the player's packfiles, draws our own keycap / mouse / arrow
+pictures (4x supersampled, 5x7 pixel font) per context (menus, foot, vehicle, creator), re-encodes DXT3/5 blocks ->
+kbm_glyphs.bin next to the exe (never committed). Tested here on the user's packfiles: 27 textures, 842 KB, preview
+looked right. rex/src/kbm_glyphs.cpp: background thread finds the textures in physical memory (3 views, VirtualQuery)
+and writes the wanted version, then TriggerPhysicalMemoryCallbacks; device = last used (kbm_layout.cpp hook).

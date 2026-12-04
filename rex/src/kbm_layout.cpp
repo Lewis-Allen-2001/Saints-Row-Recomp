@@ -48,6 +48,8 @@ __declspec(dllimport) unsigned long __stdcall GetCurrentProcessId();
 
 void MouseReadDelta(double& dx, double& dy);  // mouse_camera.cpp
 int64_t CameraIdleMs();                       // mouse_camera.cpp
+int64_t MouseIdleMs();                        // mouse_camera.cpp
+void KbmGlyphsNoteInput(uint8_t* base, bool controller_used, bool kbm_used, int context);  // kbm_glyphs.cpp
 
 REXCVAR_DEFINE_STRING(kbm_layout, "reborn", "Saints Row",
                       "Keyboard / mouse layout: reborn (changes with on foot / vehicle / menus, as Saints Reborn) or "
@@ -350,6 +352,18 @@ REX_EXTERN(sub_827166D0) {  // XInputGetState(user r3, XINPUT_STATE* r4) -> resu
   if (packet_extra) REX_STORE_U32(state, REX_LOAD_U32(state) + packet_extra);
   // XINPUT_STATE (big-endian): packet +0, buttons +4, LT +6, RT +7, LX +8, LY +10, RX +12, RY +14.
   const uint32_t pad = state + 4;
+  {  // Button prompts (kbm_glyphs.cpp) follow the device used last, with the keys of this context.
+    auto stick = [&](uint32_t a) { const int v = Load16(base, a); return v > 9000 || v < -9000; };
+    const bool controller_used = Load16(base, pad) != 0 || base[pad + 2] > 40 || base[pad + 3] > 40 ||
+                                 stick(pad + 4) || stick(pad + 6) || stick(pad + 8) || stick(pad + 10);
+    const bool kbm_used = k.buttons || k.lt || k.rt || k.lx || k.ly || rx || ry || Down(kVkLButton) ||
+                          Down(kVkRButton) || MouseIdleMs() < 150;
+    const int glyph_context = c == Context::kCreator   ? 3
+                              : c == Context::kVehicle ? 2
+                              : c == Context::kOnFoot  ? 1
+                                                       : 0;  // front end, pause, maps, cutscenes: menus
+    KbmGlyphsNoteInput(base, controller_used, kbm_used, glyph_context);
+  }
   Store16(base, pad, uint16_t(uint16_t(Load16(base, pad)) | k.buttons));
   base[pad + 2] = std::max(base[pad + 2], k.lt);
   base[pad + 3] = std::max(base[pad + 3], k.rt);
