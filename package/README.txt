@@ -87,7 +87,8 @@ REPORTING A PROBLEM
 Right after something goes wrong (crash, freeze, graphics glitch, controls problem...):
 1. Double-click "Report a problem.bat".
 2. Notepad opens: describe what happened, save (Ctrl+S) and close Notepad.
-3. A zip file appears on your Desktop (SaintsRow-report-...zip). Send it to Lewis.
+3. A zip file appears on your Desktop (SaintsRow-report-...zip). Attach it to a new issue at
+   https://github.com/Lewis-Allen-2001/Saints-Row-Recomp/issues (or send it to Lewis).
 
 The zip holds your description, the newest game logs (logs folder), your settings and basic PC details
 (Windows version, processor, memory, graphics card and driver). Nothing else.

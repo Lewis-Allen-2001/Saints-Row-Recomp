@@ -62,4 +62,4 @@ $zip = Join-Path ([Environment]::GetFolderPath("Desktop")) "SaintsRow-report-$st
 Compress-Archive -Path (Join-Path $work "*") -DestinationPath $zip -Force
 Remove-Item $work -Recurse -Force
 Start-Process explorer.exe -ArgumentList "/select,`"$zip`""
-[System.Windows.Forms.MessageBox]::Show("Report saved on your Desktop:`n`n$(Split-Path -Leaf $zip)`n`nSend that file to Lewis. Thanks!", "Saints Row PC", "OK", "Information") | Out-Null
+[System.Windows.Forms.MessageBox]::Show("Report saved on your Desktop:`n`n$(Split-Path -Leaf $zip)`n`nAttach that file to a new issue at github.com/Lewis-Allen-2001/Saints-Row-Recomp/issues (or send it to Lewis). Thanks!", "Saints Row PC", "OK", "Information") | Out-Null

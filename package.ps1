@@ -1,12 +1,16 @@
 # package.ps1 - makes the test build zip for friends from the current build (run .\rex_test.ps1 first).
-#   .\package.ps1                  -> dist\SaintsRowPC-test-<date>-<commit>.zip
+#   .\package.ps1                  -> dist\SaintsRowPC-test-<date>-<commit>.zip  (+ ...-release-notes.md for GitHub)
+#   .\package.ps1 -Release         -> the same, plus a draft GitHub release with the zip attached
 #
 # The zip holds: saintsrow.exe and the SDK DLLs, the Microsoft C++ runtime DLLs, a fresh saintsrow.toml (our defaults, not your own settings),
 # tools\kbm_glyphs.exe (makes the keyboard button pictures from the tester's own game files), Play.bat /
 # "Report a problem.bat" and their scripts, README.txt, THIRD_PARTY_NOTICES.md, LICENSE-ReXGlue.txt and version.txt.
 # Never in it: game files, kbm_glyphs.bin (made from game textures), logs, your saintsrow_options.txt / game_folder.txt.
 param(
-    [string]$Sdk = (Join-Path (Split-Path -Parent $PSScriptRoot) "rex-sdk")
+    [string]$Sdk = (Join-Path (Split-Path -Parent $PSScriptRoot) "rex-sdk"),
+    # Also create a DRAFT GitHub release with the zip attached (needs the GitHub CLI "gh", signed in). Nothing is
+    # public until you press "Publish release" on GitHub.
+    [switch]$Release
 )
 $ErrorActionPreference = "Stop"
 $Kit = $PSScriptRoot
@@ -68,3 +72,19 @@ Remove-Item $stage -Recurse -Force
 $mb = (Get-Item $zip).Length / 1MB
 Write-Host ("Package: {0} ({1:N0} MB)" -f $zip, $mb) -ForegroundColor Green
 if ($dirty) { Write-Host "Note: the kit has uncommitted changes - version.txt says so." -ForegroundColor Yellow }
+
+# Release notes for the GitHub release page (from package\release_notes.md).
+$notes = Join-Path $dist "$name-release-notes.md"
+(Get-Content -Raw (Join-Path $Kit "package\release_notes.md")).Replace("{VERSION}", "$(Get-Date -Format 'yyyy-MM-dd') ($commit)").Replace("{ZIP}", "$name.zip") |
+    Set-Content -Path $notes -Encoding UTF8
+Write-Host "Release notes: $notes"
+
+if ($Release) {
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+        Write-Host "GitHub CLI (gh) not found - install it (winget install GitHub.cli), run 'gh auth login', or upload the zip by hand." -ForegroundColor Yellow
+        exit 1
+    }
+    $tag = "test-$(Get-Date -Format 'yyyyMMdd')-$commit"
+    & gh release create $tag $zip --draft --prerelease --title "Test build $(Get-Date -Format 'yyyy-MM-dd') ($commit)" --notes-file $notes --target $commit
+    if ($LASTEXITCODE -eq 0) { Write-Host "Draft release $tag created - check it on GitHub, then press 'Publish release'." -ForegroundColor Green }
+}
