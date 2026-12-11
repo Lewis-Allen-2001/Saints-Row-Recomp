@@ -64,6 +64,17 @@ if (-not $seen -or -not $stlOk) {
 $env:PATH = (Join-Path $vs "VC\Tools\Llvm\x64\bin") + ";" + $env:PATH
 # A build folder configured with a different Visual Studio's clang (e.g. VS 18 before its C++ headers went missing,
 # 2026-12-02) keeps using that compiler: forget the configuration so CMake picks up the one we just loaded.
+# Ninja: the build folders remember where ninja.exe was when they were first configured. If that copy has gone (for
+# example winget updated or removed it), configuring fails with "no such file or directory" - so always pass the
+# ninja.exe found now.
+$ninja = (Get-Command ninja -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $ninja) {
+    $vsNinja = Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
+    if (Test-Path $vsNinja) { $ninja = $vsNinja }
+}
+if (-not $ninja) { Stop-Here "Ninja not found - install it with:  winget install Ninja-build.Ninja  (then open a new window)" }
+$makeProgram = "-DCMAKE_MAKE_PROGRAM=$($ninja.Replace('\', '/'))"
+
 function Reset-IfOtherCompiler($buildDir) {
     $cache = Join-Path $buildDir "CMakeCache.txt"
     if (-not (Test-Path $cache)) { return }
@@ -120,7 +131,7 @@ if (-not (Test-Path $stamp)) {
         }
     }
     Reset-IfOtherCompiler (Join-Path $Sdk "out\build\win-amd64")
-    Must "cmake" @("--preset", "win-amd64", "-DCMAKE_C_FLAGS=$SdkFlags", "-DCMAKE_CXX_FLAGS=$SdkFlags")
+    Must "cmake" @("--preset", "win-amd64", $makeProgram, "-DCMAKE_C_FLAGS=$SdkFlags", "-DCMAKE_CXX_FLAGS=$SdkFlags")
     $sdkLog = Join-Path $Kit "rex_sdk_build_log.txt"
     & cmake --build out/build/win-amd64 --target install --config Release 2>&1 | Tee-Object -FilePath $sdkLog
     if ($LASTEXITCODE -ne 0) { Stop-Here "SDK build failed - the errors are in rex_sdk_build_log.txt" }
@@ -214,12 +225,12 @@ Push-Location $Proj
 $sourcesList = Join-Path $Proj "generated\default\sources.cmake"
 $hadSources = Test-Path $sourcesList
 Set-PerThreadGuestLocks | Out-Null
-Must "cmake" @("--preset", "win-amd64-release")
+Must "cmake" @("--preset", "win-amd64-release", $makeProgram)
 & cmake --build --preset win-amd64-release 2>&1 | Tee-Object -FilePath (Join-Path $Kit "rex_build_log.txt")
 $buildCode = $LASTEXITCODE
 if (-not $hadSources -and (Test-Path $sourcesList)) {
     Write-Host "Codegen ran for the first time - configuring again to add the recompiled code, then building."
-    Must "cmake" @("--preset", "win-amd64-release")
+    Must "cmake" @("--preset", "win-amd64-release", $makeProgram)
     & cmake --build --preset win-amd64-release 2>&1 | Tee-Object -FilePath (Join-Path $Kit "rex_build_log.txt")
     $buildCode = $LASTEXITCODE
 }
