@@ -46,7 +46,7 @@ REX_EXTERN(sub_825D4748) {  // IDirect3DQuery::GetData(query r3, out r4, ...)
     ++g_not_ready;
   else if (out && REX_LOAD_U32(out) == 0)
     ++g_hidden;
-  if (g_calls % 20000 == 0) {
+  if (g_calls % 1000000 == 0) {  // the game asks ~17,000 times a second
     REXLOG_INFO("[saintsrow] occlusion: {} results - {} hidden, {} not ready yet; direct-mode shortcut was on for {}",
                 g_calls, g_hidden, g_not_ready, g_shortcut);
   }
