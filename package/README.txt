@@ -77,7 +77,6 @@ To pick a different copy of the game later, delete game_folder.txt (and the "gam
 
 KNOWN ISSUES
 ------------
-- Distant street lights / lens flares can show through buildings.
 - On screens that aren't 16:9 the HUD is stretched.
 - A short hitch (a fraction of a second) can happen the first time an area or effect is seen.
 - Frame rate drops a bit in busy downtown areas and when driving fast.

@@ -680,3 +680,13 @@ zip on the Desktop. .github/ISSUE_TEMPLATE/bug_report.md for GitHub reports.
   attributes, name) into .\game, with a free-space check and progress. Offers a Desktop shortcut (minimised window,
   exe icon). Untested on a real image here (no C# compiler in the workspace).
 - README.txt: a 4-step quick start at the top.
+
+## R67 - lights / flares / car lights through buildings
+Two causes of "always visible": (1) SDK stock queries gave up after ~11 s ("all visible"); our R56 attempt waited on
+the GPU per kick (fps 95 -> 72). (2) The game's GetData (sub_825D4748) returns 1 sample visible without reading the
+result when device byte +10809 bit 0x02 ("direct" mode) is set - likely why R56's real results changed nothing.
+Fix: occlusion.cpp runs GetData with that bit cleared for type-9 queries (real_occlusion cvar; log every 20000
+results: hidden / not ready / shortcut-bit counts). SDK patch 0008: begin zeroes the begin block (game computes
+end - begin), end resolves the query and queues it; PollOcclusionQueries (on ZPD events and OnPrimaryBufferEnd)
+writes results once their submission completed - no waiting; OnPrimaryBufferEnd doesn't end a submission while a
+query is open; unmatched / out-of-slot queries report visible instead of switching host queries off.

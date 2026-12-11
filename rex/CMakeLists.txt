@@ -25,6 +25,7 @@ set(SAINTSROW_SOURCES
     src/kbm_layout.cpp
     src/kbm_glyphs.cpp
     src/native_crt.cpp
+    src/occlusion.cpp
     src/profiler.cpp
     src/profiler_win.cpp
 )

@@ -30,6 +30,9 @@ Ideas and game addresses from Saints Reborn are used in this project (see docs/S
 - rex/src/wait_spin.cpp: spin-then-block at the frame kick (0x821894DC), job join (0x82637174) and worker idle
   (0x82636958) waits, and the measured gains behind the defaults, from Saints Reborn by Whompay (Apache 2.0); our
   implementation (in our build the wait wrapper is sub_827174E8).
+- rex/src/occlusion.cpp and rex/sdk-patches/0008-async-occlusion-queries.patch: that the game's query GetData
+  (sub_825D4748) skips occlusion results in "direct" mode, and the approach of writing query results when the GPU
+  has finished (zeroed begin block, no per-query wait), from Saints Reborn by Whompay (Apache 2.0); our implementation.
 - rex/src/native_crt.cpp: running the game's memset (sub_82702DD0) and memcpy (sub_82702900) as native host code,
   from Saints Reborn by Whompay (Apache 2.0); our implementation.
 - rex/src/kbm_layout.cpp: the context-dependent keyboard / mouse layout (on foot, vehicle, menus, creator,

@@ -1,0 +1,214 @@
+diff --git a/include/rex/graphics/d3d12/command_processor.h b/include/rex/graphics/d3d12/command_processor.h
+--- a/include/rex/graphics/d3d12/command_processor.h
++++ b/include/rex/graphics/d3d12/command_processor.h
+@@ -405,8 +405,9 @@
+   bool InitializeOcclusionQueryResources();
+   void ShutdownOcclusionQueryResources();
+   bool BeginGuestOcclusionQuery(uint32_t sample_count_address);
+-  bool EndGuestOcclusionQuery(uint32_t sample_count_address,
+-                              xenos::xe_gpu_depth_sample_counts* sample_counts);
++  bool EndGuestOcclusionQuery(uint32_t sample_count_address);
++  // Saints Row port: writes the results of finished queries without waiting for the GPU.
++  void PollOcclusionQueries();
+   bool AcquireOcclusionQueryIndex(uint32_t& host_index_out);
+   void DisableHostOcclusionQueries();
+   uint64_t NormalizeOcclusionSamples(uint64_t samples) const;
+@@ -659,6 +660,13 @@
+     uint32_t host_index = UINT32_MAX;
+     bool valid = false;
+   } active_occlusion_query_;
++  // Saints Row port: ended queries whose results are written to guest memory once their submission completes.
++  struct PendingOcclusionQuery {
++    uint32_t sample_count_address;
++    uint32_t host_index;
++    uint64_t submission;
++  };
++  std::deque<PendingOcclusionQuery> pending_occlusion_queries_;
+   struct VertexBufferState {
+     uint32_t address = UINT32_MAX;
+     uint32_t size = UINT32_MAX;
+diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
+--- a/src/graphics/d3d12/command_processor.cpp
++++ b/src/graphics/d3d12/command_processor.cpp
+@@ -168,59 +168,35 @@
+   uint32_t initiator = reader->ReadAndSwap<uint32_t>();
+   WriteRegister(XE_GPU_REG_VGT_EVENT_INITIATOR, initiator & 0x3F);
+ 
++  // Saints Row port: the stock code ran each query in its own submission and waited for the GPU, or gave up on
++  // host queries for the rest of the session when a query crossed a submission ("all visible": light flares and
++  // car lights showing through buildings). Now the result is written when the GPU has finished, without waiting -
++  // the game polls the end block until its "not finished" marker (0xFFFFFEED) is replaced, like on the console.
++  PollOcclusionQueries();
++
+   uint32_t sample_count_addr = register_file_->values[XE_GPU_REG_RB_SAMPLE_COUNT_ADDR];
+   auto* sample_counts =
+       memory_->TranslatePhysical<xenos::xe_gpu_depth_sample_counts*>(sample_count_addr);
+   if (!sample_counts) {
+-    DisableHostOcclusionQueries();
+     return true;
+   }
+ 
+-  auto write_fallback_result = [sample_counts, kQueryFinished]() -> bool {
+-    auto fake_sample_count = REXCVAR_GET(query_occlusion_fake_sample_count);
+-    if (fake_sample_count < 0) {
+-      return true;
+-    }
+-    bool is_end_via_z_pass =
+-        sample_counts->ZPass_A == kQueryFinished || sample_counts->ZPass_B == kQueryFinished;
+-    bool is_end_via_z_fail =
+-        sample_counts->ZFail_A == kQueryFinished || sample_counts->ZFail_B == kQueryFinished;
+-    std::memset(sample_counts, 0, sizeof(xenos::xe_gpu_depth_sample_counts));
+-    if (is_end_via_z_pass || is_end_via_z_fail) {
+-      sample_counts->ZPass_A = fake_sample_count;
+-      sample_counts->Total_A = fake_sample_count;
+-    }
+-    return true;
+-  };
+-
+-  bool is_end_via_z_pass =
+-      sample_counts->ZPass_A == kQueryFinished || sample_counts->ZPass_B == kQueryFinished;
+-  bool is_end_via_z_fail =
+-      sample_counts->ZFail_A == kQueryFinished || sample_counts->ZFail_B == kQueryFinished;
+-  bool is_end = is_end_via_z_pass || is_end_via_z_fail;
++  bool is_end = sample_counts->ZPass_A == kQueryFinished || sample_counts->ZPass_B == kQueryFinished ||
++                sample_counts->ZFail_A == kQueryFinished || sample_counts->ZFail_B == kQueryFinished;
+ 
+   if (!is_end) {
+-    if (active_occlusion_query_.valid &&
+-        active_occlusion_query_.sample_count_address != sample_count_addr) {
+-      DisableHostOcclusionQueries();
+-      return write_fallback_result();
+-    }
+-    if (!BeginGuestOcclusionQuery(sample_count_addr)) {
+-      return write_fallback_result();
+-    }
++    // Begin block: the game computes end - begin, so the begin counters are 0 and the end block gets the samples
++    // that passed in between.
++    std::memset(sample_counts, 0, sizeof(xenos::xe_gpu_depth_sample_counts));
++    BeginGuestOcclusionQuery(sample_count_addr);
+     return true;
+   }
+ 
+-  if (!active_occlusion_query_.valid ||
+-      active_occlusion_query_.sample_count_address != sample_count_addr) {
+-    DisableHostOcclusionQueries();
+-    return write_fallback_result();
+-  }
+-
+-  if (!EndGuestOcclusionQuery(sample_count_addr, sample_counts)) {
+-    return write_fallback_result();
++  if (!EndGuestOcclusionQuery(sample_count_addr)) {
++    // No host query covers it (out of query slots, or split by the end of a frame): report it visible.
++    auto fake_sample_count = REXCVAR_GET(query_occlusion_fake_sample_count);
++    WriteGuestOcclusionResult(sample_counts, uint64_t(fake_sample_count >= 0 ? fake_sample_count : 0));
+   }
+-
+   return true;
+ }
+ 
+@@ -2270,10 +2246,12 @@
+ }
+ 
+ void D3D12CommandProcessor::OnPrimaryBufferEnd() {
++  // Saints Row port: a host query can't cross submissions, so keep the submission open while one is running.
+   if (REXCVAR_GET(d3d12_submit_on_primary_buffer_end) && submission_open_ &&
+-      CanEndSubmissionImmediately()) {
++      !active_occlusion_query_.valid && CanEndSubmissionImmediately()) {
+     EndSubmission(false);
+   }
++  PollOcclusionQueries();
+ }
+ 
+ Shader* D3D12CommandProcessor::LoadShader(xenos::ShaderType shader_type, uint32_t guest_address,
+@@ -4912,6 +4890,7 @@
+   }
+   occlusion_query_cursor_ = 0;
+   occlusion_query_resources_available_ = false;
++  pending_occlusion_queries_.clear();
+ }
+ 
+ bool D3D12CommandProcessor::BeginGuestOcclusionQuery(uint32_t sample_count_address) {
+@@ -4919,9 +4898,13 @@
+     return false;
+   }
+   if (active_occlusion_query_.valid) {
+-    REXGPU_WARN(
+-        "D3D12CommandProcessor: Occlusion query begin issued while another query is active");
+-    DisableHostOcclusionQueries();
++    // A begin without an end: drop the unfinished one (its end, if it comes, reports visible).
++    deferred_command_list_.D3DEndQuery(occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION,
++                                       active_occlusion_query_.host_index);
++    active_occlusion_query_ = {};
++  }
++  // Query slots are reused in order: never reuse one whose result is still waiting.
++  if (pending_occlusion_queries_.size() >= kMaxOcclusionQueries - 1) {
+     return false;
+   }
+ 
+@@ -4941,43 +4924,44 @@
+   return true;
+ }
+ 
+-bool D3D12CommandProcessor::EndGuestOcclusionQuery(
+-    uint32_t sample_count_address, xenos::xe_gpu_depth_sample_counts* sample_counts) {
++bool D3D12CommandProcessor::EndGuestOcclusionQuery(uint32_t sample_count_address) {
+   if (!REXCVAR_GET(occlusion_query_enable) || !occlusion_query_resources_available_ ||
+-      !active_occlusion_query_.valid || !occlusion_query_heap_ || !occlusion_query_readback_) {
++      !active_occlusion_query_.valid || !occlusion_query_heap_ || !occlusion_query_readback_ ||
++      !submission_open_) {
++    active_occlusion_query_ = {};
+     return false;
+   }
+ 
+   uint32_t host_index = active_occlusion_query_.host_index;
+   active_occlusion_query_ = {};
+ 
+-  if (!BeginSubmission(true)) {
+-    return false;
+-  }
+-
+   deferred_command_list_.D3DEndQuery(occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION,
+                                      host_index);
+   deferred_command_list_.D3DResolveQueryData(
+       occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, host_index, 1,
+       occlusion_query_readback_.Get(), sizeof(uint64_t) * host_index);
++  pending_occlusion_queries_.push_back({sample_count_address, host_index, submission_current_});
++  return true;
++}
+ 
+-  if (!EndSubmission(false)) {
+-    return false;
+-  }
+-
+-  uint64_t query_submission = submission_current_ ? submission_current_ - 1 : 0;
+-  CheckSubmissionFence(query_submission);
+-  if (submission_completed_ < query_submission) {
+-    return false;
++void D3D12CommandProcessor::PollOcclusionQueries() {
++  if (pending_occlusion_queries_.empty() || !occlusion_query_readback_mapping_) {
++    return;
+   }
+-  if (!occlusion_query_readback_mapping_) {
+-    return false;
++  CheckSubmissionFence(0);  // only refreshes submission_completed_, no waiting
++  while (!pending_occlusion_queries_.empty()) {
++    const PendingOcclusionQuery& query = pending_occlusion_queries_.front();
++    if (query.submission > submission_completed_) {
++      break;
++    }
++    auto* sample_counts =
++        memory_->TranslatePhysical<xenos::xe_gpu_depth_sample_counts*>(query.sample_count_address);
++    if (sample_counts) {
++      WriteGuestOcclusionResult(
++          sample_counts, NormalizeOcclusionSamples(occlusion_query_readback_mapping_[query.host_index]));
++    }
++    pending_occlusion_queries_.pop_front();
+   }
+-
+-  uint64_t samples = occlusion_query_readback_mapping_[host_index];
+-  samples = NormalizeOcclusionSamples(samples);
+-  WriteGuestOcclusionResult(sample_counts, samples);
+-  return true;
+ }
+ 
+ uint64_t D3D12CommandProcessor::NormalizeOcclusionSamples(uint64_t samples) const {
