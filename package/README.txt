@@ -67,7 +67,8 @@ SETTINGS
 --------
 In the game: OPTIONS > DISPLAY has our extra rows: Shadows, Frame Rate Limit, Depth of Field, Aspect Ratio,
 Resolution (needs a restart: 1280x720, 2560x1440 or 3840x2160 internal resolution).
-F7 cycles the shadow quality (high / low / off).
+Shadows: Medium is the default. High has sharper shadows but costs a lot of frame rate in busy areas;
+switching to or from High takes effect after restarting the game. F7 cycles high / medium / low / off.
 Other settings are in saintsrow.toml (open it with Notepad; the comments explain each one).
 Please don't use the F4 overlay - it can save settings that break the game; use the in-game options instead.
 

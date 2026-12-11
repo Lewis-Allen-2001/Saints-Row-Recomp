@@ -89,13 +89,13 @@ std::vector<Row>& Rows() {
   static std::vector<Row> rows = [] {
     std::vector<Row> r;
     r.push_back({Screen::kDisplay, "Shadows",
-                 {"Off", "Low", "High"},
+                 {"Off", "Low", "Medium", "High"},
                  [] {
                    const std::string s = REXCVAR_GET(shadows);
-                   return s == "off" ? 0 : s == "low" ? 1 : 2;
+                   return s == "off" ? 0 : s == "low" ? 1 : s == "medium" ? 2 : 3;
                  },
                  [](uint8_t* base, int c) {
-                   static const char* kNames[] = {"off", "low", "high"};
+                   static const char* kNames[] = {"off", "low", "medium", "high"};
                    SetGameShadows(base, kNames[c]);
                  }});
     r.push_back({Screen::kDisplay, "Frame Rate Limit",

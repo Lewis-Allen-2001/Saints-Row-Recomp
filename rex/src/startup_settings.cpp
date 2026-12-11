@@ -31,10 +31,11 @@ REXCVAR_DEFINE_INT32(game_tiling_scenario, 0, "Saints Row",
                      "Game render mode r_set_tiling_scenario: 0 = no_aa (single pass), 1 = 2x_aa (original), -1 = "
                      "leave the game's value")
     .range(-1, 1);
-REXCVAR_DEFINE_STRING(shadows, "high", "Saints Row",
-                      "Shadows (as Saints Reborn's menu): high = shadow maps + stencil shadows (game default), "
-                      "low = shadow maps only (less CPU work), off = none, original = leave the game's value. "
-                      "F7 in game cycles high / low / off and saves it here");
+REXCVAR_DEFINE_STRING(shadows, "medium", "Saints Row",
+                      "Shadows: high = shadow maps (1440, sharper) + stencil shadows, medium = the same with the game's "
+                      "960 map (faster), low = shadow maps only (960), off = none, original = leave the game's value. "
+                      "F7 in game cycles high / medium / low / off and saves it here; high <-> others needs a restart "
+                      "for the map size");
 
 REXCVAR_DEFINE_BOOL(aim_assist, true, "Saints Row",
                     "Controller aim assist (the game's slow-down and steer-to-target flags); OPTIONS > DISPLAY");
@@ -58,9 +59,10 @@ void WriteBE32(uint8_t* base, uint32_t addr, uint32_t value) {
 
 constexpr uint32_t kTilingScenario = 0x827D7834, kShadows = 0x827D6C90;
 
-// "high" / "low" / "off" -> r_shadows value; -1 = leave the game's value.
+// "high" / "medium" / "low" / "off" -> r_shadows value; -1 = leave the game's value. Medium = high's shadows with the
+// game's own 960 shadow map (shadow_size.cpp).
 int32_t ShadowValue(const std::string& name) {
-  if (name == "high") return 2;
+  if (name == "high" || name == "medium") return 2;
   if (name == "low") return 3;
   if (name == "off") return 0;
   return -1;
@@ -130,7 +132,7 @@ void SaveGameOptions() {
   for (const char* name : kOptionNames) out << name << "=" << rex::cvar::GetFlagByName(name) << "\n";
 }
 
-// F7 (only while the game window is in front): cycle shadows high -> low -> off, apply, save to saintsrow.toml.
+// F7 (only while the game window is in front): cycle shadows high -> medium -> low -> off, apply, save.
 extern "C" {
 __declspec(dllimport) short __stdcall GetAsyncKeyState(int);
 __declspec(dllimport) void* __stdcall GetForegroundWindow();
@@ -148,7 +150,7 @@ void PollShadowHotkey(uint8_t* base) {
   GetWindowThreadProcessId(GetForegroundWindow(), &pid);
   if (pid != GetCurrentProcessId()) return;
   const std::string cur = REXCVAR_GET(shadows);
-  const char* next = cur == "high" ? "low" : cur == "low" ? "off" : "high";
+  const char* next = cur == "high" ? "medium" : cur == "medium" ? "low" : cur == "low" ? "off" : "high";
   SetGameShadows(base, next);
   SaveGameOptions();
   REXLOG_INFO("[saintsrow] shadows: {} (F7)", next);

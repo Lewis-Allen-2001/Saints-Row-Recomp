@@ -690,3 +690,10 @@ results: hidden / not ready / shortcut-bit counts). SDK patch 0008: begin zeroes
 end - begin), end resolves the query and queues it; PollOcclusionQueries (on ZPD events and OnPrimaryBufferEnd)
 writes results once their submission completed - no waiting; OnPrimaryBufferEnd doesn't end a submission while a
 query is open; unmatched / out-of-slot queries report visible instead of switching host queries off.
+
+## R68 - Medium shadows (user test downtown, heavy spot: high 54-75 fps, low 70-95, off 80-120; high with
+shadow_map_size=960: ~90s, "a little lower quality - use it for medium")
+shadows = high / medium / low / off (r_shadows 2 / 2 / 3 / 0). The map size is fixed at start-up from that choice:
+high = shadow_map_size (1440), others = the game's 960 (the texture is made once; viewport / scissor / resolve must
+match it), so high <-> others takes effect after a restart. Default "medium" (cvar and saintsrow.default.toml);
+OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low -> off.

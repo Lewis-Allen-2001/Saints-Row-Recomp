@@ -23,10 +23,12 @@ monitor = 0
 present_letterbox = true
 
 # ---- Shadows ----
-# "high" = shadow maps + extra character shadows (the game's default), "low" = shadow maps only (a bit faster, less
-# CPU work), "off" = no shadows (fastest). F7 in the game cycles high / low / off and saves the choice here.
-shadows = "high"
+# "high" = sharp shadow maps + extra character shadows, "medium" = the same with the game's own (softer) shadow map -
+# noticeably faster, "low" = shadow maps only, "off" = no shadows (fastest). F7 in the game cycles
+# high / medium / low / off. Switching to or from "high" takes effect after a restart.
+shadows = "medium"
 
-# Size of the sun shadow map. The game uses 960; bigger = sharper shadow edges (resolution_scale multiplies this too).
+# Size of the sun shadow map with shadows = "high". The game uses 960; bigger = sharper shadow edges (resolution_scale
+# multiplies this too).
 # 960 to 1440, in steps of 80 (1440 is the largest that fits the Xbox 360's video memory the game renders it in).
 shadow_map_size = 1440

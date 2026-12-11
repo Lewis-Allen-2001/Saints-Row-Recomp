@@ -31,16 +31,27 @@
 #include <cstdint>
 
 REXCVAR_DEFINE_INT32(shadow_map_size, 1440, "Saints Row",
-                     "Shadow map size in pixels (game default 960; max 1440, multiples of 80)")
+                     "Shadow map size in pixels for shadows = high (game default 960; max 1440, multiples of 80)")
     .range(960, 1440);
+REXCVAR_DECLARE(std::string, shadows);  // startup_settings.cpp
 
 namespace {
 
 constexpr uint32_t kOriginal = 960;
 
+// R68: the map size follows the shadows quality chosen at start-up - "high" = shadow_map_size (1440), every other
+// level = the game's 960 ("medium": the same shadows with the smaller map, ~90 fps where high gave 54-75 downtown).
+// Fixed for the session on first use: the texture is made once, and the per-frame viewport / scissor / resolve must
+// keep matching it, so a change of quality between high and the others takes effect after a restart.
 uint32_t ShadowSize() {
-  int32_t s = std::clamp(int32_t(REXCVAR_GET(shadow_map_size)), 960, 1440);
-  return uint32_t(s - s % 80);
+  static const uint32_t size = [] {
+    const bool high = REXCVAR_GET(shadows) == "high";
+    int32_t s = high ? std::clamp(int32_t(REXCVAR_GET(shadow_map_size)), 960, 1440) : int32_t(kOriginal);
+    s -= s % 80;
+    REXLOG_INFO("[saintsrow] shadow map size {} x {} (shadows = {})", s, s, REXCVAR_GET(shadows));
+    return uint32_t(s);
+  }();
+  return size;
 }
 
 // Two size arguments in registers (rw, rh) - replaced when they are both 960 at the given call site.
