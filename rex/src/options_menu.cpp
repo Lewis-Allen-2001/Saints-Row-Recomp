@@ -89,7 +89,7 @@ std::vector<Row>& Rows() {
   static std::vector<Row> rows = [] {
     std::vector<Row> r;
     r.push_back({Screen::kDisplay, "Shadows",
-                 {"Off", "Low", "Medium", "High"},
+                 {"Off", "Low", "Medium", "High (Requires Restart)"},
                  [] {
                    const std::string s = REXCVAR_GET(shadows);
                    return s == "off" ? 0 : s == "low" ? 1 : s == "medium" ? 2 : 3;
