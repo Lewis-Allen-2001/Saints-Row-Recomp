@@ -6,16 +6,16 @@ Step-by-step notes for each change go in docs/PLAN.md; this file only tracks whe
 Status: **done** = in the repo and confirmed in a test run, **testing** = in the repo, waiting for a test run,
 **next** / **later** = not started, **parked** = put aside, with the reason.
 
-## Step 1 - quick fixes on the current SDK (v0.10.0) - testing
+## Step 1 - quick fixes on the current SDK (v0.10.0) - done
 
 | Fix | Where | Status |
 | --- | --- | --- |
 | Hitches while driving: stop waiting for shader compiles at the end of a frame | SDK patch 0009 | done (big hitches ~1/min -> ~0.3/min; the rest aren't compiles - step 4) |
-| Timer thread spins (15-37% of a core): sleep instead | SDK patch 0010 | testing (second try: the first still spun) |
-| A call to an unknown game function returns 0 instead of stopping the game | SDK patch 0011 | testing |
-| Play.bat warns when the game copy is a different version from the build's | package.ps1, play.ps1, report.ps1 | testing |
-| Laptops with two graphics chips use the faster one | rex/src/gpu_select_win.cpp | testing |
-| OPTIONS > DISPLAY "Anti-Aliasing" row (Off / FXAA / FXAA Strong), applied at once | options_menu.cpp, SDK patch 0012 | testing |
+| Timer thread spins (15-37% of a core): sleep instead | SDK patch 0010 | done (under 5% in every profile window) |
+| A call to an unknown game function returns 0 instead of stopping the game | SDK patch 0011 | in (none happened in 3 test runs) |
+| Play.bat warns when the game copy is a different version from the build's | package.ps1, play.ps1, report.ps1 | in (shows in the next tester package) |
+| Laptops with two graphics chips use the faster one | rex/src/gpu_select_win.cpp | in (two-chip PC: correctly kept the RTX 5070) |
+| OPTIONS > DISPLAY "Anti-Aliasing" row (Off / FXAA / FXAA Strong), applied at once | options_menu.cpp, SDK patch 0012 | done (reaches the picture within a frame; subtle at 2x resolution) |
 | Sharpening row (CAS / FSR) | - | parked: needs the SDK's optional FidelityFX build (experimental, off); see step 4 |
 
 ## Step 2 - crash safety and true widescreen - next

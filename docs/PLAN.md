@@ -741,3 +741,8 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   swap_post_effect=fxaa_extreme), but the user reports step 4 couldn't be done. 0012 now logs "swap_post_effect
   changed to ... while running" (callback) and "Swap post effect in use: ..." (the picture's actual effect, D3D12
   command processor) so the next log shows where it stops.
+- Test 3 (log 118, ~7.5 min after loading in, profile on, second 0010): TimerQueue under 5 % in all 47 profile
+  windows (log 117: listed in 55 of 59, 13-31 %). FXAA: "Swap post effect in use" follows every OPTIONS change within
+  ~15 ms; user at 1440p with resolution 2x: "I don't really see a difference" (expected - the 2560x1440 picture is
+  already smooth; FXAA matters more at 1x). Driving: 103 fps average (117: 92), frames over 20 ms 7/min (117: 24),
+  50-100 ms windows 2, over 100 ms 1 (126 ms) - some of that may be the route. Step 1 done.
