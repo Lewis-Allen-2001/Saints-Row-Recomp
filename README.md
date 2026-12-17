@@ -1,12 +1,59 @@
-# Saints Row (Xbox 360) PC port
+# Saints Row PC port
 
-A native Windows version of Saints Row (Xbox 360), statically recompiled with the
-[ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) (v0.10.0) plus our own game fixes, keyboard / mouse layer and
-SDK patches.
+**Saints Row (2006, Xbox 360) running natively on Windows - no emulator.**
 
-**This repository holds no game data.** You need your own copy of the game. The C++ the SDK generates from the game's
-executable is derived from the game, so it's generated locally and never committed (nor are game files, `rex/assets/`,
-build output or `kbm_glyphs.bin`).
+The game's Xbox 360 code is statically recompiled to x64 with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk)
+(v0.10.0), then patched with our own game fixes, a keyboard and mouse layer, PC graphics options and SDK patches.
+
+> **Status: work in progress.** Test builds are going out to a small group of testers. Expect bugs, and please report
+> them. **This repository holds no game data: you need your own copy of the Xbox 360 game.**
+
+## Before and after
+
+Same street, same build. Left: the settings the Xbox 360 ran (1280 x 720, 16:9, no anti-aliasing, the game's own
+shadow map). Right: PC settings (4K internal resolution, FXAA, sharp high-resolution shadows, the monitor's own shape).
+
+| Xbox 360 settings | PC settings |
+| --- | --- |
+| ![Saints Row at the original Xbox 360 settings](docs/screenshots/before_xbox360_settings.jpg) | ![Saints Row at PC settings](docs/screenshots/after_pc_settings.jpg) |
+
+Click either picture for full size.
+
+## Features
+
+- **Native Windows build** - recompiled, not emulated: DirectX 12, 64-bit
+- **Keyboard and mouse** - full controls (Saints Reborn's layout), mouse camera, and keyboard button prompts drawn into
+  the game's own UI
+- **Resolution and picture** - internal resolution up to 4K, aspect ratio from Auto (your monitor) up to 32:9,
+  anti-aliasing (Off / FXAA / FXAA Strong), shadow quality, depth of field, all in OPTIONS > DISPLAY
+- **Frame rate** - unlocked (or capped in OPTIONS > DISPLAY), smoother frame pacing, faster GPU command handling
+- **Fixes** - lights, flares and car lights correctly hidden behind buildings; glasses lenses showing; null-pointer
+  reads no longer crash the game; laptops with two graphics chips use the faster one
+- **Tester tools** - `Play.bat` finds your game copy and checks the PC; `Report a problem.bat` bundles logs and PC
+  details into one zip for a bug report
+
+What's being worked on next (remaining stutters, frame rate, true widescreen) is in [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Playing a test build
+
+1. Download the newest test build zip from [Releases](https://github.com/Lewis-Allen-2001/Saints-Row-Recomp/releases)
+   (when one is posted) and unzip it.
+2. Double-click **Play.bat** and point it at your game's `.iso` or `default.xex`.
+3. Full instructions and controls are in `README.txt` inside the zip.
+
+**Needs:** Windows 10 or 11 (64-bit), a DirectX 12 graphics card, and a processor with AVX2 (Intel 4th generation /
+AMD Ryzen or newer).
+
+Found a bug? Run **Report a problem.bat** and attach its zip to a
+[new issue](https://github.com/Lewis-Allen-2001/Saints-Row-Recomp/issues/new?template=bug_report.md).
+
+## Legal
+
+This is a fan project, not affiliated with or endorsed by Volition, THQ, Deep Silver or Microsoft. No game code or
+assets are distributed: the C++ the SDK generates from the game's executable is derived from the game, so it's
+generated locally on your machine and never committed (nor are game files, `rex/assets/`, build output or
+`kbm_glyphs.bin`). Credits for the tools and research this builds on are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Building and testing (developer)
 
