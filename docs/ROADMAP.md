@@ -18,12 +18,13 @@ Status: **done** = in the repo and confirmed in a test run, **testing** = in the
 | OPTIONS > DISPLAY "Anti-Aliasing" row (Off / FXAA / FXAA Strong), applied at once | options_menu.cpp, SDK patch 0012 | done (reaches the picture within a frame; subtle at 2x resolution) |
 | Sharpening row (CAS / FSR) | - | parked: needs the SDK's optional FidelityFX build (experimental, off); see step 4 |
 
-## Step 2 - crash safety and true widescreen - next
+## Step 2 - crash safety and true widescreen - testing
 
-- Zero page: commit guest 0x00000000-0x00FFFFFF as zeros (as Saints Reborn does) instead of the SDK's no-access
-  first 64 KB (protect_zero), so a stray read near address 0 gets zeros instead of a crash. Our 21:9 attempt
-  crashed reading guest 0xA8.
-- Then retry true widescreen (wider view instead of a stretched HUD on screens that aren't 16:9).
+| Fix | Where | Status |
+| --- | --- | --- |
+| Guest 0x00000000-0x00FFFFFF reads as zeros instead of crashing (as Saints Reborn); near-null writes are logged | rex/src/null_page.cpp | testing |
+| True widescreen: other shapes draw a real frame of that shape (720 lines, up to 1680 wide = 21:9) instead of stretching 1280 x 720; after a restart | aspect_ratio.cpp, tiling.cpp | testing |
+
 - Watch for the other crash / hang causes Saints Reborn hit: audio voices re-created ~200 times running out of memory
   (STATUS_NO_MEMORY), and file / event objects initialised twice freezing a load. Fix only if we see them; the v0.14
   SDK fixes the kernel object part.

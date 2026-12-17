@@ -9,11 +9,16 @@
 //    view as it is (byte 0x8370D991). The game's own degree / radian constants are used.
 //  - The game's widescreen flag (byte 0x8370D672, set once from the video mode) is held at 0 below 16:10, as on a
 //    4:3 TV.
-// The frame keeps its 1280 x 720 size: widening it (R39, 1680 for 21:9) crashed ~3 s in with a null read (theory:
-// buffers the game sizes for 1280 wide). The window stretches the frame to the chosen shape (SDK patch 0006,
-// present_aspect_x / _y, read at every frame), so the HUD is stretched with it.
+// True widescreen (roadmap step 2, wide_frame): the frame itself is drawn at the shape in effect when the game starts
+// - 720 lines, the width rounded to 16 (4:3 = 960, 16:10 = 1152, 21:9 = 1680) - instead of stretching 1280 x 720.
+// tiling.cpp gives every 1280-wide render rectangle the same width. At most 1680: colour + depth must fit the 10 MB
+// EDRAM in one pass (9.7 MB), so 32:9 gets the 21:9 frame, stretched the rest of the way. R39's widened frame
+// crashed ~3 s in reading guest 0xA8; now that range reads as zeros (null_page.cpp), and the 1x single-tile render
+// configs are widened too (R38 left them at 1280 - a theory for that crash; Saints Reborn widens them).
+// The window shows the frame at the chosen shape (SDK patch 0006, present_aspect_x / _y, read at every frame).
 // Live (R40): every frame the chosen shape is worked out ("Auto" = the shape of the monitor the game window is on)
-// and, when it changes, written to the view object (+16), the window's shape and the field of view.
+// and, when it changes, written to the view object (+16), the window's shape and the field of view - a stretch of
+// the start-up frame until the next start.
 
 #include "generated/default/saintsrow_init.h"
 
@@ -22,6 +27,7 @@
 #include <rex/logging.h>
 #include <rex/platform/env.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -41,6 +47,10 @@ __declspec(dllimport) void* __stdcall MonitorFromPoint(SrAspPoint, unsigned long
 __declspec(dllimport) int __stdcall GetMonitorInfoW(void*, SrAspMonitorInfo*);
 }
 
+REXCVAR_DECLARE(bool, single_pass_rendering);  // tiling.cpp
+REXCVAR_DEFINE_BOOL(wide_frame, true, "Saints Row",
+                    "Draw the frame at the picture shape chosen at start-up (true widescreen) instead of stretching "
+                    "1280 x 720");
 REXCVAR_DEFINE_STRING(aspect_ratio, "Auto", "Saints Row",
                       "Picture shape: Auto (the monitor's), 4:3, 5:4, 3:2, 16:10, 16:9 (the game's), 21:9 or 32:9");
 
@@ -61,6 +71,7 @@ constexpr uint32_t kWideFlag = 0x8370D672;
 // Shape in effect (x : y); 16:9 = the game's own.
 int g_x = 16, g_y = 9;
 uint32_t g_view = 0;           // render view object (+16 pixel shape), from sub_8263D8D8
+int g_frame_width = 0;         // true widescreen: the frame's width (0 = the game's 1280), fixed at start-up
 float g_frame_ratio = k169;    // the frame's width / height (1280 / 720)
 int g_applied_x = 0, g_applied_y = 0;
 int g_wide_original = -1;      // the game's widescreen flag before we held it at 0
@@ -139,6 +150,7 @@ void ApplyWindowShape(bool startup) {
 }  // namespace
 
 int AspectChoiceIndex(const std::string& name) { return ChoiceIndexOf(name); }
+int AspectFrameWidth() { return g_frame_width; }  // tiling.cpp
 
 // OnPreSetup, after saintsrow_options.txt.
 void CaptureAspectAtStartup() {
@@ -147,7 +159,10 @@ void CaptureAspectAtStartup() {
   ApplyWindowShape(true);
   g_applied_x = g_x;
   g_applied_y = g_y;
-  REXLOG_INFO("[saintsrow] aspect ratio: {} -> {}:{}", REXCVAR_GET(aspect_ratio), g_x, g_y);
+  if (REXCVAR_GET(wide_frame) && REXCVAR_GET(single_pass_rendering) && !Is169())
+    g_frame_width = std::min(int(std::lround(720.0 * double(Ratio()) / 16.0)) * 16, 1680);
+  REXLOG_INFO("[saintsrow] aspect ratio: {} -> {}:{}, frame {}x720", REXCVAR_GET(aspect_ratio), g_x, g_y,
+              g_frame_width > 0 ? g_frame_width : 1280);
 }
 
 // Every frame (game thread): follow the chosen shape / the monitor, and hold the widescreen flag.
@@ -181,6 +196,7 @@ REX_EXTERN(sub_8263D8D8) {  // frame set-up: r3 -> {+0 width, +4 height, +16 asp
   const uint32_t s = ctx.r3.u32;
   const bool ours = s != 0 && REX_LOAD_U32(s + 4) == 720;
   if (ours) {
+    if (g_frame_width > 0 && REX_LOAD_U32(s) == 1280) REX_STORE_U32(s, uint32_t(g_frame_width));
     g_frame_ratio = float(REX_LOAD_U32(s)) / 720.0f;
     StoreF(base, s + 16, Ratio());
   }
@@ -191,7 +207,7 @@ REX_EXTERN(sub_8263D8D8) {  // frame set-up: r3 -> {+0 width, +4 height, +16 asp
     __imp__sub_8263D818(frame.ctx, base);
     g_view = frame.ctx.r3.u32;
   }
-  REXLOG_INFO("[saintsrow] aspect ratio: frame {}x720 stays, view {:08X} pixel shape {:.3f} ({}:{})",
+  REXLOG_INFO("[saintsrow] aspect ratio: frame {}x720, view {:08X} pixel shape {:.3f} ({}:{})",
               REX_LOAD_U32(s), g_view, g_view ? LoadF(base, g_view + 16) : 0.0f, g_x, g_y);
 }
 

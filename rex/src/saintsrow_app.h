@@ -45,6 +45,9 @@ class FpsCounterDialog : public rex::ui::ImGuiDialog {
 
 bool KbmRebornLayout();  // kbm_layout.cpp
 int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out);  // gpu_select_win.cpp
+namespace rex::memory { class Memory; }
+void NullPageAtStartup();                        // null_page.cpp
+void NullPageCommit(rex::memory::Memory* memory);  // null_page.cpp
 void KbmAddMouseWheel(int delta);  // kbm_layout.cpp
 
 class SaintsrowApp : public rex::ReXApp {
@@ -65,6 +68,7 @@ class SaintsrowApp : public rex::ReXApp {
   void OnPreSetup(rex::RuntimeConfig& config) override {
     if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";
     LoadGameOptions();  // in-game menu choices (after saintsrow.toml, so they win)
+    NullPageAtStartup();  // guest 0x00000000-0x0000FFFF reads as zeros (null_page.cpp), before memory is set up
     CaptureAspectAtStartup();  // the picture shape for this session (after the options file)
     SetupKeyboardMouse();
     // Laptops with two graphics chips: use the faster one (gpu_select_win.cpp). A d3d12_adapter the player set wins.
@@ -124,6 +128,7 @@ class SaintsrowApp : public rex::ReXApp {
   }
 
   void OnPreLaunchModule() override {
+    NullPageCommit(runtime()->memory());  // 0x00010000-0x00FFFFFF too, before any game code runs
     ApplyStartupGameSettings(runtime()->memory()->virtual_membase());  // startup_settings.cpp
     std::string line = "[saintsrow] settings in effect:";
     for (const char* name : {"render_target_path_d3d12", "depth_float24_convert_in_pixel_shader",
@@ -132,7 +137,8 @@ class SaintsrowApp : public rex::ReXApp {
                              "fullscreen", "mnk_mode", "mnk_mouse", "single_pass_rendering", "null_textures_white",
                              "rtv_clamp_7e3", "game_tiling_scenario", "shadows", "aspect_ratio", "depth_of_field", "shadow_own_memory", "wait_spin_kick_us", "wait_spin_join_us", "wait_spin_worker_us", "skip_min_load_time", "native_crt", "real_occlusion", "profile_log", "kbm_layout", "present_aspect_x", "present_aspect_y", "fps_unlock", "fps_limit", "havok_step_fix",
                              "shadow_lock_fix", "vsync", "d3d12_adapter", "invalid_call_fatal",
-                             "async_shader_compilation", "swap_post_effect"}) {
+                             "async_shader_compilation", "swap_post_effect", "protect_zero", "null_page_zeros",
+                             "wide_frame"}) {
       line += std::string(" ") + name + "=" + rex::cvar::GetFlagByName(name);
     }
     REXLOG_INFO("{}", line);

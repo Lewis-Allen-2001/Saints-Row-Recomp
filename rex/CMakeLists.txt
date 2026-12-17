@@ -29,6 +29,7 @@ set(SAINTSROW_SOURCES
     src/profiler.cpp
     src/profiler_win.cpp
     src/gpu_select_win.cpp
+    src/null_page.cpp
 )
 
 if(WIN32)

@@ -39,6 +39,7 @@ __declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void*, unsigne
 
 void PollShadowHotkey(uint8_t* base);  // startup_settings.cpp
 void OptionsMenuPoll(uint8_t* base);   // options_menu.cpp
+void NullPagePerFrame(uint8_t* base);  // null_page.cpp
 void EnforceGameSettings(uint8_t* base);  // startup_settings.cpp
 void ProfilerPoll();                     // profiler.cpp
 
@@ -163,5 +164,6 @@ REX_EXTERN(sub_8262FFE0) {  // per-frame render entry
   PollShadowHotkey(base);
   OptionsMenuPoll(base);
   EnforceGameSettings(base);
+  NullPagePerFrame(base);
   ProfilerPoll();
 }

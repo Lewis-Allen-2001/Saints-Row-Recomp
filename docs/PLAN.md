@@ -746,3 +746,20 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   ~15 ms; user at 1440p with resolution 2x: "I don't really see a difference" (expected - the 2560x1440 picture is
   already smooth; FXAA matters more at 1x). Driving: 103 fps average (117: 92), frames over 20 ms 7/min (117: 24),
   50-100 ms windows 2, over 100 ms 1 (126 ms) - some of that may be the route. Step 1 done.
+
+## R70 - roadmap step 2: zero page + true widescreen (user: "Okay lets do step 2")
+- null_page.cpp (null_page_zeros, default on): guest 0x00000000-0x00FFFFFF reads as zeros instead of crashing, as
+  Saints Reborn does (they VirtualAlloc the host pages directly and re-commit from an exception handler). Ours goes
+  through the SDK: protect_zero = false (OnPreSetup; Memory::Initialize then commits the first 64 KB read / write
+  instead of no access) and BaseHeap::AllocFixed of 0x00010000-0x00FFFFFF in 64 KB pieces (OnPreLaunchModule, before
+  any game code). Only the game's own 4 KB-page allocations use the bottom of that heap (SystemHeapAlloc uses its
+  top 256 MB), so they now start at 0x01000000. Near-null WRITES don't crash either: the range is checked 64 KB per
+  frame and the first non-zero byte per 64 KB is logged (up to 16).
+- True widescreen (wide_frame, default on, needs single_pass_rendering): at start-up a shape other than 16:9 sets the
+  frame width = round(720 * ratio / 16) * 16, at most 1680 (EDRAM: 21:9 colour + depth = 945 + 945 tiles of 2048);
+  sub_8263D8D8 gets that width instead of 1280 (pixel shape 1), tiling.cpp gives every 1280-wide render config the
+  same width - the 1x single-tile ones too (R38 skipped those; Saints Reborn widens them - theory for R39's crash).
+  The window shows the chosen shape (0006); later live changes stretch the start-up frame until a restart.
+- Test (16:9 monitor): normal start (nothing should change; log "null page: ... read as zeros"), then Aspect Ratio
+  21:9 + restart: real 1680x720 frame letterboxed - starts? picture not stretched? HUD? menus, cutscene, driving.
+

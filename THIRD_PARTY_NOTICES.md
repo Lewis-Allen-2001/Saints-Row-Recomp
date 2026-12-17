@@ -24,7 +24,8 @@ Ideas and game addresses from Saints Reborn are used in this project (see docs/S
   (mouse sensitivity steps, display mode, V-Sync, FPS counter), follow Saints Reborn by Whompay (Apache 2.0).
 - rex/src/aspect_ratio.cpp and SDK patch 0006: the aspect ratio facts (frame struct of sub_8263D8D8, field of view
   sub_8210A860 / camera +188 / byte 0x8370D991 and the game's angle constants, widescreen flag 0x8370D672, the
-  choice list) and the present_aspect_x / _y idea are from Saints Reborn by Whompay (Apache 2.0); our implementation.
+  choice list), widening the frame and its 1280-wide render configs (including the 1x single-tile ones) and the
+  present_aspect_x / _y idea are from Saints Reborn by Whompay (Apache 2.0); our implementation.
 - rex_setup.ps1 (Set-PerThreadGuestLocks): per-thread guest interrupt locks instead of one process-wide mutex, with
   the REX_GUEST_GLOBAL_LOCK=1 fallback, follow Saints Reborn's SDK change by Whompay (Apache 2.0); our implementation.
 - rex/src/wait_spin.cpp: spin-then-block at the frame kick (0x821894DC), job join (0x82637174) and worker idle
@@ -49,6 +50,8 @@ Ideas and game addresses from Saints Reborn are used in this project (see docs/S
   timer instead of spinning, from Saints Reborn by Whompay (Apache 2.0); our implementation.
 - rex/sdk-patches/0011-unknown-calls-return-zero.patch: returning 0 from a call to an unknown guest function instead
   of stopping the game, from Saints Reborn by Whompay (Apache 2.0); our implementation.
+- rex/src/null_page.cpp: letting guest addresses 0x00000000-0x00FFFFFF read as zeros instead of crashing, from
+  Saints Reborn by Whompay (Apache 2.0); our implementation (through the SDK's heap).
 - rex/src/gpu_select_win.cpp: on laptops with two graphics chips, exporting NvOptimusEnablement /
   AmdPowerXpressRequestHighPerformance from the exe and choosing the adapter with the most dedicated video memory,
   from Saints Reborn by Whompay (Apache 2.0); our implementation.
