@@ -10,8 +10,8 @@ Status: **done** = in the repo and confirmed in a test run, **testing** = in the
 
 | Fix | Where | Status |
 | --- | --- | --- |
-| Hitches while driving: stop waiting for shader compiles at the end of a frame | SDK patch 0009 | testing |
-| Timer thread spins (14-15% of a core): sleep instead | SDK patch 0010 | testing |
+| Hitches while driving: stop waiting for shader compiles at the end of a frame | SDK patch 0009 | done (big hitches ~1/min -> ~0.3/min; the rest aren't compiles - step 4) |
+| Timer thread spins (15-37% of a core): sleep instead | SDK patch 0010 | testing (second try: the first still spun) |
 | A call to an unknown game function returns 0 instead of stopping the game | SDK patch 0011 | testing |
 | Play.bat warns when the game copy is a different version from the build's | package.ps1, play.ps1, report.ps1 | testing |
 | Laptops with two graphics chips use the faster one | rex/src/gpu_select_win.cpp | testing |
@@ -45,6 +45,9 @@ Problems Saints Reborn's players reported; check whether they happen here too:
 - ReXGlue v0.14.0 is a big rewrite (new settings system, app framework, GPU layout): none of our SDK patches apply
   as they are. If we upgrade, it's done on its own branch. It brings kernel object fixes, faster critical sections,
   GPU blend / constant alpha / stencil back-face fixes, and its own versions of our patches 0007 and 0009.
+- Remaining big stutters (0.1-0.35 s, about one every 3 minutes of driving, test 17 Dec): not shader compiles; the
+  game waits for the GPU command thread while a new area streams in (theory: texture creation / upload in the
+  graphics driver). Look at this with the texture items below.
 - Frame rate: the GPU command thread is the bottleneck (86-90% busy). Saints Reborn's answers to try: a replay
   thread, batched uploads, a render-target fast path, a texture lookup cache, skipping uploads whose content didn't
   change, skipping cross transfers.

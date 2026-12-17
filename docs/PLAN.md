@@ -720,3 +720,24 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   pipelines are made at start-up; the effect switches between frames).
 - Sharpening (present_effect cas / fsr) parked: in v0.10 those exist only when the SDK is built with its optional,
   experimental FidelityFX part (REXGLUE_ENABLE_FIDELITYFX, off). Revisit with the v0.14 decision.
+- Test 1 (log 116, 17 Dec, ~5 min driving, shadows high, resolution 2x - same settings as logs 107-109): after
+  loading in no 10 s window with a frame over 100 ms (107: 5, 108: 6 in ~5-6 min), but only 6 pipelines were
+  compiled (cache file 545107D1.rtv.d3d12.xpso = 12-byte header + 72-byte records: 3157 -> 3163), so it said little
+  about 0009. 303 ms frame right after loading in (earlier runs 70-135 ms there). Graphics: "2 Direct3D 12 chips -
+  the first, NVIDIA GeForce RTX 5070, is already the faster one" (the CPU's own graphics is the second).
+- Test 2 (log 117, ~9.5 min after loading in, profile on; cache NOT emptied - 3163 loaded): 51 new pipelines
+  (-> 3214). Windows with a frame over 100 ms: 3-4 (0.3-0.4/min; 107/108: ~1/min with 35 / 23 compiles); 50-100 ms:
+  6 (0.6/min). The driver's compile threads ("D3D Background Thread") were busy in 2 windows, neither with a big
+  hitch => compile hitches gone (0009 works). The remaining big ones (120, 337, 242 ms) have the main thread 80-84 %
+  busy in sub_825DAA80 (the game's "wait for the GPU" spin) while the GPU command thread shows nothing special -
+  theory: the command thread blocked (texture creation / upload in the driver, or a GPU wait) as a new area streams
+  in. Parked for step 4 (texture work).
+- 0010 did NOT work: TimerQueue still 13-31 % busy. The thread isn't idle on Windows either - it runs the guest's
+  1 ms time stamp timer (HighResolutionTimer in include/rex/thread.h -> QueueTimerRecurring; xboxkrnl_module.cpp).
+  Cause: the "look for new items" call, wait_until_published with a past timeout, spins 4092 pause instructions
+  (spin_wait 4 << 0..9) before it checks the timeout - every loop, ~1000 times a second. Fix: last_published_after
+  (no waiting) instead.
+- FXAA row: changes registered and saved (log: "options: Anti-Aliasing = FXAA ... FXAA (Strong)", saintsrow_options
+  swap_post_effect=fxaa_extreme), but the user reports step 4 couldn't be done. 0012 now logs "swap_post_effect
+  changed to ... while running" (callback) and "Swap post effect in use: ..." (the picture's actual effect, D3D12
+  command processor) so the next log shows where it stops.

@@ -35,7 +35,7 @@ diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
  }  // namespace
  
  namespace rex::graphics {
-@@ -136,6 +147,19 @@
+@@ -136,6 +147,20 @@
      return X_STATUS_UNSUCCESSFUL;
    }
    command_processor_->SetDesiredSwapPostEffect(ParseSwapPostEffect(REXCVAR_GET(swap_post_effect)));
@@ -48,6 +48,7 @@ diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
 +    rex::cvar::RegisterChangeCallback("swap_post_effect", [](std::string_view, std::string_view value) {
 +      std::lock_guard lock(SwapPostEffectMutex());
 +      if (g_swap_post_effect_target) {
++        REXGPU_INFO("swap_post_effect changed to {} while running", value);
 +        g_swap_post_effect_target->SetDesiredSwapPostEffect(ParseSwapPostEffect(std::string(value)));
 +      }
 +    });
@@ -55,7 +56,7 @@ diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
  
    // Register GPU MMIO handlers
    // GPU registers are at 0x7FC80000-0x7FCFFFFF
-@@ -179,6 +203,10 @@
+@@ -179,6 +204,10 @@
  }
  
  void GraphicsSystem::Shutdown() {
@@ -66,3 +67,23 @@ diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
    if (command_processor_) {
      command_processor_->Shutdown();
      command_processor_.reset();
+diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
+--- a/src/graphics/d3d12/command_processor.cpp
++++ b/src/graphics/d3d12/command_processor.cpp
+@@ -2022,6 +2022,16 @@
+             }
+           }
+         }
++        // Saints Row port (sdk-patches/0012): log when the effect used for the picture changes (OPTIONS > DISPLAY
++        // "Anti-Aliasing"), so a test log shows FXAA really reaches the screen.
++        static SwapPostEffect logged_swap_post_effect = SwapPostEffect::kNone;
++        if (swap_post_effect != logged_swap_post_effect) {
++          logged_swap_post_effect = swap_post_effect;
++          REXGPU_INFO("Swap post effect in use: {}",
++                      swap_post_effect == SwapPostEffect::kFxaa          ? "FXAA"
++                      : swap_post_effect == SwapPostEffect::kFxaaExtreme ? "FXAA (extreme)"
++                                                                         : "none");
++        }
+ 
+         // This is according to D3D::InitializePresentationParameters from a
+         // game executable, which initializes the 256-entry table gamma ramp for
