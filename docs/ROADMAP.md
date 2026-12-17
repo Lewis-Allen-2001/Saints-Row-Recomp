@@ -18,12 +18,12 @@ Status: **done** = in the repo and confirmed in a test run, **testing** = in the
 | OPTIONS > DISPLAY "Anti-Aliasing" row (Off / FXAA / FXAA Strong), applied at once | options_menu.cpp, SDK patch 0012 | done (reaches the picture within a frame; subtle at 2x resolution) |
 | Sharpening row (CAS / FSR) | - | parked: needs the SDK's optional FidelityFX build (experimental, off); see step 4 |
 
-## Step 2 - crash safety and true widescreen - testing
+## Step 2 - crash safety and true widescreen - zero page done, widescreen parked
 
 | Fix | Where | Status |
 | --- | --- | --- |
-| Guest 0x00000000-0x00FFFFFF reads as zeros instead of crashing (as Saints Reborn); near-null writes are logged | rex/src/null_page.cpp | testing |
-| True widescreen: other shapes draw a real frame of that shape (720 lines, up to 1680 wide = 21:9) instead of stretching 1280 x 720; after a restart | aspect_ratio.cpp, tiling.cpp | testing |
+| Guest 0x00000000-0x00FFFFFF reads as zeros instead of crashing (as Saints Reborn); near-null writes are logged | rex/src/null_page.cpp | done |
+| True widescreen: other shapes draw a real frame of that shape (720 lines, up to 1680 wide = 21:9) instead of stretching 1280 x 720; after a restart | aspect_ratio.cpp, tiling.cpp (wide_frame) | parked: no crash now, but the 3D picture is black - the game sets up the scene copy with a surface width of 0 at 1680 wide; off by default |
 
 - Watch for the other crash / hang causes Saints Reborn hit: audio voices re-created ~200 times running out of memory
   (STATUS_NO_MEMORY), and file / event objects initialised twice freezing a load. Fix only if we see them; the v0.14

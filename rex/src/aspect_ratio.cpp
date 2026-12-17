@@ -9,7 +9,7 @@
 //    view as it is (byte 0x8370D991). The game's own degree / radian constants are used.
 //  - The game's widescreen flag (byte 0x8370D672, set once from the video mode) is held at 0 below 16:10, as on a
 //    4:3 TV.
-// True widescreen (roadmap step 2, wide_frame): the frame itself is drawn at the shape in effect when the game starts
+// True widescreen (roadmap step 2, wide_frame - OFF, see the setting below): the frame itself is drawn at the shape in effect when the game starts
 // - 720 lines, the width rounded to 16 (4:3 = 960, 16:10 = 1152, 21:9 = 1680) - instead of stretching 1280 x 720.
 // tiling.cpp gives every 1280-wide render rectangle the same width. At most 1680: colour + depth must fit the 10 MB
 // EDRAM in one pass (9.7 MB), so 32:9 gets the 21:9 frame, stretched the rest of the way. R39's widened frame
@@ -48,9 +48,13 @@ __declspec(dllimport) int __stdcall GetMonitorInfoW(void*, SrAspMonitorInfo*);
 }
 
 REXCVAR_DECLARE(bool, single_pass_rendering);  // tiling.cpp
-REXCVAR_DEFINE_BOOL(wide_frame, true, "Saints Row",
-                    "Draw the frame at the picture shape chosen at start-up (true widescreen) instead of stretching "
-                    "1280 x 720");
+// Off by default (R70 test, 21:9): the game sets up the wider frame without crashing now, but every resolve of the
+// scene fails ("Resolve region 0 <= x < 1680 is outside the surface pitch 0") - a black 3D picture with the HUD on
+// top. Theory: an object the game creates for the frame is missing at that width (R39's read of guest 0xA8 was a
+// field of it; it reads 0 now). Kept for the investigation; parked (docs/ROADMAP.md).
+REXCVAR_DEFINE_BOOL(wide_frame, false, "Saints Row",
+                    "Experimental, broken (black picture): draw the frame at the picture shape chosen at start-up "
+                    "instead of stretching 1280 x 720");
 REXCVAR_DEFINE_STRING(aspect_ratio, "Auto", "Saints Row",
                       "Picture shape: Auto (the monitor's), 4:3, 5:4, 3:2, 16:10, 16:9 (the game's), 21:9 or 32:9");
 

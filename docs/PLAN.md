@@ -762,4 +762,13 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   The window shows the chosen shape (0006); later live changes stretch the start-up frame until a restart.
 - Test (16:9 monitor): normal start (nothing should change; log "null page: ... read as zeros"), then Aspect Ratio
   21:9 + restart: real 1680x720 frame letterboxed - starts? picture not stretched? HUD? menus, cutscene, driving.
+- R70 result (logs 119-121): zero page fine (255 of 255 x 64 KB, no near-null writes logged, normal 16:9 session
+  unchanged). 21:9 (frame 1680x720): no crash this time, but every scene resolve fails - 11220 x "Resolve region
+  0 <= x < 1680 is outside the surface pitch 0" + "PM4_DRAW_INDX_2 ... Failed in backend (edram_mode=6)" - so the
+  3D picture is black, the HUD shows on top (user: "the hud appears but the game itself is a black screen with
+  audio", menus only cover a corner). RB_SURFACE_INFO pitch 0 comes from the game. Theory: an object it creates for
+  the frame is missing at 1680 wide (R39's crash read +0xA8 of a null pointer on the main thread ~3 s in, while the
+  frame buffers are made; the zero page now turns that into pitch 0). wide_frame is now OFF by default (with Auto a
+  non-16:9 monitor would get the black picture). Parked. Next step if resumed: wide_frame + null_page_zeros off +
+  an exception handler that names the guest function reading 0xA8 (profiler's address -> function map).
 
