@@ -784,4 +784,3 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   BLEND_FACTOR, which uses the constant's RGB (pipeline_cache.cpp kBlendFactorMap 14 / 15). SDK patch 0013 backports
   ReXGlue v0.14 551f550d's fallback: when colour blending on the bound, written targets uses the constant alpha and
   not the constant colour, the blend constant's RGB = its alpha (UpdateFixedFunctionState). No new D3D12 features.
-\n
