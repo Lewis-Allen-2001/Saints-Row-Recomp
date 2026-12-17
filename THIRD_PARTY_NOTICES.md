@@ -64,3 +64,6 @@ https://github.com/rexglue/rexglue-sdk - BSD 3-Clause License (portions derived 
 rex/sdk-patches change the SDK's own source and fall under its license.
 - rex/sdk-patches/0009-no-wait-for-pipeline-compiles.patch is a backport of the ReXGlue v0.13 change "end a D3D12
   submission without waiting for async pipeline creation" (commit 55b0e8cc), with its thread-safe shader analysis.
+- rex/sdk-patches/0013-blend-constant-alpha.patch is a backport of the ReXGlue v0.14 change "blend with the constant
+  alpha on D3D12 host render targets" (commit 551f550d, co-authored by Dwreck), the path for hosts without an alpha
+  blend factor.

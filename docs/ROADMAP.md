@@ -29,17 +29,20 @@ Status: **done** = in the repo and confirmed in a test run, **testing** = in the
   (STATUS_NO_MEMORY), and file / event objects initialised twice freezing a load. Fix only if we see them; the v0.14
   SDK fixes the kernel object part.
 
-## Step 3 - play-test list - later
+## Step 3 - play-test list - testing
 
-Problems Saints Reborn's players reported; check whether they happen here too:
-- glasses without lenses (Saints Reborn issue #66)
-- taunts blocking consumables with keyboard and mouse (#85)
-- the "Reinforcements" mission softlock (#74)
-- a storefront door (#70)
-- taxi map: W / S (#96)
-- pop-ups ignoring START (#9)
-- NPC dialogue in stereo (#93) - probably not ours: SDK v0.10 folds the rear channels into stereo
-- texture flicker in the character creator
+Problems Saints Reborn's players reported; checked against our build:
+
+| Problem (Saints Reborn issue) | Our build | Status |
+| --- | --- | --- |
+| Glasses without lenses (#66) | theory: "constant alpha" blending used the constant's colour; SDK patch 0013 backports ReXGlue v0.14's fix | play-test |
+| Texture flicker in the character creator | unknown | play-test |
+| Help pop-ups not closing with Start / Esc (#9) | our layout: Esc = Back while a game screen is up; Enter = A, M = Start | play-test |
+| Taxi / subway map: W / S drove instead of moving the cursor (#96) | already fixed (kbm_layout.cpp Context::kMap, R59) | play-test |
+| NPC voices silent when the camera turns away (#93: 5.1 rear channels dropped) | SDK v0.10 mixes the rear channels into stereo at -3 dB | play-test |
+| Taunts getting in the way of consumables with keyboard / mouse (#85) | unknown (issue page not readable here) | play-test |
+| Softlock in "Reinforcements" (#74) | unknown (issue page not readable here) | when reached |
+| A storefront door (#70) | unknown (issue page not readable here) | when reached |
 
 ## Step 4 - SDK v0.14 decision, then frame rate - later
 

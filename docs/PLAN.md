@@ -772,3 +772,16 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   non-16:9 monitor would get the black picture). Parked. Next step if resumed: wide_frame + null_page_zeros off +
   an exception handler that names the guest function reading 0xA8 (profiler's address -> function map).
 
+
+
+## R71 - roadmap step 3: play-test list (user: "lets park it for now ... lets move onto step 3")
+- Saints Reborn issue pages #66 / #70 / #74 / #85 / #9 couldn't be read (fetch service limit); #93 could: NPC voices
+  go silent when the camera turns away - 5.1 with the rear channels dropped. Ours: SDL output folds 5.1 to stereo
+  (rex/audio/downmix.h StereoFold: centre and surround -3 dB) - should be fine.
+- #96 taxi / subway map and #9 pop-ups: Saints Reborn's fixes are in their kbm.cpp (ee4a61e). Ours already has the
+  map one (Context::kMap); pop-ups use our state-based contexts (a game screen up = Esc is B, Enter A, M Start).
+- #66 glasses without lenses - theory: CONSTANT_ALPHA / ONE_MINUS_CONSTANT_ALPHA colour factors map to D3D12's
+  BLEND_FACTOR, which uses the constant's RGB (pipeline_cache.cpp kBlendFactorMap 14 / 15). SDK patch 0013 backports
+  ReXGlue v0.14 551f550d's fallback: when colour blending on the bound, written targets uses the constant alpha and
+  not the constant colour, the blend constant's RGB = its alpha (UpdateFixedFunctionState). No new D3D12 features.
+\n
