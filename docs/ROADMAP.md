@@ -29,18 +29,18 @@ Status: **done** = in the repo and confirmed in a test run, **testing** = in the
   (STATUS_NO_MEMORY), and file / event objects initialised twice freezing a load. Fix only if we see them; the v0.14
   SDK fixes the kernel object part.
 
-## Step 3 - play-test list - testing
+## Step 3 - play-test list - done (two "when reached" items open)
 
 Problems Saints Reborn's players reported; checked against our build:
 
 | Problem (Saints Reborn issue) | Our build | Status |
 | --- | --- | --- |
-| Glasses without lenses (#66) | theory: "constant alpha" blending used the constant's colour; SDK patch 0013 backports ReXGlue v0.14's fix | play-test |
-| Texture flicker in the character creator | unknown | play-test |
-| Help pop-ups not closing with Start / Esc (#9) | our layout: Esc = Back while a game screen is up; Enter = A, M = Start | play-test |
-| Taxi / subway map: W / S drove instead of moving the cursor (#96) | already fixed (kbm_layout.cpp Context::kMap, R59) | play-test |
-| NPC voices silent when the camera turns away (#93: 5.1 rear channels dropped) | SDK v0.10 mixes the rear channels into stereo at -3 dB | play-test |
-| Taunts getting in the way of consumables with keyboard / mouse (#85) | unknown (issue page not readable here) | play-test |
+| Glasses without lenses (#66) | SDK patch 0013 (ReXGlue v0.14 constant-alpha blending) | lenses show; Johnny Gat's flicker in and out during cutscenes - parked |
+| Texture flicker in the character creator | - | fine |
+| Help pop-ups not closing with Start / Esc (#9) | our layout: Esc = Back while a game screen is up; Enter = A, M = Start | fine |
+| Taxi / subway map: W / S drove instead of moving the cursor (#96) | already fixed (kbm_layout.cpp Context::kMap, R59) | fine |
+| NPC voices silent when the camera turns away (#93: 5.1 rear channels dropped) | SDK v0.10 mixes the rear channels into stereo at -3 dB | fine |
+| Taunts getting in the way of consumables with keyboard / mouse (#85) | - | fine |
 | Softlock in "Reinforcements" (#74) | unknown (issue page not readable here) | when reached |
 | A storefront door (#70) | unknown (issue page not readable here) | when reached |
 
