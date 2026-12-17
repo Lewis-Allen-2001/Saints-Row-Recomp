@@ -55,6 +55,16 @@ try {
         $info += "Graphics: $($_.Name), driver $($_.DriverVersion) ($($_.DriverDate)), $($_.CurrentHorizontalResolution) x $($_.CurrentVerticalResolution) @ $($_.CurrentRefreshRate) Hz"
     }
 } catch {}
+# Game version: does the tester's default.xex match the one this build was made from?
+try {
+    $gameFolderFile = Join-Path $here "game_folder.txt"
+    $expectedFile = Join-Path $here "game_version.txt"
+    if ((Test-Path $gameFolderFile) -and (Test-Path $expectedFile)) {
+        $xex = Join-Path (Get-Content $gameFolderFile -Raw).Trim() "default.xex"
+        $match = (Get-FileHash -Algorithm SHA1 -LiteralPath $xex).Hash -eq (Get-Content $expectedFile -Raw).Trim()
+        $info += "Game version: $(if ($match) { 'matches this build' } else { 'DIFFERENT from the one this build was made for' })"
+    }
+} catch {}
 $info | Set-Content -Path (Join-Path $work "pc.txt")
 
 # ---- zip ----

@@ -44,6 +44,7 @@ class FpsCounterDialog : public rex::ui::ImGuiDialog {
 };
 
 bool KbmRebornLayout();  // kbm_layout.cpp
+int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out);  // gpu_select_win.cpp
 void KbmAddMouseWheel(int delta);  // kbm_layout.cpp
 
 class SaintsrowApp : public rex::ReXApp {
@@ -66,6 +67,20 @@ class SaintsrowApp : public rex::ReXApp {
     LoadGameOptions();  // in-game menu choices (after saintsrow.toml, so they win)
     CaptureAspectAtStartup();  // the picture shape for this session (after the options file)
     SetupKeyboardMouse();
+    // Laptops with two graphics chips: use the faster one (gpu_select_win.cpp). A d3d12_adapter the player set wins.
+    if (rex::cvar::GetFlagByName("d3d12_adapter") == "-1") {
+      std::string name;
+      int count = 0;
+      const int index = SrPickHighPerformanceAdapter(&name, &count);
+      if (index >= 0) {
+        rex::cvar::SetFlagByName("d3d12_adapter", std::to_string(index));
+        REXLOG_INFO("[saintsrow] graphics: {} Direct3D 12 chips - using the faster one, {} (d3d12_adapter = {})",
+                    count, name, index);
+      } else if (count > 1) {
+        REXLOG_INFO("[saintsrow] graphics: {} Direct3D 12 chips - the first, {}, is already the faster one", count,
+                    name);
+      }
+    }
     // Black squares on character edges. Run R5: the exact (slow) render target path, --render_target_path_d3d12=rov,
     // removes them completely. R6: clamping the 7e3 HDR output on the fast path (rex/sdk-patches/0002, kept - it is
     // correct) did NOT. ROV also forces exact Xbox 360 depth (float24, render_target_cache.cpp: both depth_float24_*
@@ -116,7 +131,8 @@ class SaintsrowApp : public rex::ReXApp {
                              "draw_resolution_scale_y", "shadow_map_size", "video_mode_width", "video_mode_height",
                              "fullscreen", "mnk_mode", "mnk_mouse", "single_pass_rendering", "null_textures_white",
                              "rtv_clamp_7e3", "game_tiling_scenario", "shadows", "aspect_ratio", "depth_of_field", "shadow_own_memory", "wait_spin_kick_us", "wait_spin_join_us", "wait_spin_worker_us", "skip_min_load_time", "native_crt", "real_occlusion", "profile_log", "kbm_layout", "present_aspect_x", "present_aspect_y", "fps_unlock", "fps_limit", "havok_step_fix",
-                             "shadow_lock_fix", "vsync"}) {
+                             "shadow_lock_fix", "vsync", "d3d12_adapter", "invalid_call_fatal",
+                             "async_shader_compilation", "swap_post_effect"}) {
       line += std::string(" ") + name + "=" + rex::cvar::GetFlagByName(name);
     }
     REXLOG_INFO("{}", line);

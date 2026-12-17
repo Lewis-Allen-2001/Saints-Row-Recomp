@@ -180,6 +180,24 @@ if (-not (Test-GameFolder $game)) {
 }
 Set-Content -Path $cfg -Value $game
 
+# ---- the right version of the game? ----
+# This build was made from one particular default.xex. Another version (a different disc or region) runs code that
+# doesn't match it, so it would crash or misbehave. Ask once per different file.
+$expectedFile = Join-Path $here "game_version.txt"
+if (Test-Path $expectedFile) {
+    $expected = (Get-Content $expectedFile -Raw).Trim()
+    $actual = (Get-FileHash -Algorithm SHA1 -LiteralPath (Join-Path $game "default.xex")).Hash
+    $okFile = Join-Path $here "logs\game_version_ok.txt"
+    $acceptedBefore = (Test-Path $okFile) -and ((Get-Content $okFile -Raw).Trim() -eq $actual)
+    if ($expected -and $actual -ne $expected -and -not $acceptedBefore) {
+        $start = Ask ("Your copy of Saints Row is a different version from the one this build was made for " +
+            "(its default.xex doesn't match).`n`nThe game will probably crash or behave strangely. Start it anyway?")
+        if (-not $start) { exit 0 }
+        New-Item -ItemType Directory -Force (Split-Path -Parent $okFile) | Out-Null
+        Set-Content -Path $okFile -Value $actual
+    }
+}
+
 # ---- keyboard button pictures (made once from the game files) ----
 $logs = Join-Path $here "logs"
 New-Item -ItemType Directory -Force $logs | Out-Null

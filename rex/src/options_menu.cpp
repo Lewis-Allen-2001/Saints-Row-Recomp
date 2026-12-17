@@ -139,6 +139,17 @@ std::vector<Row>& Rows() {
                  [](uint8_t*, int c) {  // saved now, used at the next start (live switching hung the GPU, R49-R50)
                    rex::cvar::SetFlagByName("resolution_scale", std::to_string(c + 1));
                  }});
+    // FXAA (the SDK's swap_post_effect, a GPU plugin setting). sdk-patches/0012 applies a change at once.
+    r.push_back({Screen::kDisplay, "Anti-Aliasing",
+                 {"Off", "FXAA", "FXAA (Strong)"},
+                 [] {
+                   const std::string s = rex::cvar::GetFlagByName("swap_post_effect");
+                   return s == "fxaa" ? 1 : s == "fxaa_extreme" ? 2 : 0;
+                 },
+                 [](uint8_t*, int c) {
+                   static const char* kNames[] = {"none", "fxaa", "fxaa_extreme"};
+                   rex::cvar::SetFlagByName("swap_post_effect", kNames[c]);
+                 }});
     r.push_back({Screen::kDisplay, "V-Sync",
                  {"Off", "On"},
                  [] { return FlagOn("vsync") ? 1 : 0; },

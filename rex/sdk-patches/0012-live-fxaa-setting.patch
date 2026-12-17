@@ -1,0 +1,68 @@
+diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
+--- a/src/graphics/graphics_system.cpp
++++ b/src/graphics/graphics_system.cpp
+@@ -17,6 +17,8 @@
+ #include <functional>
+ #include <memory>
+ #include <mutex>
++#include <string>
++#include <string_view>
+ #include <utility>
+ 
+ #include <rex/cvar.h>
+@@ -33,7 +35,7 @@
+ 
+ REXCVAR_DEFINE_STRING(swap_post_effect, "none", "GPU", "Swap post effect: none, fxaa, fxaa_extreme")
+     .allowed({"none", "fxaa", "fxaa_extreme"})
+-    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);  // Saints Row port (0012): applied while the game runs
+ 
+ REXCVAR_DEFINE_BOOL(store_shaders, true, "GPU",
+                     "Store shaders persistently and load them when loading games to avoid "
+@@ -56,6 +58,15 @@
+   }
+   return rex::graphics::CommandProcessor::SwapPostEffect::kNone;
+ }
++
++// Saints Row port (sdk-patches/0012): the command processor that swap_post_effect changes made while the game runs
++// (OPTIONS > DISPLAY "Anti-Aliasing") go to. The command processor creates both FXAA pipelines at start-up and
++// switches effects between frames (SetDesiredSwapPostEffect), so only following the setting was missing.
++std::mutex& SwapPostEffectMutex() {
++  static std::mutex m;
++  return m;
++}
++rex::graphics::CommandProcessor* g_swap_post_effect_target = nullptr;
+ }  // namespace
+ 
+ namespace rex::graphics {
+@@ -136,6 +147,19 @@
+     return X_STATUS_UNSUCCESSFUL;
+   }
+   command_processor_->SetDesiredSwapPostEffect(ParseSwapPostEffect(REXCVAR_GET(swap_post_effect)));
++  {
++    std::lock_guard lock(SwapPostEffectMutex());
++    g_swap_post_effect_target = command_processor_.get();
++  }
++  static std::once_flag swap_post_effect_callback_once;
++  std::call_once(swap_post_effect_callback_once, [] {
++    rex::cvar::RegisterChangeCallback("swap_post_effect", [](std::string_view, std::string_view value) {
++      std::lock_guard lock(SwapPostEffectMutex());
++      if (g_swap_post_effect_target) {
++        g_swap_post_effect_target->SetDesiredSwapPostEffect(ParseSwapPostEffect(std::string(value)));
++      }
++    });
++  });
+ 
+   // Register GPU MMIO handlers
+   // GPU registers are at 0x7FC80000-0x7FCFFFFF
+@@ -179,6 +203,10 @@
+ }
+ 
+ void GraphicsSystem::Shutdown() {
++  {
++    std::lock_guard lock(SwapPostEffectMutex());
++    if (g_swap_post_effect_target == command_processor_.get()) g_swap_post_effect_target = nullptr;
++  }
+   if (command_processor_) {
+     command_processor_->Shutdown();
+     command_processor_.reset();

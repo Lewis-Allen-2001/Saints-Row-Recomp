@@ -23,9 +23,11 @@ WHAT YOU NEED
 -------------
 - Windows 10 or 11, 64-bit.
 - A processor from roughly 2013 or newer (Intel 4th generation / AMD Ryzen). Play.bat tells you if it's too old.
-- A graphics card that supports DirectX 12, with up-to-date drivers.
+- A graphics card that supports DirectX 12, with up-to-date drivers. Laptops with two graphics chips (Intel / AMD
+  plus NVIDIA / AMD) use the faster one by themselves.
 - Your own copy of Saints Row for Xbox 360, as a disc image (.iso) or extracted files. Digital "Games on Demand"
-  copies need converting to an .iso or folder first.
+  copies need converting to an .iso or folder first. This build is made for the disc version; Play.bat warns you if
+  your copy is a different version (it will probably crash).
 
 
 CONTROLS
@@ -66,6 +68,7 @@ The on-screen button prompts switch between keyboard and Xbox buttons depending 
 SETTINGS
 --------
 In the game: OPTIONS > DISPLAY has our extra rows: Shadows, Frame Rate Limit, Depth of Field, Aspect Ratio,
+Anti-Aliasing (Off / FXAA / FXAA Strong - smooths jagged edges, works at once),
 Resolution (needs a restart: 1280x720, 2560x1440 or 3840x2160 internal resolution).
 Shadows: Medium is the default. High has sharper shadows but costs a lot of frame rate in busy areas;
 switching to or from High takes effect after restarting the game. F7 cycles high / medium / low / off.
@@ -79,7 +82,7 @@ To pick a different copy of the game later, delete game_folder.txt (and the "gam
 KNOWN ISSUES
 ------------
 - On screens that aren't 16:9 the HUD is stretched.
-- A short hitch (a fraction of a second) can happen the first time an area or effect is seen.
+- The first time an area or effect is seen, an object can be missing for a moment while its graphics are prepared.
 - Frame rate drops a bit in busy downtown areas and when driving fast.
 
 

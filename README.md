@@ -33,6 +33,7 @@ Tester instructions: `package/README.txt`.
 - `tools/kbm_glyphs/` - draws the keyboard / mouse button pictures over the game's button textures.
 - `tools/game_icon.ps1` - takes the game's own icon out of default.xex for saintsrow.exe (made locally, not committed).
 - `package/` - the tester scripts and README that go into the zip.
+- `docs/ROADMAP.md` - what's being worked on next and where each step stands.
 - `docs/PLAN.md` - the full work log (what was tried, measured and why); `docs/SAINTSREBORN_NOTES.md`,
   `docs/REXGLUE_NOTES.md` - research notes.
 - `THIRD_PARTY_NOTICES.md` - credits (ReXGlue SDK, Saints Reborn by Whompay).

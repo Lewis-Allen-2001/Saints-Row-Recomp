@@ -1,0 +1,59 @@
+# Roadmap
+
+Plan from the bug / graphics review of 2026-12-17 (compared with Saints Reborn by Whompay and its issue list).
+Step-by-step notes for each change go in docs/PLAN.md; this file only tracks where each step stands.
+
+Status: **done** = in the repo and confirmed in a test run, **testing** = in the repo, waiting for a test run,
+**next** / **later** = not started, **parked** = put aside, with the reason.
+
+## Step 1 - quick fixes on the current SDK (v0.10.0) - testing
+
+| Fix | Where | Status |
+| --- | --- | --- |
+| Hitches while driving: stop waiting for shader compiles at the end of a frame | SDK patch 0009 | testing |
+| Timer thread spins (14-15% of a core): sleep instead | SDK patch 0010 | testing |
+| A call to an unknown game function returns 0 instead of stopping the game | SDK patch 0011 | testing |
+| Play.bat warns when the game copy is a different version from the build's | package.ps1, play.ps1, report.ps1 | testing |
+| Laptops with two graphics chips use the faster one | rex/src/gpu_select_win.cpp | testing |
+| OPTIONS > DISPLAY "Anti-Aliasing" row (Off / FXAA / FXAA Strong), applied at once | options_menu.cpp, SDK patch 0012 | testing |
+| Sharpening row (CAS / FSR) | - | parked: needs the SDK's optional FidelityFX build (experimental, off); see step 4 |
+
+## Step 2 - crash safety and true widescreen - next
+
+- Zero page: commit guest 0x00000000-0x00FFFFFF as zeros (as Saints Reborn does) instead of the SDK's no-access
+  first 64 KB (protect_zero), so a stray read near address 0 gets zeros instead of a crash. Our 21:9 attempt
+  crashed reading guest 0xA8.
+- Then retry true widescreen (wider view instead of a stretched HUD on screens that aren't 16:9).
+- Watch for the other crash / hang causes Saints Reborn hit: audio voices re-created ~200 times running out of memory
+  (STATUS_NO_MEMORY), and file / event objects initialised twice freezing a load. Fix only if we see them; the v0.14
+  SDK fixes the kernel object part.
+
+## Step 3 - play-test list - later
+
+Problems Saints Reborn's players reported; check whether they happen here too:
+- glasses without lenses (Saints Reborn issue #66)
+- taunts blocking consumables with keyboard and mouse (#85)
+- the "Reinforcements" mission softlock (#74)
+- a storefront door (#70)
+- taxi map: W / S (#96)
+- pop-ups ignoring START (#9)
+- NPC dialogue in stereo (#93) - probably not ours: SDK v0.10 folds the rear channels into stereo
+- texture flicker in the character creator
+
+## Step 4 - SDK v0.14 decision, then frame rate - later
+
+- ReXGlue v0.14.0 is a big rewrite (new settings system, app framework, GPU layout): none of our SDK patches apply
+  as they are. If we upgrade, it's done on its own branch. It brings kernel object fixes, faster critical sections,
+  GPU blend / constant alpha / stencil back-face fixes, and its own versions of our patches 0007 and 0009.
+- Frame rate: the GPU command thread is the bottleneck (86-90% busy). Saints Reborn's answers to try: a replay
+  thread, batched uploads, a render-target fast path, a texture lookup cache, skipping uploads whose content didn't
+  change, skipping cross transfers.
+
+## Step 5 - features - later
+
+- Sharpening row (CAS / FSR), once the SDK side is available (step 4)
+- First-person view (V)
+- Hotkeys: F11 fullscreen / window, F10 frame rate cap, F1 frame rate counter
+- Quit Game in the pause menu
+- Games on Demand copies in Play.bat (no converting first)
+- Maybe a build for processors without AVX2

@@ -697,3 +697,26 @@ shadows = high / medium / low / off (r_shadows 2 / 2 / 3 / 0). The map size is f
 high = shadow_map_size (1440), others = the game's 960 (the texture is made once; viewport / scissor / resolve must
 match it), so high <-> others takes effect after a restart. Default "medium" (cvar and saintsrow.default.toml);
 OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low -> off.
+
+## R69 - review step 1: quick fixes (user: "lets create a plan and start with step 1"; roadmap in docs/ROADMAP.md)
+- Hitches: SDK v0.10 PipelineCache::EndSubmission waited for pipelines still compiling (100-300 ms) even with
+  async_shader_compilation - logs 108-112: new pipelines per session 70 / 35 / 134 / 20, hitch windows >90 ms
+  10 / 6 / 8 / 3. SDK patch 0009 = backport of ReXGlue v0.13 (55b0e8cc): no wait when async is on (IssueDraw
+  already skips draws whose pipeline isn't ready), per-call ucode disassembly buffer for thread safety.
+- Timer thread: TimerQueue spun in a disruptorplus spin_wait_strategy (14-15% of a core in the profiles). SDK patch
+  0010 (Windows): poll the ring, then sleep on a high-resolution waitable timer until the next due time (at most
+  1 ms). Idea from Saints Reborn; v0.14 uses a condition variable.
+- Unknown calls: InvalidFunctionTrap was REX_FATAL. SDK patch 0011: log the address once and return 0 (Saints
+  Reborn does the same); invalid_call_fatal=true restores the old stop.
+- Game version: package.ps1 writes game_version.txt (SHA-1 of rex\assets\default.xex); play.ps1 compares the
+  player's default.xex and asks before starting a different version (logs\game_version_ok.txt remembers a yes);
+  report.ps1 adds "Game version: matches / DIFFERENT" to pc.txt.
+- Laptops: the SDK exports NvOptimusEnablement / AmdPowerXpressRequestHighPerformance from rexgpu-xenos.dll, where
+  drivers ignore them, and takes the first D3D12 adapter (often the integrated chip). gpu_select_win.cpp exports
+  them from saintsrow.exe and, if d3d12_adapter is -1, points it at the hardware adapter with the most dedicated
+  video memory (logged when there is more than one chip).
+- Anti-Aliasing row (Off / FXAA / FXAA Strong = swap_post_effect none / fxaa / fxaa_extreme), saved in
+  saintsrow_options.txt. SDK patch 0012 makes it live: a change callback calls SetDesiredSwapPostEffect (both FXAA
+  pipelines are made at start-up; the effect switches between frames).
+- Sharpening (present_effect cas / fsr) parked: in v0.10 those exist only when the SDK is built with its optional,
+  experimental FidelityFX part (REXGLUE_ENABLE_FIDELITYFX, off). Revisit with the v0.14 decision.

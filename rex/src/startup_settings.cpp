@@ -99,7 +99,7 @@ void SetGameShadows(uint8_t* base, const std::string& name) {
 namespace {
 constexpr const char* kOptionNames[] = {"shadows",    "fps_limit", "mouse_sensitivity", "aim_assist",
                                         "fullscreen", "vsync",     "show_fps",          "aspect_ratio",
-                                        "depth_of_field", "resolution_scale"};
+                                        "depth_of_field", "resolution_scale", "swap_post_effect"};
 std::filesystem::path OptionsPath() { return rex::filesystem::GetExecutableFolder() / "saintsrow_options.txt"; }
 }  // namespace
 
@@ -113,8 +113,8 @@ void LoadGameOptions() {
     const std::string name = line.substr(0, eq), value = line.substr(eq + 1);
     for (const char* known : kOptionNames) {
       if (name == known) {
-        // GPU settings (vsync) are registered only when the GPU plugin loads, after this: pass those through the
-        // REX_<NAME> environment variable the SDK reads at that point.
+        // GPU settings (vsync, swap_post_effect) are registered only when the GPU plugin loads, after this: pass
+        // those through the REX_<NAME> environment variable the SDK reads at that point.
         if (!rex::cvar::SetFlagByName(name, value)) {
           std::string env = "REX_";
           for (char c : name) env += char(std::toupper(static_cast<unsigned char>(c)));

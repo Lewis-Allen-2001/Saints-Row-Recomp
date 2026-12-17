@@ -45,3 +45,19 @@ Ideas and game addresses from Saints Reborn are used in this project (see docs/S
   the key assignment per context, and finding / patching the textures in guest memory. Our implementation; the
   pictures are drawn by our own code (built-in pixel font), no art is copied. stb_image (public domain / MIT, from the
   SDK's thirdparty folder) decompresses the packfiles.
+- rex/sdk-patches/0010-timer-thread-sleeps.patch: letting the SDK's timer thread sleep on a high-resolution waitable
+  timer instead of spinning, from Saints Reborn by Whompay (Apache 2.0); our implementation.
+- rex/sdk-patches/0011-unknown-calls-return-zero.patch: returning 0 from a call to an unknown guest function instead
+  of stopping the game, from Saints Reborn by Whompay (Apache 2.0); our implementation.
+- rex/src/gpu_select_win.cpp: on laptops with two graphics chips, exporting NvOptimusEnablement /
+  AmdPowerXpressRequestHighPerformance from the exe and choosing the adapter with the most dedicated video memory,
+  from Saints Reborn by Whompay (Apache 2.0); our implementation.
+- package.ps1 / package/play.ps1: warning when the game files are a different version from the one the build was
+  made for (SHA-1 of default.xex), following Saints Reborn's version check (scripts/setup.ps1) by Whompay
+  (Apache 2.0); our implementation.
+
+## ReXGlue SDK
+https://github.com/rexglue/rexglue-sdk - BSD 3-Clause License (portions derived from Xenia). The files in
+rex/sdk-patches change the SDK's own source and fall under its license.
+- rex/sdk-patches/0009-no-wait-for-pipeline-compiles.patch is a backport of the ReXGlue v0.13 change "end a D3D12
+  submission without waiting for async pipeline creation" (commit 55b0e8cc), with its thread-safe shader analysis.

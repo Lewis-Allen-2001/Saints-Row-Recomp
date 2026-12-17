@@ -4,7 +4,8 @@
 #
 # The zip holds: saintsrow.exe and the SDK DLLs, the Microsoft C++ runtime DLLs, a fresh saintsrow.toml (our defaults, not your own settings),
 # tools\kbm_glyphs.exe (makes the keyboard button pictures from the tester's own game files), Play.bat /
-# "Report a problem.bat" and their scripts, README.txt, THIRD_PARTY_NOTICES.md, LICENSE-ReXGlue.txt and version.txt.
+# "Report a problem.bat" and their scripts, README.txt, THIRD_PARTY_NOTICES.md, LICENSE-ReXGlue.txt, version.txt and
+# game_version.txt (the fingerprint of the default.xex the build was made from).
 # Never in it: game files, kbm_glyphs.bin (made from game textures), logs, your saintsrow_options.txt / game_folder.txt.
 param(
     [string]$Sdk = (Join-Path (Split-Path -Parent $PSScriptRoot) "rex-sdk"),
@@ -59,6 +60,15 @@ Copy-Item (Join-Path $Kit "THIRD_PARTY_NOTICES.md") $stage
 $sdkLicense = Join-Path $Sdk "LICENSE"
 if (Test-Path $sdkLicense) { Copy-Item $sdkLicense (Join-Path $stage "LICENSE-ReXGlue.txt") }
 else { Write-Host "Warning: $sdkLicense not found - LICENSE-ReXGlue.txt missing from the package" -ForegroundColor Yellow }
+# The game version this build was made from: a fingerprint (SHA-1) of the default.xex the code was recompiled from.
+# Play.bat warns a tester whose default.xex is different (another disc version would crash or misbehave). The
+# fingerprint is not game data.
+$xex = Join-Path $Kit "rex\assets\default.xex"
+if (Test-Path $xex) {
+    (Get-FileHash -Algorithm SHA1 -LiteralPath $xex).Hash | Set-Content (Join-Path $stage "game_version.txt")
+} else {
+    Write-Host "Warning: $xex not found - the package can't check testers' game version." -ForegroundColor Yellow
+}
 @(
     "Saints Row PC test build $name",
     "Commit $commit$(if ($dirty) { ' (with local changes)' })",
