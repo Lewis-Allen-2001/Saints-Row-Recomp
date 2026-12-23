@@ -2,11 +2,11 @@
 //
 // The SDK takes the first Direct3D 12 adapter that DXGI lists. On a laptop with an integrated chip (Intel / AMD) and
 // a dedicated one (NVIDIA / AMD), that is usually the slow integrated chip. Two things fix it:
-//  1. The NVIDIA Optimus / AMD PowerXpress exports below ask the graphics driver for the dedicated chip. Drivers only
-//     look for them in the EXE, so they live here (saintsrow.exe).
+//  1. The NVIDIA Optimus / AMD PowerXpress exports ask the graphics driver for the dedicated chip. Since v0.15 the
+//     SDK's build files add them to saintsrow.exe.
 //  2. SrPickHighPerformanceAdapter (called from saintsrow_app.h before the graphics start) finds the hardware
 //     adapter with the most dedicated video memory that supports Direct3D 12; if that isn't the one the SDK would
-//     take anyway, the SDK's d3d12_adapter setting is pointed at it. A d3d12_adapter set by the player wins.
+//     take anyway, the SDK's gpu.d3d12.adapter setting is pointed at it. One set by the player wins.
 // Idea from Saints Reborn by Whompay (Apache 2.0, see THIRD_PARTY_NOTICES.md); our implementation.
 //
 // This file includes <windows.h> and DXGI, so it stays apart from the SDK / generated headers (they clash).
@@ -15,16 +15,13 @@
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <objbase.h>
 #include <d3d12.h>
 #include <dxgi.h>
-
-extern "C" {
-__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
-__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
-}
 
 namespace {
 std::string Narrow(const wchar_t* w) {

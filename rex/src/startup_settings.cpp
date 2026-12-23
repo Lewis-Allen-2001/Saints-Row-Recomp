@@ -13,36 +13,32 @@
 // differing from what the PC-side rendering expects. The log line "[saintsrow] startup game settings" shows the
 // game's own values and what was written. -1 = leave the game's value.
 
-#include "generated/default/saintsrow_init.h"
+#include "sdk.h"
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include <rex/platform/file.h>
 
-#include <rex/filesystem.h>
-#include <rex/platform/env.h>
-
-#include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 
-REXCVAR_DEFINE_INT32(game_tiling_scenario, 0, "Saints Row",
-                     "Game render mode r_set_tiling_scenario: 0 = no_aa (single pass), 1 = 2x_aa (original), -1 = "
-                     "leave the game's value")
-    .range(-1, 1);
-REXCVAR_DEFINE_STRING(shadows, "medium", "Saints Row",
-                      "Shadows: high = shadow maps (1440, sharper) + stencil shadows, medium = the same with the game's "
-                      "960 map (faster), low = shadow maps only (960), off = none, original = leave the game's value. "
-                      "F7 in game cycles high / medium / low / off and saves it here; high <-> others needs a restart "
-                      "for the map size");
+SR_SETTING(int32_t, game_tiling_scenario, 0,
+           "Game render mode r_set_tiling_scenario: 0 = no_aa (single pass), 1 = 2x_aa (original), -1 = "
+           "leave the game's value", rex::Range{-1, 1});
+SR_SETTING(std::string, shadows, "medium",
+           "Shadows: high = shadow maps (1440, sharper) + stencil shadows, medium = the same with the game's "
+           "960 map (faster), low = shadow maps only (960), off = none, original = leave the game's value. "
+           "F7 in game cycles high / medium / low / off and saves it here; high <-> others needs a restart "
+           "for the map size");
 
-REXCVAR_DEFINE_BOOL(aim_assist, true, "Saints Row",
-                    "Controller aim assist (the game's slow-down and steer-to-target flags); OPTIONS > DISPLAY");
-REXCVAR_DEFINE_BOOL(show_fps, false, "Saints Row", "Small frames-per-second counter in the corner; OPTIONS > DISPLAY");
-REXCVAR_DEFINE_BOOL(depth_of_field, true, "Saints Row",
-                    "Cutscene depth of field (the game's; works since R48 - its masks shared the shadow map's "
-                    "missing memory). OPTIONS > DISPLAY");
+SR_SETTING(bool, aim_assist, true,
+           "Controller aim assist (the game's slow-down and steer-to-target flags); OPTIONS > DISPLAY");
+SR_SETTING(bool, show_fps, false,
+           "Small frames-per-second counter in the corner; OPTIONS > DISPLAY");
+SR_SETTING(bool, depth_of_field, true,
+           "Cutscene depth of field (the game's; works since R48 - its masks shared the shadow map's "
+           "missing memory). OPTIONS > DISPLAY");
 
 namespace {
 
@@ -72,11 +68,11 @@ int32_t ShadowValue(const std::string& name) {
 
 void ApplyStartupGameSettings(uint8_t* base) {
   const uint32_t old_tiling = ReadBE32(base, kTilingScenario), old_shadows = ReadBE32(base, kShadows);
-  const int32_t tiling = REXCVAR_GET(game_tiling_scenario);
-  const int32_t shadows = ShadowValue(REXCVAR_GET(shadows));
+  const int32_t tiling = SR_GET(game_tiling_scenario);
+  const int32_t shadows = ShadowValue(SR_GET(shadows));
   if (tiling >= 0) WriteBE32(base, kTilingScenario, uint32_t(tiling));
   if (shadows >= 0) WriteBE32(base, kShadows, uint32_t(shadows));
-  if (!REXCVAR_GET(aim_assist)) {
+  if (!SR_GET(aim_assist)) {
     base[0x827ACBD5] = 0;
     base[0x827ACBD6] = 0;
   }
@@ -87,20 +83,33 @@ void ApplyStartupGameSettings(uint8_t* base) {
 // Set the shadow level now ("high" / "low" / "off"): the setting and the game's r_shadows (read every frame).
 // Used by F7 and the OPTIONS > DISPLAY row (options_menu.cpp).
 void SetGameShadows(uint8_t* base, const std::string& name) {
-  rex::cvar::SetFlagByName("shadows", name);
+  sr::Set("shadows", name);
   const int32_t v = ShadowValue(name);
   if (v >= 0) WriteBE32(base, kShadows, uint32_t(v));
 }
 
 // In-game choices (OPTIONS > DISPLAY rows, F7) are kept in our own file next to the exe, saintsrow_options.txt
-// ("name=value" lines), as Saints Reborn keeps its own files. The SDK's SaveConfig rewrote the whole saintsrow.toml
-// with only some settings - resolution_scale and the comments were lost and values didn't come back (2026-12-02).
-// Read in OnPreSetup and applied as runtime values, so they win over saintsrow.toml.
+// ("name=value" lines), as Saints Reborn keeps its own files: the SDK's own save rewrites saintsrow.toml without its
+// comments. Read in SaintsrowApp::OnConfigure; they win over saintsrow.toml, and the command line wins over them.
 namespace {
-constexpr const char* kOptionNames[] = {"shadows",    "fps_limit", "mouse_sensitivity", "aim_assist",
-                                        "fullscreen", "vsync",     "show_fps",          "aspect_ratio",
-                                        "depth_of_field", "resolution_scale", "swap_post_effect"};
-std::filesystem::path OptionsPath() { return rex::filesystem::GetExecutableFolder() / "saintsrow_options.txt"; }
+struct Option {
+  const char* name;     // in saintsrow_options.txt
+  const char* setting;  // the setting it stands for
+};
+constexpr Option kOptions[] = {{"shadows", "saintsrow.shadows"},
+                               {"fps_limit", "saintsrow.fps_limit"},
+                               {"mouse_sensitivity", "saintsrow.mouse_sensitivity"},
+                               {"aim_assist", "saintsrow.aim_assist"},
+                               {"fullscreen", "ui.fullscreen"},
+                               {"vsync", "gpu.vsync"},
+                               {"show_fps", "saintsrow.show_fps"},
+                               {"aspect_ratio", "saintsrow.aspect_ratio"},
+                               {"depth_of_field", "saintsrow.depth_of_field"},
+                               {"resolution_scale", "saintsrow.resolution_scale"},
+                               {"swap_post_effect", "gpu.xenos.swap_post_effect"}};
+constexpr size_t kOptionCount = sizeof(kOptions) / sizeof(kOptions[0]);
+std::string g_saved[kOptionCount];  // the values in the file
+std::filesystem::path OptionsPath() { return rex::platform::GetExecutableFolder() / "saintsrow_options.txt"; }
 }  // namespace
 
 void LoadGameOptions() {
@@ -111,17 +120,17 @@ void LoadGameOptions() {
     const size_t eq = line.find('=');
     if (eq == std::string::npos) continue;
     const std::string name = line.substr(0, eq), value = line.substr(eq + 1);
-    for (const char* known : kOptionNames) {
-      if (name == known) {
-        // GPU settings (vsync, swap_post_effect) are registered only when the GPU plugin loads, after this: pass
-        // those through the REX_<NAME> environment variable the SDK reads at that point.
-        if (!rex::cvar::SetFlagByName(name, value)) {
-          std::string env = "REX_";
-          for (char c : name) env += char(std::toupper(static_cast<unsigned char>(c)));
-          rex::platform::env::set(env, value);
-        }
+    for (size_t i = 0; i < kOptionCount; ++i) {
+      const Option& option = kOptions[i];
+      if (name != option.name) continue;
+      g_saved[i] = value;
+      // The layer between saintsrow.toml and the command line. The graphics settings may not be registered yet; the
+      // value then waits for them.
+      if (auto set = REX_SETTINGS().SetText(rex::SettingLayer::kEnvironment, option.setting, value); !set)
+        REXLOG_WARN("[saintsrow] saintsrow_options.txt: {} = {} ignored: {}", name, value,
+                    set.error().GetDescription());
+      else
         REXLOG_INFO("[saintsrow] saintsrow_options.txt: {} = {}", name, value);
-      }
     }
   }
 }
@@ -129,7 +138,13 @@ void LoadGameOptions() {
 void SaveGameOptions() {
   std::ofstream out(OptionsPath(), std::ios::trunc);
   out << "# Saints Row PC port - choices made in OPTIONS > DISPLAY (and F7). Written by the game.\n";
-  for (const char* name : kOptionNames) out << name << "=" << rex::cvar::GetFlagByName(name) << "\n";
+  for (size_t i = 0; i < kOptionCount; ++i) {
+    // A value given on the command line is for that run only: the file keeps its own.
+    auto setting = REX_SETTINGS().Find(kOptions[i].setting);
+    const bool for_this_run = setting && (*setting)->GetLayer() == rex::SettingLayer::kCommandLine;
+    if (!for_this_run) g_saved[i] = sr::Get(kOptions[i].setting);
+    if (!g_saved[i].empty()) out << kOptions[i].name << "=" << g_saved[i] << "\n";
+  }
 }
 
 // F7 (only while the game window is in front): cycle shadows high -> medium -> low -> off, apply, save.
@@ -149,7 +164,7 @@ void PollShadowHotkey(uint8_t* base) {
   unsigned long pid = 0;
   GetWindowThreadProcessId(GetForegroundWindow(), &pid);
   if (pid != GetCurrentProcessId()) return;
-  const std::string cur = REXCVAR_GET(shadows);
+  const std::string cur = SR_GET(shadows);
   const char* next = cur == "high" ? "medium" : cur == "medium" ? "low" : cur == "low" ? "off" : "high";
   SetGameShadows(base, next);
   SaveGameOptions();
@@ -160,7 +175,7 @@ void PollShadowHotkey(uint8_t* base) {
 // default; addresses from Saints Reborn by Whompay, Apache 2.0). Off is re-applied every frame, as the game's own
 // toggles can set them again.
 void SetGameAimAssist(uint8_t* base, bool on) {
-  rex::cvar::SetFlagByName("aim_assist", on ? "true" : "false");
+  sr::Set("aim_assist", on ? "true" : "false");
   base[0x827ACBD5] = on ? 1 : 0;
   base[0x827ACBD6] = on ? 1 : 0;
 }
@@ -176,22 +191,22 @@ namespace {
 constexpr uint32_t kFbParams = 0x838B4AD8;
 
 void FullscreenEffects(uint8_t* base) {
-  if (base[kFbParams + 178] && !REXCVAR_GET(depth_of_field)) base[kFbParams + 178] = 0;
+  if (base[kFbParams + 178] && !SR_GET(depth_of_field)) base[kFbParams + 178] = 0;
 }
 }  // namespace
 
 // R42: the cutscene camera sub_8210AE80 sets the focal depths (+104..+124) and +178 = 1 EVERY frame, before the
 // frame is drawn - clearing it at the end of the frame (R41) was too late. Cleared right after it runs instead.
 REX_EXTERN(__imp__sub_8210AE80);
-REX_EXTERN(sub_8210AE80) {
+REX_HOOK_RAW(sub_8210AE80) {
   __imp__sub_8210AE80(ctx, base);
-  if (!REXCVAR_GET(depth_of_field)) base[kFbParams + 178] = 0;
+  if (!SR_GET(depth_of_field)) base[kFbParams + 178] = 0;
 }
 
 void EnforceGameSettings(uint8_t* base) {  // every frame (frame_rate.cpp)
   AspectPerFrame(base);
   FullscreenEffects(base);
-  if (!REXCVAR_GET(aim_assist) && (base[0x827ACBD5] || base[0x827ACBD6])) {
+  if (!SR_GET(aim_assist) && (base[0x827ACBD5] || base[0x827ACBD6])) {
     base[0x827ACBD5] = 0;
     base[0x827ACBD6] = 0;
   }

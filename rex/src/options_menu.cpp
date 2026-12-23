@@ -16,34 +16,25 @@
 //    it is told Restore is row 4 and our rows are row 3 (Mini Map View's help).
 //  - Each frame a row whose chosen value changed is applied and saved to saintsrow_options.txt.
 
-#include "generated/default/saintsrow_init.h"
-
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include "sdk.h"
 
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
 
-REXCVAR_DECLARE(std::string, shadows);   // startup_settings.cpp
-REXCVAR_DECLARE(int32_t, fps_limit);     // frame_rate.cpp
-REXCVAR_DECLARE(int32_t, mouse_sensitivity);  // mouse_camera.cpp
-REXCVAR_DECLARE(bool, aim_assist);       // startup_settings.cpp
-REXCVAR_DECLARE(bool, show_fps);         // startup_settings.cpp
-REXCVAR_DECLARE(bool, depth_of_field);   // startup_settings.cpp
+SR_SETTING_DECLARE(std::string, shadows);        // startup_settings.cpp
+SR_SETTING_DECLARE(int32_t, fps_limit);          // frame_rate.cpp
+SR_SETTING_DECLARE(int32_t, mouse_sensitivity);  // mouse_camera.cpp
+SR_SETTING_DECLARE(bool, aim_assist);            // startup_settings.cpp
+SR_SETTING_DECLARE(bool, show_fps);              // startup_settings.cpp
+SR_SETTING_DECLARE(bool, depth_of_field);        // startup_settings.cpp
 
 void SetGameShadows(uint8_t* base, const std::string& name);  // startup_settings.cpp
 void SaveGameOptions();                                        // startup_settings.cpp: saintsrow_options.txt
 void SetGameAimAssist(uint8_t* base, bool on);                 // startup_settings.cpp
-void SetWindowFullscreen(bool fullscreen);                     // saintsrow_app.h (runs on the window's thread)
 struct AspectChoice {
   const char* name;
   int x, y;
@@ -51,7 +42,8 @@ struct AspectChoice {
 extern const AspectChoice kAspectChoices[];              // aspect_ratio.cpp
 extern const int kAspectChoiceCount;                     // aspect_ratio.cpp
 int AspectChoiceIndex(const std::string& name);          // aspect_ratio.cpp
-REXCVAR_DECLARE(std::string, aspect_ratio);              // aspect_ratio.cpp
+SR_SETTING_DECLARE(std::string, aspect_ratio);           // aspect_ratio.cpp
+SR_SETTING_DECLARE(int32_t, resolution_scale);           // settings.cpp
 
 namespace {
 
@@ -64,7 +56,7 @@ constexpr int kControlsFirstRow = 10;
 constexpr uint32_t kInputLeft = 39, kInputRight = 40;
 constexpr uint32_t kItemBytes = 1024, kRowBytes = 2048;
 
-uint8_t* Host(uint8_t* base, uint32_t a) { return base + a + REX_PHYS_HOST_OFFSET(a); }
+using sr::Host;
 
 enum class Screen { kDisplay, kControls };
 
@@ -83,7 +75,7 @@ struct Row {
 constexpr int kFpsValues[] = {30, 60, 90, 120, 144, 0};
 constexpr int kSensitivities[] = {25, 50, 75, 100, 125, 150, 200, 250, 300, 400};  // percent
 
-bool FlagOn(const char* name) { return rex::cvar::GetFlagByName(name) == "true"; }
+bool FlagOn(const char* name) { return sr::Get(name) == "true"; }
 
 std::vector<Row>& Rows() {
   static std::vector<Row> rows = [] {
@@ -91,7 +83,7 @@ std::vector<Row>& Rows() {
     r.push_back({Screen::kDisplay, "Shadows",
                  {"Off", "Low", "Medium", "High (Requires Restart)"},
                  [] {
-                   const std::string s = REXCVAR_GET(shadows);
+                   const std::string s = SR_GET(shadows);
                    return s == "off" ? 0 : s == "low" ? 1 : s == "medium" ? 2 : 3;
                  },
                  [](uint8_t* base, int c) {
@@ -101,77 +93,74 @@ std::vector<Row>& Rows() {
     r.push_back({Screen::kDisplay, "Frame Rate Limit",
                  {"30", "60", "90", "120", "144", "Unlimited"},
                  [] {
-                   const int32_t v = REXCVAR_GET(fps_limit);
+                   const int32_t v = SR_GET(fps_limit);
                    for (int i = 0; i < 6; ++i)
                      if (kFpsValues[i] == v) return i;
                    return 1;
                  },
-                 [](uint8_t*, int c) { rex::cvar::SetFlagByName("fps_limit", std::to_string(kFpsValues[c])); }});
+                 [](uint8_t*, int c) { sr::Set("fps_limit", std::to_string(kFpsValues[c])); }});
     r.push_back({Screen::kControls, "Mouse Sensitivity",
                  {"0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "2.0", "2.5", "3.0", "4.0"},
                  [] {
-                   const int32_t v = REXCVAR_GET(mouse_sensitivity);
+                   const int32_t v = SR_GET(mouse_sensitivity);
                    int best = 3;
                    for (int i = 0; i < 10; ++i)
                      if (std::abs(kSensitivities[i] - v) < std::abs(kSensitivities[best] - v)) best = i;
                    return best;
                  },
                  [](uint8_t*, int c) {
-                   rex::cvar::SetFlagByName("mouse_sensitivity", std::to_string(kSensitivities[c]));
+                   sr::Set("mouse_sensitivity", std::to_string(kSensitivities[c]));
                  }});
     r.push_back({Screen::kDisplay, "Aim Assist",
                  {"Off", "On"},
-                 [] { return REXCVAR_GET(aim_assist) ? 1 : 0; },
+                 [] { return SR_GET(aim_assist) ? 1 : 0; },
                  [](uint8_t* base, int c) { SetGameAimAssist(base, c == 1); }});
     r.push_back({Screen::kDisplay, "Display Mode",
                  {"Fullscreen", "Windowed"},
-                 [] { return FlagOn("fullscreen") ? 0 : 1; },
-                 [](uint8_t*, int c) {
-                   rex::cvar::SetFlagByName("fullscreen", c == 0 ? "true" : "false");
-                   SetWindowFullscreen(c == 0);
-                 }});
+                 [] { return FlagOn("ui.fullscreen") ? 0 : 1; },
+                 [](uint8_t*, int c) { sr::Set("ui.fullscreen", c == 0 ? "true" : "false"); }});  // switches at once
     r.push_back({Screen::kDisplay, "Resolution (Requires Restart)",
                  {"1280x720 (1x)", "2560x1440 (2x)", "3840x2160 (3x)"},
-                 [] {  // resolution_scale (GPU plugin setting)
-                   const int scale = std::atoi(rex::cvar::GetFlagByName("resolution_scale").c_str());
+                 [] {
+                   const int scale = SR_GET(resolution_scale);
                    return scale >= 1 && scale <= 3 ? scale - 1 : 0;
                  },
                  [](uint8_t*, int c) {  // saved now, used at the next start (live switching hung the GPU, R49-R50)
-                   rex::cvar::SetFlagByName("resolution_scale", std::to_string(c + 1));
+                   sr::Set("resolution_scale", std::to_string(c + 1));
                  }});
-    // FXAA (the SDK's swap_post_effect, a GPU plugin setting). sdk-patches/0012 applies a change at once.
+    // FXAA (the SDK's gpu.xenos.swap_post_effect). sdk-patches/0012 applies a change at once.
     r.push_back({Screen::kDisplay, "Anti-Aliasing",
                  {"Off", "FXAA", "FXAA (Strong)"},
                  [] {
-                   const std::string s = rex::cvar::GetFlagByName("swap_post_effect");
+                   const std::string s = sr::Get("gpu.xenos.swap_post_effect");
                    return s == "fxaa" ? 1 : s == "fxaa_extreme" ? 2 : 0;
                  },
                  [](uint8_t*, int c) {
                    static const char* kNames[] = {"none", "fxaa", "fxaa_extreme"};
-                   rex::cvar::SetFlagByName("swap_post_effect", kNames[c]);
+                   sr::Set("gpu.xenos.swap_post_effect", kNames[c]);
                  }});
     r.push_back({Screen::kDisplay, "V-Sync",
                  {"Off", "On"},
-                 [] { return FlagOn("vsync") ? 1 : 0; },
-                 [](uint8_t*, int c) { rex::cvar::SetFlagByName("vsync", c == 1 ? "true" : "false"); }});
+                 [] { return FlagOn("gpu.vsync") ? 1 : 0; },
+                 [](uint8_t*, int c) { sr::Set("gpu.vsync", c == 1 ? "true" : "false"); }});
     r.push_back({Screen::kDisplay, "Aspect Ratio",
                  [] {
                    std::vector<std::string> names;
                    for (int i = 0; i < kAspectChoiceCount; ++i) names.push_back(kAspectChoices[i].name);
                    return names;
                  }(),
-                 [] { return AspectChoiceIndex(REXCVAR_GET(aspect_ratio)); },
+                 [] { return AspectChoiceIndex(SR_GET(aspect_ratio)); },
                  [](uint8_t*, int c) {  // applied live by aspect_ratio.cpp (AspectPerFrame)
-                   rex::cvar::SetFlagByName("aspect_ratio", kAspectChoices[c].name);
+                   sr::Set("aspect_ratio", kAspectChoices[c].name);
                  }});
     r.push_back({Screen::kDisplay, "Depth of Field",
                  {"Off", "On"},
-                 [] { return REXCVAR_GET(depth_of_field) ? 1 : 0; },
-                 [](uint8_t*, int c) { rex::cvar::SetFlagByName("depth_of_field", c == 1 ? "true" : "false"); }});
+                 [] { return SR_GET(depth_of_field) ? 1 : 0; },
+                 [](uint8_t*, int c) { sr::Set("depth_of_field", c == 1 ? "true" : "false"); }});
     r.push_back({Screen::kDisplay, "FPS Counter",
                  {"Off", "On"},
-                 [] { return REXCVAR_GET(show_fps) ? 1 : 0; },
-                 [](uint8_t*, int c) { rex::cvar::SetFlagByName("show_fps", c == 1 ? "true" : "false"); }});
+                 [] { return SR_GET(show_fps) ? 1 : 0; },
+                 [](uint8_t*, int c) { sr::Set("show_fps", c == 1 ? "true" : "false"); }});
     return r;
   }();
   return rows;
@@ -202,8 +191,7 @@ uint32_t PutText(uint8_t* base, uint32_t& at, const std::string& text) {
 bool EnsureMemory(uint8_t* base) {
   if (g_built) return true;
   auto& rows = Rows();
-  const uint32_t block =
-      rex::system::kernel_state()->memory()->SystemHeapAlloc(kRowBytes * uint32_t(rows.size()));
+  const uint32_t block = sr::GuestAlloc(kRowBytes * uint32_t(rows.size()));
   if (!block) return false;
   for (size_t i = 0; i < rows.size(); ++i) {
     Row& row = rows[i];
@@ -239,7 +227,7 @@ void BuildItem(uint8_t* base, Row& row) {
 void SaveSettings() { SaveGameOptions(); }
 
 bool GuestBool(PPCContext& parent, uint8_t* base, void (*fn)(PPCContext&, uint8_t*), uint32_t arg) {
-  rex::CallFrame frame(parent);
+  sr::CallFrame frame(parent);
   frame.ctx.r3.u64 = arg;
   fn(frame.ctx, base);
   return (frame.ctx.r3.u32 & 0xFF) != 0;
@@ -269,7 +257,7 @@ void OptionsMenuPoll(uint8_t* base) {
 REX_EXTERN(__imp__sub_8228BAB0);
 void AddRows(PPCContext& ctx, uint8_t* base, Screen screen);
 
-REX_EXTERN(sub_8228BAB0) {  // add a row to the current list menu
+REX_HOOK_RAW(sub_8228BAB0) {  // add a row to the current list menu
   const uint32_t item = ctx.r4.u32;
   __imp__sub_8228BAB0(ctx, base);
   if (item != kMiniMapItem) return;
@@ -284,7 +272,7 @@ void AddRows(PPCContext& ctx, uint8_t* base, Screen screen) {
   for (Row* rp : RowsOf(screen)) {
     Row& row = *rp;
     BuildItem(base, row);
-    rex::CallFrame frame(ctx);
+    sr::CallFrame frame(ctx);
     frame.ctx.r3.u64 = row.label_text;
     frame.ctx.r4.u64 = row.item;
     frame.ctx.r5.u64 = 0;
@@ -301,7 +289,7 @@ REX_EXTERN(__imp__sub_82292CC8);
 REX_EXTERN(__imp__sub_82292D68);
 
 REX_EXTERN(__imp__sub_82347BD0);
-REX_EXTERN(sub_82347BD0) {  // Display screen input
+REX_HOOK_RAW(sub_82347BD0) {  // Display screen input
   if (!g_built) {
     __imp__sub_82347BD0(ctx, base);
     return;
@@ -315,7 +303,7 @@ REX_EXTERN(sub_82347BD0) {  // Display screen input
       const bool left = GuestBool(ctx, base, __imp__sub_8216ED48, kInputLeft);
       const bool right = !left && GuestBool(ctx, base, __imp__sub_8216ED48, kInputRight);
       if (left || right) {
-        rex::CallFrame frame(ctx);
+        sr::CallFrame frame(ctx);
         frame.ctx.r3.u64 = row.item;
         frame.ctx.r4.u64 = 1;
         if (left) {
@@ -345,7 +333,7 @@ REX_EXTERN(sub_82347BD0) {  // Display screen input
 }
 
 REX_EXTERN(__imp__sub_82347248);
-REX_EXTERN(sub_82347248) {  // help text for the highlighted row
+REX_HOOK_RAW(sub_82347248) {  // help text for the highlighted row
   const uint32_t menu = g_built ? REX_LOAD_U32(kMenuPointer) : 0;
   if (!menu) {
     __imp__sub_82347248(ctx, base);
@@ -377,7 +365,7 @@ namespace {
 thread_local bool g_hide_left_right = false, g_seen_left = false, g_seen_right = false;
 }  // namespace
 
-REX_EXTERN(sub_8216ED48) {  // input n pressed?
+REX_HOOK_RAW(sub_8216ED48) {  // input n pressed?
   if (g_hide_left_right && (ctx.r3.u32 == kInputLeft || ctx.r3.u32 == kInputRight)) {
     ctx.r3.u64 = 0;
     return;
@@ -386,7 +374,7 @@ REX_EXTERN(sub_8216ED48) {  // input n pressed?
 }
 
 REX_EXTERN(__imp__sub_82345E38);
-REX_EXTERN(sub_82345E38) {  // OPTIONS > CONTROLS list builder
+REX_HOOK_RAW(sub_82345E38) {  // OPTIONS > CONTROLS list builder
   __imp__sub_82345E38(ctx, base);
   std::lock_guard<std::recursive_mutex> lock(g_mutex);
   if (!EnsureMemory(base)) return;
@@ -394,7 +382,7 @@ REX_EXTERN(sub_82345E38) {  // OPTIONS > CONTROLS list builder
 }
 
 REX_EXTERN(__imp__sub_82346B98);
-REX_EXTERN(sub_82346B98) {  // OPTIONS > CONTROLS input
+REX_HOOK_RAW(sub_82346B98) {  // OPTIONS > CONTROLS input
   const uint32_t list = g_built ? REX_LOAD_U32(kMenuPointer) : 0;
   const auto controls = RowsOf(Screen::kControls);
   const int r = list ? int(uint16_t(Host(base, list + 62)[0] << 8 | Host(base, list + 62)[1])) : -1;
@@ -415,7 +403,7 @@ REX_EXTERN(sub_82346B98) {  // OPTIONS > CONTROLS input
   __imp__sub_82346B98(ctx, base);
   g_hide_left_right = false;
   if (g_seen_left || g_seen_right) {
-    rex::CallFrame frame(ctx);
+    sr::CallFrame frame(ctx);
     frame.ctx.r3.u64 = row.item;
     frame.ctx.r4.u64 = 1;
     if (g_seen_left) {

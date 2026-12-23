@@ -8,13 +8,11 @@
 // context (menus, on foot, vehicle, character creator), plus the texture's first 4 KB to find it by.
 // A background thread finds the loaded textures in guest physical memory (only while keyboard pictures are wanted:
 // a few scans after the device or context changes, then every 10 s for textures loaded later) and writes the wanted
-// version; the GPU's texture cache is told the memory changed and uploads the new picture.
+// version. The SDK watches the memory of loaded textures for writes, from any thread, and uploads the new picture.
 
-#include <rex/filesystem.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
-#include <rex/thread/mutex.h>
+#include "sdk.h"
+
+#include <rex/platform/file.h>
 
 #include <algorithm>
 #include <atomic>
@@ -97,7 +95,7 @@ uint64_t KeySmall(const uint8_t* p) {
 }
 
 bool Load() {
-  const auto path = rex::filesystem::GetExecutableFolder() / "kbm_glyphs.bin";
+  const auto path = rex::platform::GetExecutableFolder() / "kbm_glyphs.bin";
   FILE* f = std::fopen(path.string().c_str(), "rb");
   if (!f) {
     REXLOG_INFO("[saintsrow] button prompts: {} not found (rex_setup.ps1 makes it); controller buttons only",
@@ -156,7 +154,7 @@ bool Load() {
   return true;
 }
 
-uint8_t* Host(uint8_t* base, uint32_t a) { return base + a + (a >= 0xE0000000 ? 0x1000 : 0); }
+using sr::Host;
 uint32_t Physical(uint32_t a) { return a >= 0xE0000000 ? a - 0xE0000000 + 0x1000 : a & 0x1FFFFFFF; }
 
 // Which version all of a texture's button blocks show now (the wanted one first, versions can be equal), or -1.
@@ -254,13 +252,6 @@ void Worker() {
       }
       if (have != want && size_t(want) < t.data.size()) {
         for (size_t b = 0; b < t.offsets.size(); ++b) std::memcpy(p + t.offsets[b], t.data[want].data() + b * 16, 16);
-        // Tell the GPU side the memory changed (its watch may be on any of the three views).
-        if (auto* memory = rex::system::kernel_memory()) {
-          const uint32_t phys = Physical(g_found[i].address);
-          for (uint32_t a : {0xA0000000u + phys, 0xC0000000u + phys, 0xE0000000u + phys - 0x1000u})
-            memory->TriggerPhysicalMemoryCallbacks(rex::thread::global_critical_region::AcquireDirect(), a, t.size,
-                                                   true, false);
-        }
         REXLOG_INFO("[saintsrow] button prompts: {} -> {}", t.label, kNames[std::min(want, 4)]);
       }
       ++i;

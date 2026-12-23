@@ -6,7 +6,9 @@ Step-by-step notes for each change go in docs/PLAN.md; this file only tracks whe
 Status: **done** = in the repo and confirmed in a test run, **testing** = in the repo, waiting for a test run,
 **next** / **later** = not started, **parked** = put aside, with the reason.
 
-## Step 1 - quick fixes on the current SDK (v0.10.0) - done
+## Step 1 - quick fixes on SDK v0.10.0 - done
+
+(SDK patches 0009, 0010 and 0013 below are gone on SDK v0.15: it has its own versions - step 4.)
 
 | Fix | Where | Status |
 | --- | --- | --- |
@@ -26,8 +28,8 @@ Status: **done** = in the repo and confirmed in a test run, **testing** = in the
 | True widescreen: other shapes draw a real frame of that shape (720 lines, up to 1680 wide = 21:9) instead of stretching 1280 x 720; after a restart | aspect_ratio.cpp, tiling.cpp (wide_frame) | parked: no crash now, but the 3D picture is black - the game sets up the scene copy with a surface width of 0 at 1680 wide; off by default |
 
 - Watch for the other crash / hang causes Saints Reborn hit: audio voices re-created ~200 times running out of memory
-  (STATUS_NO_MEMORY), and file / event objects initialised twice freezing a load. Fix only if we see them; the v0.14
-  SDK fixes the kernel object part.
+  (STATUS_NO_MEMORY), and file / event objects initialised twice freezing a load. Fix only if we see them; the SDK
+  fixes the kernel object part since v0.14.
 
 ## Step 3 - play-test list - done (two "when reached" items open)
 
@@ -44,17 +46,35 @@ Problems Saints Reborn's players reported; checked against our build:
 | Softlock in "Reinforcements" (#74) | unknown (issue page not readable here) | when reached |
 | A storefront door (#70) | unknown (issue page not readable here) | when reached |
 
-## Step 4 - SDK v0.14 decision, then frame rate - later
+## Step 4 - SDK v0.15, then frame rate - testing (branch rexglue-0.15)
 
-- ReXGlue v0.14.0 is a big rewrite (new settings system, app framework, GPU layout): none of our SDK patches apply
-  as they are. If we upgrade, it's done on its own branch. It brings kernel object fixes, faster critical sections,
-  GPU blend / constant alpha / stencil back-face fixes, and its own versions of our patches 0007 and 0009.
-- Remaining big stutters (0.1-0.35 s, about one every 3 minutes of driving, test 17 Dec): not shader compiles; the
-  game waits for the GPU command thread while a new area streams in (theory: texture creation / upload in the
-  graphics driver). Look at this with the texture items below.
-- Frame rate: the GPU command thread is the bottleneck (86-90% busy). Saints Reborn's answers to try: a replay
-  thread, batched uploads, a render-target fast path, a texture lookup cache, skipping uploads whose content didn't
-  change, skipping cross transfers.
+ReXGlue v0.15.0 (13 Dec 2026) instead of v0.10.0. It has its own branch, folders and build, so main keeps working and
+"git switch" goes back and forth. How it was done and tested: docs/PLAN.md R72.
+
+| Item | Status |
+| --- | --- |
+| Our code, settings, menu rows, keyboard / mouse and scripts moved to v0.15 | in: starts, menus and saved options work on a test machine without a graphics card |
+| SDK patches: 13 down to 7: six carried over (v0.15 has the rest, or doesn't need them) and one new | in |
+| Freeze on a black screen right after the intro logos, now and then (an SDK bug, v0.10 has it too) | fixed: SDK patch 0014 |
+| Direct3D 12 picture (lights, shadows, characters), driving, saves, closing | testing on the PC |
+| Frame rate and stutters against main, same spot and same drive | testing on the PC |
+| Merge into main | after the test |
+
+What v0.15 should bring: about ten speed-ups for the GPU command thread (our bottleneck on v0.10, 86-90% busy), sound
+decoder and kernel object fixes, constant alpha blending, crash reports in the log, no process-wide guest lock. It needs
+Clang 22 or newer (see README.md).
+
+After that, measured first, one at a time:
+
+- Remaining big stutters (0.1-0.35 s, about one every 3 minutes of driving, test 17 Dec on v0.10): not shader
+  compiles; the game waits for the GPU command thread while a new area streams in (theory: texture creation / upload
+  in the graphics driver). If v0.15 still has them, first try `--gpu.xenos.exact_write_invalidation=true` (fewer
+  texture reloads).
+- Frame rate, if the GPU command thread is still the bottleneck. Saints Reborn's answers to try: a replay thread,
+  batched uploads, a render-target fast path, a texture lookup cache, skipping uploads whose content didn't change,
+  skipping cross transfers.
+- Johnny Gat's lenses flickering in cutscenes (step 3): if they still do, try
+  `--gpu.d3d12.use_fuzzy_alpha_epsilon=true` (theory: the alpha test flickers on NVIDIA cards).
 
 ## Step 5 - features - later
 
@@ -62,5 +82,6 @@ Problems Saints Reborn's players reported; checked against our build:
 - First-person view (V)
 - Hotkeys: F11 fullscreen / window, F10 frame rate cap, F1 frame rate counter
 - Quit Game in the pause menu
-- Games on Demand copies in Play.bat (no converting first)
+- Games on Demand copies in Play.bat (no converting first): the v0.15 SDK opens these, and .iso files, directly - so
+  Play.bat wouldn't have to copy an .iso out either
 - Maybe a build for processors without AVX2

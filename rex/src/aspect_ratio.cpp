@@ -15,17 +15,12 @@
 // EDRAM in one pass (9.7 MB), so 32:9 gets the 21:9 frame, stretched the rest of the way. R39's widened frame
 // crashed ~3 s in reading guest 0xA8; now that range reads as zeros (null_page.cpp), and the 1x single-tile render
 // configs are widened too (R38 left them at 1280 - a theory for that crash; Saints Reborn widens them).
-// The window shows the frame at the chosen shape (SDK patch 0006, present_aspect_x / _y, read at every frame).
+// The window shows the frame at the chosen shape (the SDK's gpu.xenos.present_aspect, "W:H", read at every frame).
 // Live (R40): every frame the chosen shape is worked out ("Auto" = the shape of the monitor the game window is on)
 // and, when it changes, written to the view object (+16), the window's shape and the field of view - a stretch of
 // the start-up frame until the next start.
 
-#include "generated/default/saintsrow_init.h"
-
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/platform/env.h>
+#include "sdk.h"
 
 #include <algorithm>
 #include <cmath>
@@ -47,16 +42,16 @@ __declspec(dllimport) void* __stdcall MonitorFromPoint(SrAspPoint, unsigned long
 __declspec(dllimport) int __stdcall GetMonitorInfoW(void*, SrAspMonitorInfo*);
 }
 
-REXCVAR_DECLARE(bool, single_pass_rendering);  // tiling.cpp
+SR_SETTING_DECLARE(bool, single_pass_rendering);  // tiling.cpp
 // Off by default (R70 test, 21:9): the game sets up the wider frame without crashing now, but every resolve of the
 // scene fails ("Resolve region 0 <= x < 1680 is outside the surface pitch 0") - a black 3D picture with the HUD on
 // top. Theory: an object the game creates for the frame is missing at that width (R39's read of guest 0xA8 was a
 // field of it; it reads 0 now). Kept for the investigation; parked (docs/ROADMAP.md).
-REXCVAR_DEFINE_BOOL(wide_frame, false, "Saints Row",
-                    "Experimental, broken (black picture): draw the frame at the picture shape chosen at start-up "
-                    "instead of stretching 1280 x 720");
-REXCVAR_DEFINE_STRING(aspect_ratio, "Auto", "Saints Row",
-                      "Picture shape: Auto (the monitor's), 4:3, 5:4, 3:2, 16:10, 16:9 (the game's), 21:9 or 32:9");
+SR_SETTING(bool, wide_frame, false,
+           "Experimental, broken (black picture): draw the frame at the picture shape chosen at start-up "
+           "instead of stretching 1280 x 720");
+SR_SETTING(std::string, aspect_ratio, "Auto",
+           "Picture shape: Auto (the monitor's), 4:3, 5:4, 3:2, 16:10, 16:9 (the game's), 21:9 or 32:9");
 
 struct AspectChoice {
   const char* name;
@@ -129,7 +124,7 @@ int ChoiceIndexOf(const std::string& name) {
 
 // The chosen shape -> g_x : g_y.
 void Resolve() {
-  const AspectChoice& c = kAspectChoices[ChoiceIndexOf(REXCVAR_GET(aspect_ratio))];
+  const AspectChoice& c = kAspectChoices[ChoiceIndexOf(SR_GET(aspect_ratio))];
   if (c.x > 0) {
     g_x = c.x;
     g_y = c.y;
@@ -139,16 +134,9 @@ void Resolve() {
   }
 }
 
-// Window shape (SDK patch 0006): 0 = the video mode's 16:9.
-void ApplyWindowShape(bool startup) {
-  const std::string x = Is169() ? "0" : std::to_string(g_x), y = Is169() ? "0" : std::to_string(g_y);
-  if (startup) {  // the GPU plugin's settings aren't registered yet: REX_ environment variables
-    rex::platform::env::set("REX_PRESENT_ASPECT_X", x);
-    rex::platform::env::set("REX_PRESENT_ASPECT_Y", y);
-  } else {
-    rex::cvar::SetFlagByName("present_aspect_x", x);
-    rex::cvar::SetFlagByName("present_aspect_y", y);
-  }
+// Window shape: empty = the video mode's 16:9.
+void ApplyWindowShape() {
+  sr::Set("gpu.xenos.present_aspect", Is169() ? "" : std::to_string(g_x) + ":" + std::to_string(g_y));
 }
 
 }  // namespace
@@ -156,16 +144,16 @@ void ApplyWindowShape(bool startup) {
 int AspectChoiceIndex(const std::string& name) { return ChoiceIndexOf(name); }
 int AspectFrameWidth() { return g_frame_width; }  // tiling.cpp
 
-// OnPreSetup, after saintsrow_options.txt.
+// SaintsrowApp::OnInit.
 void CaptureAspectAtStartup() {
   ReadMonitor(false);
   Resolve();
-  ApplyWindowShape(true);
+  ApplyWindowShape();
   g_applied_x = g_x;
   g_applied_y = g_y;
-  if (REXCVAR_GET(wide_frame) && REXCVAR_GET(single_pass_rendering) && !Is169())
+  if (SR_GET(wide_frame) && SR_GET(single_pass_rendering) && !Is169())
     g_frame_width = std::min(int(std::lround(720.0 * double(Ratio()) / 16.0)) * 16, 1680);
-  REXLOG_INFO("[saintsrow] aspect ratio: {} -> {}:{}, frame {}x720", REXCVAR_GET(aspect_ratio), g_x, g_y,
+  REXLOG_INFO("[saintsrow] aspect ratio: {} -> {}:{}, frame {}x720", SR_GET(aspect_ratio), g_x, g_y,
               g_frame_width > 0 ? g_frame_width : 1280);
 }
 
@@ -179,7 +167,7 @@ void AspectPerFrame(uint8_t* base) {
   if (g_x != g_applied_x || g_y != g_applied_y) {
     g_applied_x = g_x;
     g_applied_y = g_y;
-    ApplyWindowShape(false);
+    ApplyWindowShape();
     if (g_view) StoreF(base, g_view + 16, g_frame_ratio / Ratio());
     REXLOG_INFO("[saintsrow] aspect ratio: now {}:{} (view {:08X} pixel shape {:.3f})", g_x, g_y, g_view,
                 g_view ? LoadF(base, g_view + 16) : 0.0f);
@@ -196,7 +184,7 @@ void AspectPerFrame(uint8_t* base) {
 
 REX_EXTERN(__imp__sub_8263D818);
 REX_EXTERN(__imp__sub_8263D8D8);
-REX_EXTERN(sub_8263D8D8) {  // frame set-up: r3 -> {+0 width, +4 height, +16 aspect}
+REX_HOOK_RAW(sub_8263D8D8) {  // frame set-up: r3 -> {+0 width, +4 height, +16 aspect}
   const uint32_t s = ctx.r3.u32;
   const bool ours = s != 0 && REX_LOAD_U32(s + 4) == 720;
   if (ours) {
@@ -207,7 +195,7 @@ REX_EXTERN(sub_8263D8D8) {  // frame set-up: r3 -> {+0 width, +4 height, +16 asp
   __imp__sub_8263D8D8(ctx, base);
   if (!ours) return;
   {
-    rex::CallFrame frame(ctx);  // the view object it filled (same thread, same call as the game's)
+    sr::CallFrame frame(ctx);  // the view object it filled (same thread, same call as the game's)
     __imp__sub_8263D818(frame.ctx, base);
     g_view = frame.ctx.r3.u32;
   }
@@ -216,7 +204,7 @@ REX_EXTERN(sub_8263D8D8) {  // frame set-up: r3 -> {+0 width, +4 height, +16 asp
 }
 
 REX_EXTERN(__imp__sub_8210A860);
-REX_EXTERN(sub_8210A860) {  // field of view (f1)
+REX_HOOK_RAW(sub_8210A860) {  // field of view (f1)
   __imp__sub_8210A860(ctx, base);
   if (Is169() || base[0x8370D991] != 0) return;
   const float fov = LoadF(base, 0x827D9778 + 188);

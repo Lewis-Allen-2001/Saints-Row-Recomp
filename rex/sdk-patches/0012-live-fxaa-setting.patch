@@ -1,89 +1,75 @@
-diff --git a/src/graphics/graphics_system.cpp b/src/graphics/graphics_system.cpp
---- a/src/graphics/graphics_system.cpp
-+++ b/src/graphics/graphics_system.cpp
-@@ -17,6 +17,8 @@
- #include <functional>
- #include <memory>
- #include <mutex>
-+#include <string>
-+#include <string_view>
- #include <utility>
- 
- #include <rex/cvar.h>
-@@ -33,7 +35,7 @@
- 
- REXCVAR_DEFINE_STRING(swap_post_effect, "none", "GPU", "Swap post effect: none, fxaa, fxaa_extreme")
-     .allowed({"none", "fxaa", "fxaa_extreme"})
--    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
-+    .lifecycle(rex::cvar::Lifecycle::kHotReload);  // Saints Row port (0012): applied while the game runs
- 
- REXCVAR_DEFINE_BOOL(store_shaders, true, "GPU",
-                     "Store shaders persistently and load them when loading games to avoid "
-@@ -56,6 +58,15 @@
-   }
-   return rex::graphics::CommandProcessor::SwapPostEffect::kNone;
- }
-+
-+// Saints Row port (sdk-patches/0012): the command processor that swap_post_effect changes made while the game runs
-+// (OPTIONS > DISPLAY "Anti-Aliasing") go to. The command processor creates both FXAA pipelines at start-up and
-+// switches effects between frames (SetDesiredSwapPostEffect), so only following the setting was missing.
-+std::mutex& SwapPostEffectMutex() {
-+  static std::mutex m;
-+  return m;
-+}
-+rex::graphics::CommandProcessor* g_swap_post_effect_target = nullptr;
- }  // namespace
- 
- namespace rex::graphics {
-@@ -136,6 +147,20 @@
-     return X_STATUS_UNSUCCESSFUL;
-   }
-   command_processor_->SetDesiredSwapPostEffect(ParseSwapPostEffect(REXCVAR_GET(swap_post_effect)));
-+  {
-+    std::lock_guard lock(SwapPostEffectMutex());
-+    g_swap_post_effect_target = command_processor_.get();
-+  }
-+  static std::once_flag swap_post_effect_callback_once;
-+  std::call_once(swap_post_effect_callback_once, [] {
-+    rex::cvar::RegisterChangeCallback("swap_post_effect", [](std::string_view, std::string_view value) {
-+      std::lock_guard lock(SwapPostEffectMutex());
-+      if (g_swap_post_effect_target) {
-+        REXGPU_INFO("swap_post_effect changed to {} while running", value);
-+        g_swap_post_effect_target->SetDesiredSwapPostEffect(ParseSwapPostEffect(std::string(value)));
-+      }
-+    });
-+  });
- 
-   // Register GPU MMIO handlers
-   // GPU registers are at 0x7FC80000-0x7FCFFFFF
-@@ -179,6 +204,10 @@
- }
- 
- void GraphicsSystem::Shutdown() {
-+  {
-+    std::lock_guard lock(SwapPostEffectMutex());
-+    if (g_swap_post_effect_target == command_processor_.get()) g_swap_post_effect_target = nullptr;
-+  }
-   if (command_processor_) {
-     command_processor_->Shutdown();
-     command_processor_.reset();
-diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
---- a/src/graphics/d3d12/command_processor.cpp
-+++ b/src/graphics/d3d12/command_processor.cpp
-@@ -2022,6 +2022,16 @@
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index cfc537a3..5a5464e0 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -1915,6 +1915,18 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
              }
            }
          }
-+        // Saints Row port (sdk-patches/0012): log when the effect used for the picture changes (OPTIONS > DISPLAY
-+        // "Anti-Aliasing"), so a test log shows FXAA really reaches the screen.
-+        static SwapPostEffect logged_swap_post_effect = SwapPostEffect::kNone;
-+        if (swap_post_effect != logged_swap_post_effect) {
++        // Saints Row port (sdk-patches/0012): log each change of the effect the picture really gets.
++        if (static SwapPostEffect logged_swap_post_effect = SwapPostEffect::kNone;
++            swap_post_effect != logged_swap_post_effect) {
 +          logged_swap_post_effect = swap_post_effect;
-+          REXGPU_INFO("Swap post effect in use: {}",
-+                      swap_post_effect == SwapPostEffect::kFxaa          ? "FXAA"
-+                      : swap_post_effect == SwapPostEffect::kFxaaExtreme ? "FXAA (extreme)"
-+                                                                         : "none");
++          const char* effect_name = "none";
++          if (swap_post_effect == SwapPostEffect::kFXAA) {
++            effect_name = "FXAA";
++          } else if (swap_post_effect == SwapPostEffect::kFXAAExtreme) {
++            effect_name = "FXAA (extreme)";
++          }
++          REXGPU_INFO("Swap post effect in use: {}", effect_name);
 +        }
  
-         // This is according to D3D::InitializePresentationParameters from a
-         // game executable, which initializes the 256-entry table gamma ramp for
+         // 8_8_8_8 output uses the 256 entry table gamma ramp, 2_10_10_10 uses the PWL gamma ramp.
+         bool use_pwl_gamma_ramp =
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index 0a70a47c..8c8d0cd8 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -151,7 +151,13 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
+     REXGPU_ERROR("Unable to initialize command processor");
+     return Err(ErrorCategory::kRuntime, "Unable to initialize command processor");
+   }
+-  command_processor_->SetDesiredSwapPostEffect(ParseSwapPostEffect(swap_post_effect.Get()));
++  // Saints Row port (sdk-patches/0012): follow the setting while the game runs (OPTIONS > DISPLAY "Anti-Aliasing").
++  // The command processor has both FXAA pipelines ready and switches between frames.
++  swap_post_effect_watch_ = swap_post_effect.Bind([this](const std::string& value) {
++    if (command_processor_) {
++      command_processor_->SetDesiredSwapPostEffect(ParseSwapPostEffect(value));
++    }
++  });
+ 
+   vsync_worker_running_ = true;
+   auto thread = guest_interrupts_->StartHostThread("GPU VSync", [this](const std::stop_token&) {
+@@ -200,6 +206,7 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
+ void XenosGraphicsDriverBase::DetachTitle() {
+   vsync_worker_running_ = false;
+   vsync_worker_thread_ = ScopeGuard();
++  swap_post_effect_watch_ = ScopeGuard();
+ 
+   if (command_processor_) {
+     command_processor_->Shutdown();
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.h b/src/gpu/xenos/xenos_graphics_driver_base.h
+index 4892b3eb..bf6bfe64 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.h
++++ b/src/gpu/xenos/xenos_graphics_driver_base.h
+@@ -171,6 +171,7 @@ class REX_GPU_XENOS_API XenosGraphicsDriverBase : public IXenosGraphicsDriver,
+   static inline GraphicsSettings* provided_settings = nullptr;
+   std::atomic<bool> vsync_worker_running_;
+   ScopeGuard vsync_worker_thread_;
++  ScopeGuard swap_post_effect_watch_;  // Saints Row port (sdk-patches/0012)
+ 
+   xenos::RegisterFile register_file_;
+   rex::log::OncePerKey<xenos::RegisterFile::kRegisterCount> unknown_read_once_;
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 6296a1ac..917876c1 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -41,7 +41,7 @@ class XenosSettings : public SettingOwner {
+   REX_SETTING(bool, allow_invalid_fetch_constants, false, "Allow invalid fetch constants");
+   REX_SETTING(std::string, dump_shaders, "", "Path to dump shaders to");
+   REX_SETTING(std::string, swap_post_effect, "none", "Swap post effect",
+-              Allowed("none", "fxaa", "fxaa_extreme"), kRequiresRestart);
++              Allowed("none", "fxaa", "fxaa_extreme"));
+   REX_SETTING(bool, store_shaders, true,
+               "Keep compiled shaders on disk and load them on later runs to avoid stutter");
+   REX_SETTING(bool, mrt_edram_used_range_clamp_to_min, true,

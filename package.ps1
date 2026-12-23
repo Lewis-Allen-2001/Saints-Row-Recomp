@@ -4,18 +4,18 @@
 #
 # The zip holds: saintsrow.exe and the SDK DLLs, the Microsoft C++ runtime DLLs, a fresh saintsrow.toml (our defaults, not your own settings),
 # tools\kbm_glyphs.exe (makes the keyboard button pictures from the tester's own game files), Play.bat /
-# "Report a problem.bat" and their scripts, README.txt, THIRD_PARTY_NOTICES.md, LICENSE-ReXGlue.txt, version.txt and
+# "Report a problem.bat" and their scripts, README.txt, THIRD_PARTY_NOTICES.md, LICENSE-ReXGlue.txt, licenses, version.txt and
 # game_version.txt (the fingerprint of the default.xex the build was made from).
 # Never in it: game files, kbm_glyphs.bin (made from game textures), logs, your saintsrow_options.txt / game_folder.txt.
 param(
-    [string]$Sdk = (Join-Path (Split-Path -Parent $PSScriptRoot) "rex-sdk"),
+    [string]$Sdk = (Join-Path (Split-Path -Parent $PSScriptRoot) "rex-sdk-0.15"),
     # Also create a DRAFT GitHub release with the zip attached (needs the GitHub CLI "gh", signed in). Nothing is
     # public until you press "Publish release" on GitHub.
     [switch]$Release
 )
 $ErrorActionPreference = "Stop"
 $Kit = $PSScriptRoot
-$build = Join-Path $Kit "rex\out\build\win-amd64-release"
+$build = Join-Path $Kit "rex\out\build-v15\win-amd64-release"
 $exe = Join-Path $build "saintsrow.exe"
 $glyphTool = Join-Path $Kit "rex\out\kbm_glyphs\kbm_glyphs.exe"
 if (-not (Test-Path $exe)) { Write-Host "saintsrow.exe not found - run .\rex_test.ps1 first." -ForegroundColor Red; exit 1 }
@@ -30,7 +30,8 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage, (Join-Path $stage "tools"), (Join-Path $stage "logs") | Out-Null
 
 Copy-Item $exe $stage
-Get-ChildItem $build -Filter "*.dll" | ForEach-Object { Copy-Item $_.FullName $stage }
+# The SDK's DLLs, without the graphics driver that shows no picture (for the SDK's own tests).
+Get-ChildItem $build -Filter "*.dll" | Where-Object { $_.Name -ne "rexgpu-xenos-null.dll" } | ForEach-Object { Copy-Item $_.FullName $stage }
 Copy-Item $glyphTool (Join-Path $stage "tools")
 
 # The Microsoft C++ runtime DLLs next to the exe (Microsoft allows this "app-local" copy), so testers don't have to
@@ -60,6 +61,10 @@ Copy-Item (Join-Path $Kit "THIRD_PARTY_NOTICES.md") $stage
 $sdkLicense = Join-Path $Sdk "LICENSE"
 if (Test-Path $sdkLicense) { Copy-Item $sdkLicense (Join-Path $stage "LICENSE-ReXGlue.txt") }
 else { Write-Host "Warning: $sdkLicense not found - LICENSE-ReXGlue.txt missing from the package" -ForegroundColor Yellow }
+# The licences of the libraries inside those DLLs (SDL3, FFmpeg, Dear ImGui, ...), which the SDK installs together.
+$libraryLicenses = Join-Path $Sdk "out\install\win-amd64\licenses"
+if (Test-Path $libraryLicenses) { Copy-Item $libraryLicenses (Join-Path $stage "licenses") -Recurse }
+else { Write-Host "Warning: $libraryLicenses not found - the libraries' licences are missing from the package" -ForegroundColor Yellow }
 # The game version this build was made from: a fingerprint (SHA-1) of the default.xex the code was recompiled from.
 # Play.bat warns a tester whose default.xex is different (another disc version would crash or misbehave). The
 # fingerprint is not game data.

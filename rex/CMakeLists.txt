@@ -1,6 +1,6 @@
-# saintsrow - ReXGlue Recompiled Project
+# saintsrow - ReXGlue Recompiled Project (SDK v0.15)
 #
-# SDK boilerplate lives in generated/rexglue.cmake.
+# The SDK package provides rexglue_project (code generation from default.xex) and rexglue_setup_target.
 
 cmake_minimum_required(VERSION 3.25)
 project(saintsrow LANGUAGES CXX)
@@ -8,11 +8,15 @@ project(saintsrow LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-include(generated/rexglue.cmake)
+find_package(rexglue 0.15.0 REQUIRED CONFIG)
+# The generated game code goes to out/generated-v15 (never committed). SDK v0.10's stays in generated/default, so
+# switching between this branch and main doesn't recompile the whole game.
+rexglue_project(saintsrow OUTPUT_DIR out/generated-v15)
 
-# Sources
+# Sources. The hooks have to be linked into the exe itself (or an OBJECT library), never through a static library.
 set(SAINTSROW_SOURCES
     src/main.cpp
+    src/settings.cpp
     src/tiling.cpp
     src/mouse_camera.cpp
     src/shadow_size.cpp

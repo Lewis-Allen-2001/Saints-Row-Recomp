@@ -14,10 +14,7 @@
 //   0x82636958  worker idle: a job worker waits for the next job (off by default)       (wait_spin_worker_us)
 // 0 turns one off. Every 2^16 waits per point the log shows how often the spin won.
 
-#include "generated/default/saintsrow_init.h"
-
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include "sdk.h"
 
 #include <atomic>
 #include <chrono>
@@ -26,15 +23,12 @@
 #include <functional>
 #include <thread>
 
-REXCVAR_DEFINE_INT32(wait_spin_kick_us, 100, "Saints Row",
-                     "Frame kick wait (0x821894DC): poll this many microseconds before blocking (0 = off)")
-    .range(0, 1000);
-REXCVAR_DEFINE_INT32(wait_spin_join_us, 0, "Saints Row",
-                     "Job join wait (0x82637174): poll this many microseconds before blocking (0 = off)")
-    .range(0, 1000);
-REXCVAR_DEFINE_INT32(wait_spin_worker_us, 0, "Saints Row",
-                     "Job worker idle wait (0x82636958): poll this many microseconds before blocking (0 = off)")
-    .range(0, 1000);
+SR_SETTING(int32_t, wait_spin_kick_us, 100,
+           "Frame kick wait (0x821894DC): poll this many microseconds before blocking (0 = off)", rex::Range{0, 1000});
+SR_SETTING(int32_t, wait_spin_join_us, 0,
+           "Job join wait (0x82637174): poll this many microseconds before blocking (0 = off)", rex::Range{0, 1000});
+SR_SETTING(int32_t, wait_spin_worker_us, 0,
+           "Job worker idle wait (0x82636958): poll this many microseconds before blocking (0 = off)", rex::Range{0, 1000});
 
 namespace {
 constexpr uint32_t kWaitTimeout = 0x102;  // WAIT_TIMEOUT / STATUS_TIMEOUT
@@ -52,13 +46,13 @@ void Count(int site, bool won) {
 }  // namespace
 
 REX_EXTERN(__imp__sub_827174E8);
-REX_EXTERN(sub_827174E8) {  // WaitForSingleObject(handle r3, milliseconds r4)
+REX_HOOK_RAW(sub_827174E8) {  // WaitForSingleObject(handle r3, milliseconds r4)
   int site = -1;
   int32_t us = 0;
   switch (uint32_t(ctx.lr)) {
-    case 0x821894DC: site = 0; us = REXCVAR_GET(wait_spin_kick_us); break;
-    case 0x82637174: site = 1; us = REXCVAR_GET(wait_spin_join_us); break;
-    case 0x82636958: site = 2; us = REXCVAR_GET(wait_spin_worker_us); break;
+    case 0x821894DC: site = 0; us = SR_GET(wait_spin_kick_us); break;
+    case 0x82637174: site = 1; us = SR_GET(wait_spin_join_us); break;
+    case 0x82636958: site = 2; us = SR_GET(wait_spin_worker_us); break;
     default: break;
   }
   if (site < 0 || us <= 0) {
@@ -91,12 +85,12 @@ REX_EXTERN(sub_827174E8) {  // WaitForSingleObject(handle r3, milliseconds r4)
 // polls), measures the time since the transition began and, if under 2000 ms, calls Sleep(2000 - elapsed): a
 // minimum 2 s load time. On the Xbox 360 it hid behind the transition; here the picture just freezes. Loading is
 // already finished at that point, so the padding is skipped (skip_min_load_time = false restores it). ----
-REXCVAR_DEFINE_BOOL(skip_min_load_time, true, "Saints Row",
-                    "Skip the game's 2-second minimum load time at cutscene / mission transitions (loading is done)");
+SR_SETTING(bool, skip_min_load_time, true,
+           "Skip the game's 2-second minimum load time at cutscene / mission transitions (loading is done)");
 
 REX_EXTERN(__imp__sub_82716020);
-REX_EXTERN(sub_82716020) {  // Sleep(milliseconds r3)
-  if (uint32_t(ctx.lr) == 0x821F7F38 && REXCVAR_GET(skip_min_load_time)) {
+REX_HOOK_RAW(sub_82716020) {  // Sleep(milliseconds r3)
+  if (uint32_t(ctx.lr) == 0x821F7F38 && SR_GET(skip_min_load_time)) {
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 10)
       REXLOG_INFO("[saintsrow] minimum load time: skipped a {} ms pad", ctx.r3.u32);

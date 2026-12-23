@@ -2,7 +2,7 @@
 //
 // With profile_log = true (profiler.cpp) a background thread wakes every 4 ms, briefly stops each other thread of
 // the process (SuspendThread), reads where it is (GetThreadContext -> RIP) and lets it go again. A position inside the
-// recompiled code is turned back into the game function it belongs to: the generated table PPCFuncMappings pairs
+// recompiled code is turned back into the game function it belongs to: the generated table kPPCFuncMappings pairs
 // each guest address with its host function, sorted by host address the nearest function at or below RIP is the one
 // running. (Functions we override point to our code; their recompiled originals are attributed to a neighbour.)
 // Anything else is named by module (ntdll / kernelbase = waiting, the exe outside the game code = SDK code such as
@@ -28,7 +28,9 @@ struct SrProfFn {
 
 // This file includes <windows.h>, so it stays apart from the SDK / generated headers (they clash).
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <tlhelp32.h>
 #include <dbghelp.h>
@@ -93,7 +95,7 @@ bool IsWaitModule(const std::string& m) {
 }
 
 // SDK function names (R63b): with the SDK built with debug symbols (rex_setup.ps1), DbgHelp names positions in
-// rexgpu-xenos.dll / rexruntime.dll. Loaded at run time; without it or without symbols the module name is used.
+// the SDK's DLLs (rexgpu-xenos-d3d12.dll, rexkernel.dll, ...). Loaded at run time; without it or without symbols the module name is used.
 using SymInitFn = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
 using SymOptFn = DWORD(WINAPI*)(DWORD);
 using SymFromAddrFn = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);

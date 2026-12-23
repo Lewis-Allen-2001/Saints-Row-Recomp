@@ -12,17 +12,13 @@
 // Xbox 360 critical section: +20 recursion count, +24 owning thread (guest KTHREAD).
 // Setting: shadow_lock_fix (default true).
 
-#include "generated/default/saintsrow_init.h"
-
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/system/xthread.h>
+#include "sdk.h"
 
 #include <atomic>
 #include <cstdint>
 
-REXCVAR_DEFINE_BOOL(shadow_lock_fix, true, "Saints Row",
-                    "Release the lock the game keeps when the character shadow buffer is full (freeze fix)");
+SR_SETTING(bool, shadow_lock_fix, true,
+           "Release the lock the game keeps when the character shadow buffer is full (freeze fix)");
 
 REX_EXTERN(__imp__RtlLeaveCriticalSection);
 
@@ -32,13 +28,12 @@ std::atomic<uint32_t> g_released{0};
 
 template <auto Original>
 void Guarded(PPCContext& ctx, uint8_t* base, uint32_t lock_off, uint32_t buf_off) {
-  if (!REXCVAR_GET(shadow_lock_fix)) {
+  if (!SR_GET(shadow_lock_fix)) {
     Original(ctx, base);
     return;
   }
   const uint32_t inst = ctx.r3.u32, cs = inst + lock_off;
-  const auto* thread = rex::system::XThread::GetCurrentThread();
-  const uint32_t me = thread ? thread->guest_object() : 0;
+  const uint32_t me = REX_LOAD_U32(ctx.r13.u32 + 0x100);  // this thread's KTHREAD, from its processor block
   const uint32_t owner_before = REX_LOAD_U32(cs + 24), depth_before = REX_LOAD_U32(cs + 20);
   Original(ctx, base);
   if (ctx.r3.u32 != 0 || me == 0 || REX_LOAD_U32(inst + buf_off) != 0) return;
@@ -57,7 +52,7 @@ void Guarded(PPCContext& ctx, uint8_t* base, uint32_t lock_off, uint32_t buf_off
 }  // namespace
 
 REX_EXTERN(__imp__sub_822366B8);
-REX_EXTERN(sub_822366B8) { Guarded<__imp__sub_822366B8>(ctx, base, 268, 264); }
+REX_HOOK_RAW(sub_822366B8) { Guarded<__imp__sub_822366B8>(ctx, base, 268, 264); }
 
 REX_EXTERN(__imp__sub_822335E8);
-REX_EXTERN(sub_822335E8) { Guarded<__imp__sub_822335E8>(ctx, base, 364, 360); }
+REX_HOOK_RAW(sub_822335E8) { Guarded<__imp__sub_822335E8>(ctx, base, 364, 360); }
