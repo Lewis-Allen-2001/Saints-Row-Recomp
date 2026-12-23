@@ -46,10 +46,10 @@ Problems Saints Reborn's players reported; checked against our build:
 | Softlock in "Reinforcements" (#74) | unknown (issue page not readable here) | when reached |
 | A storefront door (#70) | unknown (issue page not readable here) | when reached |
 
-## Step 4 - SDK v0.15, then frame rate - testing (branch rexglue-0.15)
+## Step 4 - SDK v0.15 (done), then stutters and frame rate - next
 
-ReXGlue v0.15.0 (13 Dec 2026) instead of v0.10.0. It has its own branch, folders and build, so main keeps working and
-"git switch" goes back and forth. How it was done and tested: docs/PLAN.md R72.
+ReXGlue v0.15.0 (13 Dec 2026) instead of v0.10.0. The version before it is branch sdk-0.10, with its own folders and
+build, so "git switch sdk-0.10" rolls back. How it was done and tested: docs/PLAN.md R72 and R73.
 
 | Item | Status |
 | --- | --- |
@@ -59,7 +59,7 @@ ReXGlue v0.15.0 (13 Dec 2026) instead of v0.10.0. It has its own branch, folders
 | Direct3D 12 picture, the city, driving, saves | first PC run fine (23 Dec): "way smoother than version 0.10.0" |
 | Crash report when closing the game (our button picture thread read memory v0.15 had already freed) | done (closes with code 0) |
 | Frame rate and stutters against v0.10 | done: driving 95 fps (v0.10: 85 / 89); short stutters over 20 ms 34 a minute (v0.10: about 20) - next |
-| Merge into main | ready |
+| Merge into main | done (23 Dec); the version before it is kept as branch sdk-0.10 |
 
 What v0.15 should bring: about ten speed-ups for the GPU command thread (our bottleneck on v0.10, 86-90% busy), sound
 decoder and kernel object fixes, constant alpha blending, crash reports in the log, no process-wide guest lock. It needs

@@ -857,3 +857,6 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   "Recovered stale physical page protection" 70854 times (about 400 a second): writes to watched pages that another
   thread had just released - cheap each, but part of the same write-watch cost.
 - Next: the stutters. gpu.xenos.exact_write_invalidation first (fewer texture reloads for more write faults).
+- Merged into main on 23 Dec (user: "yes merge into main and keep sdk 0.10.0 as a backup branch"). Backup: branch
+  sdk-0.10 = main before the merge (cbedaec), with its own SDK, build and generated folders. Roll back with
+  "git switch sdk-0.10", return with "git switch main".

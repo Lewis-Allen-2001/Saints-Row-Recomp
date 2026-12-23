@@ -71,6 +71,8 @@ Then, in a PowerShell window in this folder:
   `-NoRun`).
 - `--saintsrow.profile_log=true` turns on the built-in sampling profiler (busy threads and functions in the log every
   10 s).
+- Branch `sdk-0.10` is the last version on SDK v0.10.0, kept as a backup. It has its own SDK and build folders, so
+  going back with `git switch sdk-0.10` is quick.
 
 ## Test build for friends
 

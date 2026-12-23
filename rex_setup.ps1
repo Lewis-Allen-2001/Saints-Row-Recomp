@@ -1,4 +1,4 @@
-﻿# rex_setup.ps1 - builds and runs the Saints Row PC port on the ReXGlue SDK (branch rexglue-0.15: SDK v0.15.0).
+﻿# rex_setup.ps1 - builds and runs the Saints Row PC port on the ReXGlue SDK (v0.15.0).
 #
 # Builds the ReXGlue SDK with our patches (rex\sdk-patches) and flags (only when they change), generates the game's
 # C++ from your default.xex, builds the project in .\rex, makes the keyboard button pictures and starts the game.
@@ -7,7 +7,7 @@
 #   .\rex_setup.ps1                 SDK (first time only) + project + build + run
 #   .\rex_setup.ps1 -NoRun          stop after building
 #   -Seconds <n>                    run time before the game is closed (default 300)
-#   -Sdk <folder>                   SDK source folder (default ..\rex-sdk-0.15; branch main keeps ..\rex-sdk)
+#   -Sdk <folder>                   SDK source folder (default ..\rex-sdk-0.15)
 #   -Game <folder>                  extracted game (default ..\Saints Row (World) (En,Fr,De,Es,It))
 #   -Clang <folder>                 the folder with clang++.exe, if it isn't found by itself
 # Needs:
@@ -15,8 +15,8 @@
 #   - Clang 22 or newer:  winget install --id LLVM.LLVM --exact --version 22.1.8
 # Logs: rex_setup_log.txt, rex_sdk_build_log.txt, rex_build_log.txt, rex\run_log.txt.
 #
-# Everything this branch builds is kept apart from main's (SDK v0.10): ..\rex-sdk-0.15, rex\out\build-v15 and
-# rex\out\generated-v15. So "git switch main" and "git switch rexglue-0.15" each go back to a finished build.
+# The version before this one (SDK v0.10, branch sdk-0.10) has its own folders: ..\rex-sdk, rex\out\build and
+# rex\generated\default. So "git switch sdk-0.10" and "git switch main" each go back to a finished build.
 
 param(
     [string]$Sdk  = (Join-Path (Split-Path -Parent $PSScriptRoot) "rex-sdk-0.15"),
@@ -95,7 +95,7 @@ if (-not $clangDir) {
     foreach ($t in $tooOld) { Write-Host "  found $t - too old" -ForegroundColor Yellow }
     Stop-Here ("ReXGlue SDK v0.15 needs Clang 22 or newer. Install it with:`n" +
         "    winget install --id LLVM.LLVM --exact --version 22.1.8`n" +
-        "then run this again. (It goes next to Visual Studio's own Clang; branch main keeps using that one.)")
+        "then run this again. (It goes next to Visual Studio's own Clang and doesn't replace it.)")
 }
 $env:PATH = $clangDir + ";" + $env:PATH
 # Ninja: the build folders remember where ninja.exe was when they were first configured. If that copy has gone (for
@@ -208,12 +208,12 @@ if (-not (Test-Path $settings)) {
     Copy-Item (Join-Path $Proj "saintsrow.default.toml") $settings
     Write-Host "Settings file created: $settings"
 } else { Write-Host "Settings: $settings" }
-# The choices made in the game's menu: the first time, take them over from main's build, for a fair comparison.
+# The choices made in the game's menu: the first time, take them over from the SDK v0.10 build.
 $options = Join-Path $exe.DirectoryName "saintsrow_options.txt"
 $mainOptions = Join-Path $Proj "out\build\win-amd64-release\saintsrow_options.txt"
 if (-not (Test-Path $options) -and (Test-Path $mainOptions)) {
     Copy-Item $mainOptions $options
-    Write-Host "Menu choices taken over from the build of branch main"
+    Write-Host "Menu choices taken over from the SDK v0.10 build"
 }
 # Keyboard / mouse button prompts (R61): tools\kbm_glyphs reads the button textures from the player's own packfiles
 # and makes kbm_glyphs.bin next to the exe (it holds parts of the game's textures, so it is never committed). Made
@@ -231,7 +231,7 @@ if ((Test-Path $glyphSrc) -and (-not (Test-Path $glyphBin) -or (Get-Item $glyphS
     else { Write-Host "Keyboard button prompts not made (controller buttons stay) - see kbm_glyphs_log.txt" -ForegroundColor Yellow }
 }
 Write-Host "Built: $($exe.FullName)"
-# This build and main's use the same saves (Documents\saintsrow, same format). A copy from before the first start on
+# This build and the SDK v0.10 one use the same saves (Documents\saintsrow, same format). A copy from before the first start on
 # the new SDK, once, in case something goes wrong with them.
 $saves = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "saintsrow"
 $savesCopy = Join-Path $saves "saves before SDK v0.15"

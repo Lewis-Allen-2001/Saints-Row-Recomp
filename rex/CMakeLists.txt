@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(rexglue 0.15.0 REQUIRED CONFIG)
 # The generated game code goes to out/generated-v15 (never committed). SDK v0.10's stays in generated/default, so
-# switching between this branch and main doesn't recompile the whole game.
+# switching to branch sdk-0.10 and back doesn't mix the two.
 rexglue_project(saintsrow OUTPUT_DIR out/generated-v15)
 
 # Sources. The hooks have to be linked into the exe itself (or an OBJECT library), never through a static library.
