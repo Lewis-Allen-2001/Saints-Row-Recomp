@@ -848,3 +848,12 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   the screen (v0.15 presents from its own thread) - a theory, the log doesn't measure it.
 - Next run: --saintsrow.profile_log=true, a drive of a few minutes, close it. Shows: closes without a crash report?
   fair frame rates with a warm shader cache; what the GPU command thread and the main thread spend their time on.
+- Second run (log 002, 23 Dec, profiler on, 150 s of driving; user: "game felt smooth as usual"): closed with Alt+F4,
+  exit code 0, no crash report. Driving 94.8 fps (81-106); v0.10 log 118, also with the profiler: 85.2, log 122: 88.6.
+  Frames over 20 ms: 34 a minute (v0.10: 20-21); a frame over 50 ms in 7 of 15 ten-second windows, worst 122 ms.
+- Where the time goes while driving: the GPU command thread is still the bottleneck (busy 92%, v0.10 89%, for 11% more
+  frames; the main thread waits for it 20% of the time). NVIDIA driver 17%, UpdateBindings 5.3%, memcpy / memcmp 4.6%,
+  XXH3 hashing 3.2%, ExecutePacket 3.1%, GetGuestTextureLayout 2.5%, IssueDraw 2.4%, EnableAccessCallbacks 1.8%.
+  "Recovered stale physical page protection" 70854 times (about 400 a second): writes to watched pages that another
+  thread had just released - cheap each, but part of the same write-watch cost.
+- Next: the stutters. gpu.xenos.exact_write_invalidation first (fewer texture reloads for more write faults).
