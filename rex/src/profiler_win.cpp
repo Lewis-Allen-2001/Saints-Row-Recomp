@@ -27,7 +27,9 @@ struct SrProfFn {
 };
 
 // This file includes <windows.h>, so it stays apart from the SDK / generated headers (they clash).
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -40,6 +42,7 @@ using Fn = SrProfFn;
 std::vector<Fn> g_fns;  // sorted by host address
 void (*g_log)(const std::string&) = nullptr;
 uintptr_t g_lo = 0, g_hi = 0;
+std::jthread g_sampler;  // after what it uses: stopped and joined first when the program ends
 
 struct ThreadInfo {
   HANDLE h = nullptr;
@@ -171,7 +174,7 @@ void Report(std::unordered_map<DWORD, ThreadInfo>& threads, uint64_t ticks,
   g_log(std::format("profile   top game functions (% of all busy samples): {}", line));
 }
 
-void Sampler() {
+void Sampler(std::stop_token stop) {
   std::sort(g_fns.begin(), g_fns.end(), [](const Fn& a, const Fn& b) { return a.host < b.host; });
   if (g_fns.empty()) return;
   g_lo = g_fns.front().host;
@@ -185,7 +188,7 @@ void Sampler() {
   std::unordered_map<uintptr_t, std::string> modules;
   uint64_t ticks = 0;
   auto next_report = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  for (;;) {
+  while (!stop.stop_requested()) {
     if (ticks % 250 == 0) {  // refresh the thread list once a second
       HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
       if (snap != INVALID_HANDLE_VALUE) {
@@ -250,6 +253,7 @@ void Sampler() {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(4));
   }
+  for (auto& [tid, t] : threads) CloseHandle(t.h);
 }
 }  // namespace
 
@@ -257,5 +261,8 @@ void Sampler() {
 void SrProfilerStart(std::vector<SrProfFn> fns, void (*log)(const std::string&)) {
   g_fns = std::move(fns);
   g_log = log;
-  std::thread(Sampler).detach();
+  g_sampler = std::jthread(Sampler);
 }
+
+// Ends the sampler thread, if there is one.
+void SrProfilerStop() { g_sampler = {}; }

@@ -15,6 +15,7 @@ struct SrProfFn {
   uint32_t guest;
 };
 void SrProfilerStart(std::vector<SrProfFn> fns, void (*log)(const std::string&));  // profiler_win.cpp
+void SrProfilerStop();                                                             // profiler_win.cpp
 
 namespace {
 void Log(const std::string& line) { REXLOG_INFO("[saintsrow] {}", line); }
@@ -33,3 +34,6 @@ void ProfilerPoll() {
   }
   SrProfilerStart(std::move(fns), Log);
 }
+
+// The game closes (SaintsrowApp::OnTitleUnload): no more thread stops while the SDK shuts down.
+void ProfilerStop() { SrProfilerStop(); }

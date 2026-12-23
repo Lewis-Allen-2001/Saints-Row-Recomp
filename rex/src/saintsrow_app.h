@@ -27,6 +27,8 @@ bool KbmRebornLayout();                                                    // kb
 int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out);  // gpu_select_win.cpp
 void NullPageAtStartup();                                                  // null_page.cpp
 void NullPageCommit(rex::kernel::TitleRuntime& title);                     // null_page.cpp
+void KbmGlyphsLeaveMemory();                                               // kbm_glyphs.cpp
+void ProfilerStop();                                                       // profiler.cpp
 SR_SETTING_DECLARE(bool, show_fps);                                        // startup_settings.cpp
 
 // FPS counter (OPTIONS > DISPLAY "FPS Counter" / show_fps): a small box in the top-left corner, drawn with the SDK's
@@ -133,6 +135,13 @@ class SaintsrowApp : public rex::app::TitleApp {
       line += std::string(" ") + name + "=" + sr::Get(name);
     REXLOG_INFO("{}", line);
     return {};
+  }
+
+  // The game's threads have stopped; its memory is freed right after this. Our own threads have to be out of it.
+  void OnTitleUnload(rex::kernel::TitleRuntime& title) override {
+    ProfilerStop();
+    KbmGlyphsLeaveMemory();
+    TitleApp::OnTitleUnload(title);
   }
 
   void OnStop() override {

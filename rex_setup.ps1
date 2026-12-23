@@ -249,6 +249,7 @@ if ($NoRun) { Stop-Transcript | Out-Null; exit 0 }
 Say "5/5 Running for $Seconds s (close the window to stop early)"
 $p = Start-Process -FilePath $exe.FullName -ArgumentList (@("--game_data_root=`"$Game`"") + $GameArgs) -WorkingDirectory $exe.DirectoryName `
      -RedirectStandardOutput (Join-Path $Proj "run_log.txt") -RedirectStandardError (Join-Path $Proj "run_err.txt") -PassThru
+$null = $p.Handle   # without this, PowerShell doesn't know the exit code afterwards
 if (-not $p.WaitForExit($Seconds * 1000)) { Stop-Process -Id $p.Id -Force; Write-Host "Closed after $Seconds s." }
 else { Write-Host "Exited by itself, exit code $($p.ExitCode)" }
 Write-Host "Logs: $(Join-Path $exe.DirectoryName 'logs')"

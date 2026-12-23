@@ -823,7 +823,8 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
 - Tested here (Linux, software Vulkan, the real start-up files, stand-ins for the big city files): logos, menu,
   every OPTIONS > DISPLAY row plus Mouse Sensitivity, saved choices at the next start, old toml files, keyboard, clean
   exit. All patched SDK files and all of our sources checked with Clang 22.1.8 for Windows: no new warnings (the SDK
-  stopped at any warning until 0015); Clang 23.1.8 says the same for all 40 files only Windows compiles. NOT tested: Direct3D 12 at run time, the city, speed.
+  stopped at any warning until 0015); Clang 23.1.8 says the same for all 40 files only Windows compiles. NOT tested:
+  Direct3D 12 at run time, the city, speed.
 - Open: here the main menu logs "null page: guest 00000001 = FF - something wrote near address 0". Theory: the
   stand-in city file (AI walkable areas, sub_820E87C8); the audio fix doesn't change it. Logs 119-121 on the PC never
   had it - look for it in the first v0.15 log.
@@ -831,3 +832,19 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   menus, an old save, closing. Good -> merge into main. Bad -> git switch main still runs; fix on the branch.
 - Next, only if the test shows it's needed: gpu.xenos.exact_write_invalidation (streaming stutters),
   gpu.d3d12.use_fuzzy_alpha_epsilon (lens flicker), codegen's *_as_local / forward_stack_stores options (CPU time).
+
+## R73 - first v0.15 run on the PC (log 001, 23 Dec; user: "It feels way smoother than version 0.10.0")
+- Built in 6 minutes with Clang 23.1.6 (SDK 5, game 1), nothing of note in the build logs. Ran 170 s: menu, on foot,
+  a drive, then closed by the player. No error while playing. No near-null write: the one in R72 came from the
+  stand-in city file - closed.
+- Crash report on closing (ACCESS_VIOLATION in saintsrow.exe reading 0xBE9096F0, just after the title's shutdown): the
+  button picture thread (kbm_glyphs.cpp) checks its textures every 100 ms, and v0.15 frees guest memory while the
+  program is still up. Fix: SaintsrowApp::OnTitleUnload (game threads stopped, memory still there) takes the thread
+  out of guest memory first; the profiler's thread is stopped there too. Reproduced here with the PC's
+  kbm_glyphs.bin: 5 of 5 closes crashed before, 0 of 5 after.
+- Frame rate in the log (shadows high, 2x, no limit), v0.10 logs 118 / 122 against this one: main menu 114 -> 126 fps
+  (the same picture); driving 85 / 89 -> 80, frames over 20 ms 21 / 20 -> 56 a minute. Not a fair comparison: v0.15
+  started with an empty shader cache and the routes differ. What feels smoother is probably how evenly frames reach
+  the screen (v0.15 presents from its own thread) - a theory, the log doesn't measure it.
+- Next run: --saintsrow.profile_log=true, a drive of a few minutes, close it. Shows: closes without a crash report?
+  fair frame rates with a warm shader cache; what the GPU command thread and the main thread spend their time on.

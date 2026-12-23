@@ -56,9 +56,10 @@ ReXGlue v0.15.0 (13 Dec 2026) instead of v0.10.0. It has its own branch, folders
 | Our code, settings, menu rows, keyboard / mouse and scripts moved to v0.15 | in: starts, menus and saved options work on a test machine without a graphics card |
 | SDK patches: 13 down to 8: six carried over (v0.15 has the rest, or doesn't need them) and two new | in |
 | Freeze on a black screen right after the intro logos, now and then (an SDK bug, v0.10 has it too) | fixed: SDK patch 0014 |
-| Direct3D 12 picture (lights, shadows, characters), driving, saves, closing | testing on the PC |
-| Frame rate and stutters against main, same spot and same drive | testing on the PC |
-| Merge into main | after the test |
+| Direct3D 12 picture, the city, driving, saves | first PC run fine (23 Dec): "way smoother than version 0.10.0" |
+| Crash report when closing the game (our button picture thread read memory v0.15 had already freed) | fixed; to confirm on the PC |
+| Frame rate and stutters against main | first run not comparable (every shader was being built); second run next, with the profiler |
+| Merge into main | after the second run |
 
 What v0.15 should bring: about ten speed-ups for the GPU command thread (our bottleneck on v0.10, 86-90% busy), sound
 decoder and kernel object fixes, constant alpha blending, crash reports in the log, no process-wide guest lock. It needs
