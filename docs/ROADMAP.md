@@ -54,7 +54,7 @@ ReXGlue v0.15.0 (13 Dec 2026) instead of v0.10.0. It has its own branch, folders
 | Item | Status |
 | --- | --- |
 | Our code, settings, menu rows, keyboard / mouse and scripts moved to v0.15 | in: starts, menus and saved options work on a test machine without a graphics card |
-| SDK patches: 13 down to 7: six carried over (v0.15 has the rest, or doesn't need them) and one new | in |
+| SDK patches: 13 down to 8: six carried over (v0.15 has the rest, or doesn't need them) and two new | in |
 | Freeze on a black screen right after the intro logos, now and then (an SDK bug, v0.10 has it too) | fixed: SDK patch 0014 |
 | Direct3D 12 picture (lights, shadows, characters), driving, saves, closing | testing on the PC |
 | Frame rate and stutters against main, same spot and same drive | testing on the PC |

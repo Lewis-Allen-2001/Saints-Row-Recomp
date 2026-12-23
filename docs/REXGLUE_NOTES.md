@@ -62,6 +62,6 @@
   object tables can go missing without an error.
 - **Open overlays cost frames**: while one is open (F3, F4, the FPS counter), every frame waits for the window's
   thread. That's why the FPS counter is only created while it's switched on.
-- **Our SDK build** leaves the Tracy profiler hooks and the unit tests out, and stops at any compiler warning (-Werror) -
-  so check a changed patch with Clang 22 for Windows before asking for a build.
+- **Our SDK build** leaves the Tracy profiler hooks and the unit tests out. The SDK's own setting stops at any compiler
+  warning (-Werror); patch 0015 takes that out, because the PC may have a newer Clang than the SDK's authors use.
 - **Disc images**: `title.game_root` can be a folder, an .iso, or an STFS / Games on Demand package.

@@ -799,14 +799,15 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   copy before the first start: Documents\saintsrow\saves before SDK v0.15.
 - Compiler: v0.15 needs Clang 22+ on Windows (its own releases: LLVM 22.1.8); Visual Studio 2022 has 19.
   rex_setup.ps1 looks in Program Files\LLVM, Visual Studio and PATH, and stops with the winget line if there is none.
+  The PC already had LLVM 23: the whole SDK and game build with 23.1.8 here too, without a single warning.
 - Our code: most of what depends on the SDK is in rex/src/sdk.h (settings, hooks, game calls, memory). Settings
   now have sections (saintsrow.*, gpu.xenos.*, ui.*); the old flat names still work (settings.cpp, "is now" lines in
   the log). Order, low to high: SDK default, ours, saintsrow.toml, saintsrow_options.txt, command line, in-game menu.
-- SDK patches, 13 -> 7. Kept: 0001 white unbound textures, 0002 7e3 clamp, 0003 float24 depth, 0008 occlusion
+- SDK patches, 13 -> 8. Kept: 0001 white unbound textures, 0002 7e3 clamp, 0003 float24 depth, 0008 occlusion
   queries without waiting, 0011 unknown calls return 0, 0012 live FXAA. Gone: 0004 (log noise), 0005 (modifier keys),
   0006 (now gpu.xenos.present_aspect), 0007 (bulk register writes), 0009 (no wait for shader compiles), 0010 (timer
   thread), 0013 (constant alpha) - v0.15 has its own; and the per-thread guest lock edit (v0.15 has no lock at all).
-  New: 0014, below.
+  New: 0014, below, and 0015 (a warning only a newer compiler gives doesn't stop the SDK's build).
 - Freeze found and fixed (0014): about 1 start in 20 here stopped on a black screen after the intro logos, where the
   game closes its first audio engine (sub_8260C5F8) and opens the next. XAudioUnregisterRenderDriverClient returned
   while the audio callback (sub_8260D180) still ran; the game's audio thread (sub_8260CAD8) then took the "quit"
@@ -822,7 +823,7 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
 - Tested here (Linux, software Vulkan, the real start-up files, stand-ins for the big city files): logos, menu,
   every OPTIONS > DISPLAY row plus Mouse Sensitivity, saved choices at the next start, old toml files, keyboard, clean
   exit. All patched SDK files and all of our sources checked with Clang 22.1.8 for Windows: no new warnings (the SDK
-  stops at any warning). NOT tested: Direct3D 12 at run time, the city, speed.
+  stopped at any warning until 0015); Clang 23.1.8 says the same for all 40 files only Windows compiles. NOT tested: Direct3D 12 at run time, the city, speed.
 - Open: here the main menu logs "null page: guest 00000001 = FF - something wrote near address 0". Theory: the
   stand-in city file (AI walkable areas, sub_820E87C8); the audio fix doesn't change it. Logs 119-121 on the PC never
   had it - look for it in the first v0.15 log.

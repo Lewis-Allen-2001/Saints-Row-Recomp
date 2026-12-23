@@ -70,7 +70,7 @@ if (-not $seen -or -not $stlOk) {
         "Installer: if an update or 'Repair' is pending, finish it (and restart the PC if asked), then run this again.")
 }
 
-# Clang: SDK v0.15 needs 22 or newer on Windows (its own releases are built with LLVM 22.1.8). Visual Studio 2022 has
+# Clang: SDK v0.15 needs 22 or newer on Windows (its own releases are built with LLVM 22.1.8; 23 works too). VS 2022 has
 # 19, so the LLVM installer's is looked at first, then Visual Studio's, then whatever is on the PATH.
 function Get-ClangVersion([string]$dir) {
     $exe = Join-Path $dir "clang++.exe"
