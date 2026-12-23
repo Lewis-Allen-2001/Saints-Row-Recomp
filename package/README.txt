@@ -102,5 +102,5 @@ If the game crashed, report it before starting the game again a few times - only
 CREDITS
 -------
 Built on the ReXGlue SDK (BSD licence, portions derived from Xenia). Some game research from Saints Reborn by
-Whompay (Apache 2.0). See THIRD_PARTY_NOTICES.md and LICENSE-ReXGlue.txt.
+Whompay (Apache 2.0). See THIRD_PARTY_NOTICES.md, LICENSE-ReXGlue.txt and the licenses folder.
 Saints Row is (c) Deep Silver Volition / THQ / Plaion. This build contains no game data.

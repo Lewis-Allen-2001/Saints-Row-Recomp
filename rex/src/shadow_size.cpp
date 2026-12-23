@@ -19,21 +19,14 @@
 // 720 tiles; 1440 x 1440 uses 1620 - the largest square that fits. Multiples of 80 keep it on whole tiles.
 // resolution_scale multiplies this again on the host (1440 at scale 2 = 2880 x 2880).
 
-#include "generated/default/saintsrow_init.h"
-
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include "sdk.h"
 
 #include <algorithm>
 #include <cstdint>
 
-REXCVAR_DEFINE_INT32(shadow_map_size, 1440, "Saints Row",
-                     "Shadow map size in pixels for shadows = high (game default 960; max 1440, multiples of 80)")
-    .range(960, 1440);
-REXCVAR_DECLARE(std::string, shadows);  // startup_settings.cpp
+SR_SETTING(int32_t, shadow_map_size, 1440,
+           "Shadow map size in pixels for shadows = high (game default 960; max 1440, multiples of 80)", rex::Range{960, 1440});
+SR_SETTING_DECLARE(std::string, shadows);  // startup_settings.cpp
 
 namespace {
 
@@ -45,10 +38,10 @@ constexpr uint32_t kOriginal = 960;
 // keep matching it, so a change of quality between high and the others takes effect after a restart.
 uint32_t ShadowSize() {
   static const uint32_t size = [] {
-    const bool high = REXCVAR_GET(shadows) == "high";
-    int32_t s = high ? std::clamp(int32_t(REXCVAR_GET(shadow_map_size)), 960, 1440) : int32_t(kOriginal);
+    const bool high = SR_GET(shadows) == "high";
+    int32_t s = high ? std::clamp(int32_t(SR_GET(shadow_map_size)), 960, 1440) : int32_t(kOriginal);
     s -= s % 80;
-    REXLOG_INFO("[saintsrow] shadow map size {} x {} (shadows = {})", s, s, REXCVAR_GET(shadows));
+    REXLOG_INFO("[saintsrow] shadow map size {} x {} (shadows = {})", s, s, SR_GET(shadows));
     return uint32_t(s);
   }();
   return size;
@@ -76,30 +69,28 @@ REX_EXTERN(__imp__sub_826294F0);
 // allocator... R47 log: the game's pool (0x827DD558) returned 0 for it AND for the enlarged shared request - the
 // enlargement below (R11) asked the pool for more than it has, so at 1440 the shadow map had NO memory (address 0).
 // R48: the block comes from the SDK's physical system heap instead, and the shared request is no longer enlarged.
-REXCVAR_DEFINE_BOOL(shadow_own_memory, true, "Saints Row",
-                    "Shadow map in its own memory instead of sharing a screen image's (fixes cutscene blur / tree "
-                    "shadows with resolution_scale > 1 or shadow_map_size > 960)");
+SR_SETTING(bool, shadow_own_memory, true,
+           "Shadow map in its own memory instead of sharing a screen image's (fixes cutscene blur / tree "
+           "shadows with resolution_scale > 1 or shadow_map_size > 960)");
 
 namespace {
 constexpr uint32_t kRenderTextures = 0x829D4EEC;
 }  // namespace
 
 void GiveShadowMapOwnMemory(PPCContext& ctx, uint8_t* base) {
-  if (!REXCVAR_GET(shadow_own_memory)) return;
+  if (!SR_GET(shadow_own_memory)) return;
   static uint32_t own = 0;
   const uint32_t s = ShadowSize();
   const uint32_t bytes = (4 * s * s + 0xFFF) & ~0xFFFu;  // D24FS8: 4 bytes per pixel
-  if (own == 0)  // SDK system memory, physical (textures live in physical memory), 4 KB aligned
-    own = rex::system::kernel_state()->memory()->SystemHeapAlloc(bytes, 0x1000,
-                                                                  rex::memory::kSystemHeapPhysical);
+  if (own == 0) own = sr::GuestAlloc(bytes, 0x1000, true);  // physical (textures live there), 4 KB aligned
   const uint32_t shared = REX_LOAD_U32(kRenderTextures + 4);
   if (own != 0) REX_STORE_U32(kRenderTextures + 4, own);
   REXLOG_INFO("[saintsrow] shadow map memory: own block {:08X} ({} bytes) instead of the shared {:08X}", own, bytes,
               shared);
 }
 
-REX_EXTERN(sub_826294F0) {  // allocate (pool r3, bytes r4); at this site r11 = bytes per pixel, r10 = pixel count
-  if (ctx.lr == 0x82182780 && !REXCVAR_GET(shadow_own_memory)) {
+REX_HOOK_RAW(sub_826294F0) {  // allocate (pool r3, bytes r4); at this site r11 = bytes per pixel, r10 = pixel count
+  if (ctx.lr == 0x82182780 && !SR_GET(shadow_own_memory)) {
     const uint64_t s = ShadowSize();
     const uint64_t pixels = std::max<uint64_t>(ctx.r10.u32, s * s);
     ctx.r4.u64 = uint64_t(ctx.r11.u32) * pixels;
@@ -108,13 +99,13 @@ REX_EXTERN(sub_826294F0) {  // allocate (pool r3, bytes r4); at this site r11 = 
 }
 
 REX_EXTERN(__imp__sub_825CD1F8);
-REX_EXTERN(sub_825CD1F8) {  // create depth surface (width r3, height r4)
+REX_HOOK_RAW(sub_825CD1F8) {  // create depth surface (width r3, height r4)
   Resize(ctx.lr, 0x8218603C, ctx.r3, ctx.r4);
   __imp__sub_825CD1F8(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_8265A180);
-REX_EXTERN(sub_8265A180) {  // create texture (width r3, height r4)
+REX_HOOK_RAW(sub_8265A180) {  // create texture (width r3, height r4)
   const bool shadow_texture = ctx.lr == 0x821828E0;  // read before the call (the callee changes lr)
   Resize(ctx.lr, 0x821828E0, ctx.r3, ctx.r4);
   __imp__sub_8265A180(ctx, base);
@@ -122,19 +113,19 @@ REX_EXTERN(sub_8265A180) {  // create texture (width r3, height r4)
 }
 
 REX_EXTERN(__imp__sub_82646808);
-REX_EXTERN(sub_82646808) {  // viewport (x r3, y r4, width r5, height r6)
+REX_HOOK_RAW(sub_82646808) {  // viewport (x r3, y r4, width r5, height r6)
   Resize(ctx.lr, 0x8219DDC0, ctx.r5, ctx.r6);
   __imp__sub_82646808(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_8263E0A8);
-REX_EXTERN(sub_8263E0A8) {  // scissor rectangle (x r3, y r4, width r5, height r6)
+REX_HOOK_RAW(sub_8263E0A8) {  // scissor rectangle (x r3, y r4, width r5, height r6)
   Resize(ctx.lr, 0x8219DDD8, ctx.r5, ctx.r6);
   __imp__sub_8263E0A8(ctx, base);
 }
 
 REX_EXTERN(__imp__sub_825D8490);
-REX_EXTERN(sub_825D8490) {  // resolve (flags r4, source rectangle pointer r5: +8 right, +12 bottom)
+REX_HOOK_RAW(sub_825D8490) {  // resolve (flags r4, source rectangle pointer r5: +8 right, +12 bottom)
   if (ctx.lr == 0x82182AB4 && ctx.r5.u32 != 0 && REX_LOAD_U32(ctx.r5.u32 + 8) == kOriginal &&
       REX_LOAD_U32(ctx.r5.u32 + 12) == kOriginal) {
     const uint32_t s = ShadowSize();

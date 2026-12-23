@@ -13,22 +13,19 @@
 //    30. Set after the per-frame render entry sub_8262FFE0.
 // Settings: fps_unlock (default true; false = the original 30 fps), havok_step_fix (default true).
 
-#include "generated/default/saintsrow_init.h"
-
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include "sdk.h"
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
 
-REXCVAR_DEFINE_BOOL(fps_unlock, true, "Saints Row", "Lift the game's 30 fps cap (runs at the display's rate)");
-REXCVAR_DEFINE_INT32(fps_limit, 60, "Saints Row",
-                     "Frame rate cap with even frame pacing (0 = no cap; the game otherwise swings 50-130 fps)")
-    .range(0, 360);
-REXCVAR_DEFINE_BOOL(havok_step_fix, true, "Saints Row",
-                    "Physics step follows the frame rate (keeps cutscene props and doors smooth above 30 fps)");
+SR_SETTING(bool, fps_unlock, true,
+           "Lift the game's 30 fps cap (runs at the display's rate)");
+SR_SETTING(int32_t, fps_limit, 60,
+           "Frame rate cap with even frame pacing (0 = no cap; the game otherwise swings 50-130 fps)", rex::Range{0, 360});
+SR_SETTING(bool, havok_step_fix, true,
+           "Physics step follows the frame rate (keeps cutscene props and doors smooth above 30 fps)");
 
 // Win32 high-resolution waitable timer (declared by hand: windows.h clashes with the SDK headers).
 extern "C" {
@@ -60,7 +57,7 @@ void StoreF(uint8_t* base, uint32_t a, float f) {
 }
 
 void Unlock(uint8_t* base, uint32_t limit_addr) {
-  if (!REXCVAR_GET(fps_unlock)) return;
+  if (!SR_GET(fps_unlock)) return;
   StoreF(base, kFrameTimeMin, 0.0f);
   StoreF(base, kFrameTimeMax, LoadF(base, limit_addr));
 }
@@ -94,7 +91,7 @@ void FrameStats(double dt) {
 // stutter. Frames are released on a fixed 1/fps_limit grid: a high-resolution waitable timer sleeps until ~1 ms
 // before the deadline, a short spin does the rest. A frame that is late resets the grid (no catch-up bursts).
 void PaceFrame() {
-  const int32_t limit = REXCVAR_GET(fps_limit);
+  const int32_t limit = SR_GET(fps_limit);
   if (limit <= 0) return;
   using clock = std::chrono::steady_clock;
   static clock::time_point next = clock::now();
@@ -127,10 +124,10 @@ void HavokStep(uint8_t* base) {
     if (!(cur > 0.001f && cur < 0.1f)) return;  // the game hasn't set it up yet
     original = cur;
     REXLOG_INFO("[saintsrow] Havok step: game value {:.5f} s, follows the frame rate: {}", original,
-                bool(REXCVAR_GET(havok_step_fix)));
+                bool(SR_GET(havok_step_fix)));
   }
   float step = original;
-  if (REXCVAR_GET(havok_step_fix) && REXCVAR_GET(fps_unlock)) {
+  if (SR_GET(havok_step_fix) && SR_GET(fps_unlock)) {
     if (dt > 1.0 / 400.0 && dt <= 1.0 / 60.0 + 0.0005) {
       step = float(dt);  // 60 fps and above: one step per frame
     } else if (dt > 1.0 / 60.0 && dt <= 1.0 / 30.0 + 0.001) {
@@ -145,19 +142,19 @@ void HavokStep(uint8_t* base) {
 float CurrentFps() { return g_fps.load(std::memory_order_relaxed); }  // FPS counter (saintsrow_app.h)
 
 REX_EXTERN(__imp__sub_82201668);
-REX_EXTERN(sub_82201668) {  // per-frame update: stores the frame time pair
+REX_HOOK_RAW(sub_82201668) {  // per-frame update: stores the frame time pair
   __imp__sub_82201668(ctx, base);
   Unlock(base, 0x8208A064);
 }
 
 REX_EXTERN(__imp__sub_82370A68);
-REX_EXTERN(sub_82370A68) {  // after loading: stores the frame time pair
+REX_HOOK_RAW(sub_82370A68) {  // after loading: stores the frame time pair
   __imp__sub_82370A68(ctx, base);
   Unlock(base, 0x8202073C);
 }
 
 REX_EXTERN(__imp__sub_8262FFE0);
-REX_EXTERN(sub_8262FFE0) {  // per-frame render entry
+REX_HOOK_RAW(sub_8262FFE0) {  // per-frame render entry
   __imp__sub_8262FFE0(ctx, base);
   PaceFrame();
   HavokStep(base);

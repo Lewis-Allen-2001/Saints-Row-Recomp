@@ -42,3 +42,26 @@
   values, in a separate folder (not touching this repo).
 - Goal: does it boot to the menus / intro with the stock SDK?
 - Cost: one long build on the user's PC (the SDK, then codegen and compiling the game).
+
+# v0.15.0 (2026-12-23) - what to know when working on our code
+
+- **Settings** have an owner and a name: `saintsrow.shadows`, `gpu.xenos.present_letterbox`, `ui.fullscreen`. In
+  saintsrow.toml they're grouped under `[saintsrow]`, `[gpu.xenos]`, `[ui]`; on the command line they're
+  `--saintsrow.shadows=low`. Later layers win: SDK default, title (`sr::Default`), saintsrow.toml, environment (we load
+  saintsrow_options.txt into this one), command line, while running (`sr::Set`). Ours are declared with `SR_SETTING`
+  and read with `SR_GET` (rex/src/sdk.h).
+- **Hooks**: `REX_HOOK_RAW(sub_X)` in a file of the exe itself; `__imp__sub_X` is the original. Codegen reads them from
+  `hook_sources` in the manifest.
+- **Calling a game function** from our code: `sr::CallFrame` (runs on the current game thread's own registers and
+  stack, puts them back afterwards).
+- **Memory**: on Windows the 0xE0000000 view has its 0x1000 offset built into the mapping, so never add a guest address
+  to the base by hand - use `sr::Host` or `REX_LOAD_* / REX_STORE_*`. A write to a texture from any thread tells the
+  GPU by itself.
+- **Code generation** is part of the build (it runs when default.xex, the manifest or the SDK changed). After an SDK
+  change, compare the `DECLARE_REX_FUNC` lists of the old and new generated headers: functions only reached through
+  object tables can go missing without an error.
+- **Open overlays cost frames**: while one is open (F3, F4, the FPS counter), every frame waits for the window's
+  thread. That's why the FPS counter is only created while it's switched on.
+- **Our SDK build** leaves the Tracy profiler hooks and the unit tests out. The SDK's own setting stops at any compiler
+  warning (-Werror); patch 0015 takes that out, because the PC may have a newer Clang than the SDK's authors use.
+- **Disc images**: `title.game_root` can be a folder, an .iso, or an STFS / Games on Demand package.

@@ -1,0 +1,16 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7cb5de8f..1a68207a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -306,8 +306,10 @@ if (REXGLUE_ENABLE_TSAN)
+ endif ()
+ 
+ # Enable warnings after thirdparty
++# Saints Row port (sdk-patches/0015): without -Werror. The SDK is made with Clang 22, and a warning that only a newer
++# one gives shouldn't stop the build.
+ add_compile_options(
+-  -Wall -Wextra -Wshadow -Wshadow-field -Wshadow-field-in-constructor-modified -Werror
++  -Wall -Wextra -Wshadow -Wshadow-field -Wshadow-field-in-constructor-modified
+ )
+ 
+ add_subdirectory(src/base)

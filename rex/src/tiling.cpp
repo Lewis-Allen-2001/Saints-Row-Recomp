@@ -5,20 +5,18 @@
 // 2x / 4x MSAA split into strips ("predicated tiling"). Before sub_82183008 lays them out, every config becomes 1x
 // with one full-screen tile. Theory for this port: the black squares on character edges are MSAA edge samples
 // coming out wrong, and they go away without MSAA.
-#include "generated/default/saintsrow_init.h"
-
-#include <rex/cvar.h>
+#include "sdk.h"
 
 #include <cstdint>
 
 int AspectFrameWidth();  // aspect_ratio.cpp: the frame's width with true widescreen (0 = the game's 1280)
 
-REXCVAR_DEFINE_BOOL(single_pass_rendering, true, "Saints Row",
-                    "Draw each frame in one pass without MSAA strips (predicated tiling off)");
+SR_SETTING(bool, single_pass_rendering, true,
+           "Draw each frame in one pass without MSAA strips (predicated tiling off)");
 
 REX_EXTERN(__imp__sub_82183008);  // the original (recompiled) function
-REX_EXTERN(sub_82183008) {
-  if (!REXCVAR_GET(single_pass_rendering)) {
+REX_HOOK_RAW(sub_82183008) {
+  if (!SR_GET(single_pass_rendering)) {
     __imp__sub_82183008(ctx, base);
     return;
   }

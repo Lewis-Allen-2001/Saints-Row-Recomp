@@ -22,12 +22,10 @@ Ideas and game addresses from Saints Reborn are used in this project (see docs/S
   Reborn's options_menu.cpp by Whompay (Apache 2.0); our implementation.
 - rex/src/startup_settings.cpp: aim assist flags 0x827ACBD5 / 0x827ACBD6, and the set of OPTIONS > DISPLAY rows
   (mouse sensitivity steps, display mode, V-Sync, FPS counter), follow Saints Reborn by Whompay (Apache 2.0).
-- rex/src/aspect_ratio.cpp and SDK patch 0006: the aspect ratio facts (frame struct of sub_8263D8D8, field of view
+- rex/src/aspect_ratio.cpp: the aspect ratio facts (frame struct of sub_8263D8D8, field of view
   sub_8210A860 / camera +188 / byte 0x8370D991 and the game's angle constants, widescreen flag 0x8370D672, the
-  choice list), widening the frame and its 1280-wide render configs (including the 1x single-tile ones) and the
-  present_aspect_x / _y idea are from Saints Reborn by Whompay (Apache 2.0); our implementation.
-- rex_setup.ps1 (Set-PerThreadGuestLocks): per-thread guest interrupt locks instead of one process-wide mutex, with
-  the REX_GUEST_GLOBAL_LOCK=1 fallback, follow Saints Reborn's SDK change by Whompay (Apache 2.0); our implementation.
+  choice list) and widening the frame and its 1280-wide render configs (including the 1x single-tile ones) are from
+  Saints Reborn by Whompay (Apache 2.0); our implementation.
 - rex/src/wait_spin.cpp: spin-then-block at the frame kick (0x821894DC), job join (0x82637174) and worker idle
   (0x82636958) waits, and the measured gains behind the defaults, from Saints Reborn by Whompay (Apache 2.0); our
   implementation (in our build the wait wrapper is sub_827174E8).
@@ -46,24 +44,17 @@ Ideas and game addresses from Saints Reborn are used in this project (see docs/S
   the key assignment per context, and finding / patching the textures in guest memory. Our implementation; the
   pictures are drawn by our own code (built-in pixel font), no art is copied. stb_image (public domain / MIT, from the
   SDK's thirdparty folder) decompresses the packfiles.
-- rex/sdk-patches/0010-timer-thread-sleeps.patch: letting the SDK's timer thread sleep on a high-resolution waitable
-  timer instead of spinning, from Saints Reborn by Whompay (Apache 2.0); our implementation.
 - rex/sdk-patches/0011-unknown-calls-return-zero.patch: returning 0 from a call to an unknown guest function instead
   of stopping the game, from Saints Reborn by Whompay (Apache 2.0); our implementation.
 - rex/src/null_page.cpp: letting guest addresses 0x00000000-0x00FFFFFF read as zeros instead of crashing, from
   Saints Reborn by Whompay (Apache 2.0); our implementation (through the SDK's heap).
-- rex/src/gpu_select_win.cpp: on laptops with two graphics chips, exporting NvOptimusEnablement /
-  AmdPowerXpressRequestHighPerformance from the exe and choosing the adapter with the most dedicated video memory,
-  from Saints Reborn by Whompay (Apache 2.0); our implementation.
+- rex/src/gpu_select_win.cpp: on laptops with two graphics chips, choosing the adapter with the most dedicated video
+  memory, from Saints Reborn by Whompay (Apache 2.0); our implementation.
 - package.ps1 / package/play.ps1: warning when the game files are a different version from the one the build was
   made for (SHA-1 of default.xex), following Saints Reborn's version check (scripts/setup.ps1) by Whompay
   (Apache 2.0); our implementation.
 
 ## ReXGlue SDK
 https://github.com/rexglue/rexglue-sdk - BSD 3-Clause License (portions derived from Xenia). The files in
-rex/sdk-patches change the SDK's own source and fall under its license.
-- rex/sdk-patches/0009-no-wait-for-pipeline-compiles.patch is a backport of the ReXGlue v0.13 change "end a D3D12
-  submission without waiting for async pipeline creation" (commit 55b0e8cc), with its thread-safe shader analysis.
-- rex/sdk-patches/0013-blend-constant-alpha.patch is a backport of the ReXGlue v0.14 change "blend with the constant
-  alpha on D3D12 host render targets" (commit 551f550d, co-authored by Dwreck), the path for hosts without an alpha
-  blend factor.
+rex/sdk-patches change the SDK's own source and fall under its license. The licenses of the libraries it contains
+(SDL3, FFmpeg, Dear ImGui and others) are in the licenses folder of a test build.

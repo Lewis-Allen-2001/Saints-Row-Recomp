@@ -3,7 +3,7 @@
 **Saints Row (2006, Xbox 360) running natively on Windows - no emulator.**
 
 The game's Xbox 360 code is statically recompiled to x64 with the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk)
-(v0.10.0), then patched with our own game fixes, a keyboard and mouse layer, PC graphics options and SDK patches.
+(v0.15.0), then patched with our own game fixes, a keyboard and mouse layer, PC graphics options and SDK patches.
 
 > **Status: work in progress.** Test builds are going out to a small group of testers. Expect bugs, and please report
 > them. **This repository holds no game data: you need your own copy of the Xbox 360 game.**
@@ -57,12 +57,20 @@ generated locally on your machine and never committed (nor are game files, `rex/
 
 ## Building and testing (developer)
 
-Needs Visual Studio 2022 (C++ workload, clang), CMake, Ninja and git. Run from an x64 Native Tools prompt.
+Needs Windows 10 or 11 (64-bit) with:
+
+- Visual Studio 2022 or its Build Tools, with "Desktop development with C++" (this brings CMake and Ninja), and git
+- Clang 22 or newer, which the SDK needs since v0.15: `winget install --id LLVM.LLVM --exact --version 22.1.8`
+- your own copy of the game, extracted
+
+Then, in a PowerShell window in this folder:
 
 - `.\rex_test.ps1` pulls, builds the SDK (with `rex\sdk-patches`, first time / when they change) and the game, runs
   it and writes `rex_test_summary.txt`. Options: `-Seconds 300`, `-GameArgs '--name=value'`.
-- `.\rex_setup.ps1` does the build and run on its own (`-Game <folder>`, `-Sdk <folder>`, `-NoRun`).
-- `--profile_log=true` turns on the built-in sampling profiler (busy threads and functions in the log every 10 s).
+- `.\rex_setup.ps1` does the build and run on its own (`-Game <folder>`, `-Sdk <folder>`, `-Clang <folder>`,
+  `-NoRun`).
+- `--saintsrow.profile_log=true` turns on the built-in sampling profiler (busy threads and functions in the log every
+  10 s).
 
 ## Test build for friends
 
@@ -74,7 +82,8 @@ Tester instructions: `package/README.txt`.
 ## Layout
 
 - `rex/src/` - our code: game fixes, frame rate, aspect ratio, resolution, options menu rows, keyboard / mouse
-  layout and button prompts, native memcpy / memset, profiler.
+  layout and button prompts, native memcpy / memset, profiler. `sdk.h` holds most of what depends on
+  the SDK's version (settings, calling game functions, memory), which keeps the next SDK update smaller.
 - `rex/sdk-patches/` - our changes to the SDK, applied in order by `rex_setup.ps1`.
 - `rex/saintsrow_manifest.toml`, `rex/saintsrow.default.toml` - codegen manifest and default settings.
 - `tools/kbm_glyphs/` - draws the keyboard / mouse button pictures over the game's button textures.

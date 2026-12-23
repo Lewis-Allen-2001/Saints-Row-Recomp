@@ -8,20 +8,20 @@
 // context (menus, on foot, vehicle, character creator), plus the texture's first 4 KB to find it by.
 // A background thread finds the loaded textures in guest physical memory (only while keyboard pictures are wanted:
 // a few scans after the device or context changes, then every 10 s for textures loaded later) and writes the wanted
-// version; the GPU's texture cache is told the memory changed and uploads the new picture.
+// version. The SDK watches the memory of loaded textures for writes, from any thread, and uploads the new picture.
+// When the game closes, SDK v0.15 frees that memory while this thread still runs: SaintsrowApp::OnTitleUnload takes
+// the thread out of it first (KbmGlyphsLeaveMemory).
 
-#include <rex/filesystem.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
-#include <rex/thread/mutex.h>
+#include "sdk.h"
+
+#include <rex/platform/file.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iterator>
 #include <mutex>
 #include <thread>
@@ -73,6 +73,8 @@ std::vector<Found> g_found;  // worker thread only
 
 std::atomic<uint8_t*> g_base{nullptr};
 std::atomic<int> g_want{0};  // 0 = controller pictures, 1 + context = keyboard pictures
+std::mutex g_in_memory;      // held while the worker looks at or writes guest memory
+std::atomic<bool> g_leave{false};  // the memory goes away: end a scan early
 std::once_flag g_start;
 
 uint64_t Key(const uint8_t* p) {  // 16 samples over the first 4 KB
@@ -97,8 +99,9 @@ uint64_t KeySmall(const uint8_t* p) {
 }
 
 bool Load() {
-  const auto path = rex::filesystem::GetExecutableFolder() / "kbm_glyphs.bin";
-  FILE* f = std::fopen(path.string().c_str(), "rb");
+  const auto path = rex::platform::GetExecutableFolder() / "kbm_glyphs.bin";
+  std::ifstream f(path, std::ios::binary);
+  const auto read = [&f](void* to, size_t bytes) { return bool(f.read(static_cast<char*>(to), std::streamsize(bytes))); };
   if (!f) {
     REXLOG_INFO("[saintsrow] button prompts: {} not found (rex_setup.ps1 makes it); controller buttons only",
                 path.string());
@@ -106,23 +109,21 @@ bool Load() {
   }
   char magic[4];
   uint32_t version = 0, count = 0, versions = 0;
-  bool ok = std::fread(magic, 1, 4, f) == 4 && !std::memcmp(magic, "SRKB", 4) && std::fread(&version, 4, 1, f) == 1 &&
-            version == 1 && std::fread(&count, 4, 1, f) == 1 && std::fread(&versions, 4, 1, f) == 1 && count < 256 &&
-            versions >= 2 && versions <= 8;
+  bool ok = read(magic, 4) && !std::memcmp(magic, "SRKB", 4) && read(&version, 4) && version == 1 && read(&count, 4) &&
+            read(&versions, 4) && count < 256 && versions >= 2 && versions <= 8;
   for (uint32_t i = 0; ok && i < count; ++i) {
     Texture t;
     uint32_t blocks = 0, flags = 0;
     std::vector<uint8_t> page(4096);
-    ok = std::fread(t.label, 1, 48, f) == 48 && std::fread(&t.size, 4, 1, f) == 1 &&
-         std::fread(&blocks, 4, 1, f) == 1 && blocks < 100000 && std::fread(&flags, 4, 1, f) == 1 &&
-         std::fread(page.data(), 1, 4096, f) == 4096;
+    ok = read(t.label, 48) && read(&t.size, 4) && read(&blocks, 4) && blocks < 100000 && read(&flags, 4) &&
+         read(page.data(), 4096);
     if (!ok) break;
     t.small = flags & 1;
     t.offsets.resize(blocks);
-    ok = std::fread(t.offsets.data(), 4, blocks, f) == blocks;
+    ok = read(t.offsets.data(), size_t(blocks) * 4);
     for (uint32_t v = 0; ok && v < versions; ++v) {
       std::vector<uint8_t> d(size_t(blocks) * 16);
-      ok = std::fread(d.data(), 1, d.size(), f) == d.size();
+      ok = read(d.data(), d.size());
       t.data.push_back(std::move(d));
     }
     for (uint32_t o : t.offsets) ok = ok && o + 16 <= t.size;
@@ -143,7 +144,6 @@ bool Load() {
     }
     g_textures.push_back(std::move(t));
   }
-  std::fclose(f);
   if (!ok) {
     g_textures.clear();
     g_keys.clear();
@@ -156,7 +156,7 @@ bool Load() {
   return true;
 }
 
-uint8_t* Host(uint8_t* base, uint32_t a) { return base + a + (a >= 0xE0000000 ? 0x1000 : 0); }
+using sr::Host;
 uint32_t Physical(uint32_t a) { return a >= 0xE0000000 ? a - 0xE0000000 + 0x1000 : a & 0x1FFFFFFF; }
 
 // Which version all of a texture's button blocks show now (the wanted one first, versions can be equal), or -1.
@@ -193,6 +193,7 @@ void Scan(uint8_t* base) {
                             (p == 0x02 || p == 0x04 || p == 0x20 || p == 0x40 || p == 0x08);
       if (readable)
         for (uint8_t* page = region; page + 0x1000 <= rend; page += 0x1000) {
+          if (g_leave.load(std::memory_order_relaxed)) return;
           if (g_first.count(First(page)))
           for (auto [it, e] = g_keys.equal_range(Key(page)); it != e; ++it) {
             const Texture& t = g_textures[it->second];
@@ -220,6 +221,7 @@ void Worker() {
                                        "keyboard (creator)"};
   for (;;) {
     std::this_thread::sleep_for(milliseconds(100));
+    const std::lock_guard in_memory(g_in_memory);
     uint8_t* base = g_base.load();
     if (!base) continue;
     const int want = g_want.load();
@@ -254,13 +256,6 @@ void Worker() {
       }
       if (have != want && size_t(want) < t.data.size()) {
         for (size_t b = 0; b < t.offsets.size(); ++b) std::memcpy(p + t.offsets[b], t.data[want].data() + b * 16, 16);
-        // Tell the GPU side the memory changed (its watch may be on any of the three views).
-        if (auto* memory = rex::system::kernel_memory()) {
-          const uint32_t phys = Physical(g_found[i].address);
-          for (uint32_t a : {0xA0000000u + phys, 0xC0000000u + phys, 0xE0000000u + phys - 0x1000u})
-            memory->TriggerPhysicalMemoryCallbacks(rex::thread::global_critical_region::AcquireDirect(), a, t.size,
-                                                   true, false);
-        }
         REXLOG_INFO("[saintsrow] button prompts: {} -> {}", t.label, kNames[std::min(want, 4)]);
       }
       ++i;
@@ -281,4 +276,14 @@ void KbmGlyphsNoteInput(uint8_t* base, bool controller_used, bool kbm_used, int 
   if (controller_used && !kbm_used) device = 0;
   if (kbm_used && !controller_used) device = 1;
   g_want.store(device ? 1 + context : 0, std::memory_order_relaxed);
+}
+
+// SaintsrowApp::OnTitleUnload (the game's threads have stopped, its memory is freed next): returns when the worker is
+// out of guest memory. It stays out until a game reads the controller again.
+void KbmGlyphsLeaveMemory() {
+  g_leave.store(true, std::memory_order_relaxed);
+  const std::lock_guard in_memory(g_in_memory);
+  g_base.store(nullptr);
+  g_found.clear();
+  g_leave.store(false, std::memory_order_relaxed);
 }

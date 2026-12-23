@@ -1,45 +1,43 @@
-diff --git a/src/system/function_dispatcher.cpp b/src/system/function_dispatcher.cpp
---- a/src/system/function_dispatcher.cpp
-+++ b/src/system/function_dispatcher.cpp
-@@ -13,7 +13,11 @@
-  *              role as a function dispatch table rather than a CPU emulator.
-  */
- 
+diff --git a/src/ppc/kernel_hook.cpp b/src/ppc/kernel_hook.cpp
+index fc3d3e6d..0f9956c8 100644
+--- a/src/ppc/kernel_hook.cpp
++++ b/src/ppc/kernel_hook.cpp
+@@ -1,7 +1,10 @@
+ #include <atomic>
 +#include <mutex>
 +#include <unordered_set>
-+
+ 
  #include <rex/assert.h>
-+#include <rex/cvar.h>
- #include <rex/dbg.h>
- #include <rex/logging.h>
- #include <rex/perf/counter.h>
-@@ -34,9 +38,27 @@
+ #include <rex/logging/log_category.h>
++#include <rex/platform/process.h>
+ #include <rex/ppc/context.h>
+ #include <rex/ppc/hook.h>
+ #include <rex/ppc/kernel_hook.h>
+@@ -19,9 +22,25 @@ const KernelHooks* GetHooks() {
+   return g_hooks.load(std::memory_order_acquire);
+ }
  
- }  // namespace
- 
-+// Saints Row port: a call through a pointer that isn't a known function used to end the program. Like Saints Reborn
-+// (by Whompay), it now returns 0 to the caller and logs the address once, so a rare bad pointer deep in the game
-+// doesn't crash it. invalid_call_fatal = true restores the old behaviour (for debugging).
-+REXCVAR_DEFINE_BOOL(invalid_call_fatal, false, "Runtime",
-+                    "End the program on a call to an unknown guest function (false = return 0 and log it)");
-+
- static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* /*base*/) {
--  REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
--            ctx.last_indirect_target);
-+  if (REXCVAR_GET(invalid_call_fatal)) {
-+    REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
-+              ctx.last_indirect_target);
++// Saints Row port (sdk-patches/0011): a call through a pointer that isn't a known function used to end the program.
++// Like in Saints Reborn (by Whompay), it returns 0 to the caller and the address is logged once, so a rare bad
++// pointer deep in the game doesn't crash it. The environment variable REX_INVALID_CALL_FATAL=1 ends the program again.
+ void InvalidFunctionTrap(PPCContext& ctx, u8* /*base*/) {
+-  REXCPU_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
+-               ctx.last_indirect_target);
++  static const bool fatal = rex::platform::GetEnvironmentValue("REX_INVALID_CALL_FATAL") == "1";
++  if (fatal) {
++    REXCPU_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
++                 ctx.last_indirect_target);
 +  }
 +  static std::mutex logged_mutex;
-+  static std::unordered_set<uint32_t> logged;
++  static std::unordered_set<u32> logged;
 +  {
-+    std::lock_guard<std::mutex> lock(logged_mutex);
++    const std::scoped_lock lock(logged_mutex);
 +    if (logged.size() < 256 && logged.insert(ctx.last_indirect_target).second) {
-+      REXLOG_WARN("Call to unknown guest function 0x{:08X} (from 0x{:08X}) - returned 0", ctx.last_indirect_target,
-+                  uint32_t(ctx.lr));
++      REXLOG_WARN("Call to unknown guest function 0x{:08X} (from 0x{:08X}) - returned 0",
++                  ctx.last_indirect_target, static_cast<u32>(ctx.lr));
 +    }
 +  }
 +  ctx.r3.u64 = 0;
  }
  
- PPCFunc* ResolveIndirectFunction(uint32_t guest_address) {
+ }  // namespace

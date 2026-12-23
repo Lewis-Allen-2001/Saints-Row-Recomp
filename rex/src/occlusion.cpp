@@ -11,25 +11,22 @@
 // Found by Saints Reborn by Whompay (Apache 2.0, see THIRD_PARTY_NOTICES.md); our implementation.
 // real_occlusion = false restores the game's original GetData.
 
-#include "generated/default/saintsrow_init.h"
-
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include "sdk.h"
 
 #include <cstdint>
 
-REXCVAR_DEFINE_BOOL(real_occlusion, true, "Saints Row",
-                    "Lights and flares behind buildings stay hidden (use the real occlusion query results)");
+SR_SETTING(bool, real_occlusion, true,
+           "Lights and flares behind buildings stay hidden (use the real occlusion query results)");
 
 namespace {
 uint32_t g_calls = 0, g_shortcut = 0, g_not_ready = 0, g_hidden = 0;
 }  // namespace
 
 REX_EXTERN(__imp__sub_825D4748);
-REX_EXTERN(sub_825D4748) {  // IDirect3DQuery::GetData(query r3, out r4, ...)
+REX_HOOK_RAW(sub_825D4748) {  // IDirect3DQuery::GetData(query r3, out r4, ...)
   const uint32_t query = ctx.r3.u32;
   const uint32_t out = ctx.r4.u32;
-  if (!REXCVAR_GET(real_occlusion) || !query || REX_LOAD_U32(query + 4) != 9) {
+  if (!SR_GET(real_occlusion) || !query || REX_LOAD_U32(query + 4) != 9) {
     __imp__sub_825D4748(ctx, base);
     return;
   }

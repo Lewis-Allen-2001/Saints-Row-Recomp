@@ -1,13 +1,14 @@
-# Saints Row (Xbox 360) - our ReXGlue project. Created by `rexglue init` (ReXGlue v0.10.0), then edited by hand.
+# Saints Row (Xbox 360) - our ReXGlue project. Created by `rexglue init`, then edited by hand.
 
 [project]
 name = "saintsrow"
-sdk_version = "0.10.0"
+sdk_version = "0.15.0"
 game_root = "assets"
+hook_sources = ["src"]
 
 [entrypoint]
 file_path = "assets/default.xex"
-out_directory_path = "generated/default"
+out_directory_path = "out/generated-v15"
 includes = []
 
 # Functions codegen can't find by itself.
@@ -37,3 +38,11 @@ includes = []
 0x8221EC48 = {}
 0x8221EC50 = {}
 0x8221ECF8 = {}
+# Five 8-byte thunks (this - 16, then a jump) in object tables: SDK v0.10 found them itself, v0.15 doesn't. When the
+# SDK changes, compare the DECLARE_REX_FUNC lists of the old and new generated headers to catch losses like this.
+0x82608C98 = {}
+0x82608CA0 = {}
+0x82608CA8 = {}
+0x82608CB0 = {}
+0x82608CB8 = {}
+0x82608D68 = {}  # where 0x82608CB8 jumps: its own function, or the ones in between get swallowed

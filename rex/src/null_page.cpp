@@ -4,7 +4,7 @@
 // with (the wider frame in aspect_ratio.cpp, for one), and a read through a null pointer then ends the game - R39
 // crashed reading guest 0xA8. Saints Reborn by Whompay (Apache 2.0, see THIRD_PARTY_NOTICES.md) commits this range
 // as zero-filled memory; our implementation uses the SDK's own heap:
-//  - the first 64 KB: the SDK reserves and commits it in Memory::Initialize with no access (protect_zero); that
+//  - the first 64 KB: the SDK commits it with no access when it sets up guest memory (runtime.protect_zero); that
 //    setting is turned off, so it is readable / writable zeros;
 //  - 0x00010000-0x00FFFFFF: allocated (reserve + commit, read / write) in the 4 KB-page heap before the game starts,
 //    64 KB at a time. Only the game's own 4 KB-page allocations come from the bottom of that heap (the SDK's system
@@ -12,15 +12,16 @@
 // A near-null WRITE doesn't crash either; it leaves non-zero bytes that later near-null reads would see. So the range
 // is checked, 64 KB per frame, and the first non-zero byte found in each 64 KB is logged (evidence for the tests).
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/system/xmemory.h>
+#include "sdk.h"
+
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
 
 #include <cstdint>
 #include <cstring>
 
-REXCVAR_DEFINE_BOOL(null_page_zeros, true, "Saints Row",
-                    "Guest addresses 0x00000000-0x00FFFFFF read as zeros instead of crashing (after a restart)");
+SR_SETTING(bool, null_page_zeros, true,
+           "Guest addresses 0x00000000-0x00FFFFFF read as zeros instead of crashing (after a restart)");
 
 namespace {
 constexpr uint32_t kEnd = 0x01000000, kChunk = 0x10000, kChunks = kEnd / kChunk;
@@ -31,22 +32,24 @@ uint32_t g_next = 0;
 int g_reports = 0;
 }  // namespace
 
-// OnPreSetup: before the SDK sets up guest memory.
+// SaintsrowApp::OnInit: before the SDK sets up guest memory.
 void NullPageAtStartup() {
-  if (REXCVAR_GET(null_page_zeros)) rex::cvar::SetFlagByName("protect_zero", "false");
+  if (SR_GET(null_page_zeros)) sr::Default("runtime.protect_zero", "false");
 }
 
-// OnPreLaunchModule: guest memory exists, no game code has run yet.
-void NullPageCommit(rex::memory::Memory* memory) {
-  if (!REXCVAR_GET(null_page_zeros) || !memory) return;
-  g_readable[0] = rex::cvar::GetFlagByName("protect_zero") == "false";
-  rex::memory::BaseHeap* heap = memory->LookupHeap(kChunk);
+// SaintsrowApp::OnTitleLaunch: guest memory exists, no game code has run yet.
+void NullPageCommit(rex::kernel::TitleRuntime& title) {
+  if (!SR_GET(null_page_zeros)) return;
+  g_readable[0] = sr::Get("runtime.protect_zero") == "false";
+  // The runtime hands out its guest address space through the smaller ISystemHeap interface.
+  auto& memory = static_cast<rex::kernel::GuestAddressSpace&>(title.GetGuestHeap());
+  rex::kernel::BaseHeap* heap = memory.LookupHeap(kChunk);
   uint32_t committed = 0;
   for (uint32_t i = 1; i < kChunks; ++i) {
     g_readable[i] =
         heap && heap->AllocFixed(i * kChunk, kChunk, kChunk,
-                                 rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                                 rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite);
+                                 rex::kernel::kMemoryAllocationReserve | rex::kernel::kMemoryAllocationCommit,
+                                 rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite);
     committed += g_readable[i] ? 1 : 0;
   }
   g_active = true;

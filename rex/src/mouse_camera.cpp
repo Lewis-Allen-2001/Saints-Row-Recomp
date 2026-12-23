@@ -7,9 +7,7 @@
 // switched off (slow-pan multipliers at 0x827D9348 / 0x827D934C set to 1, fast-pan threshold at 0x827D9350 set out of
 // reach) and put back afterwards, so the turn is exactly what the mouse moved.
 // The cursor is captured (hidden, kept in the window) while the game window has focus; Alt+Tab releases it.
-#include "generated/default/saintsrow_init.h"
-
-#include <rex/cvar.h>
+#include "sdk.h"
 
 #include <atomic>
 #include <chrono>
@@ -34,9 +32,8 @@ __declspec(dllimport) int __stdcall ClipCursor(const SrRect*);
 __declspec(dllimport) int __stdcall ShowCursor(int);
 }
 
-REXCVAR_DEFINE_INT32(mouse_sensitivity, 100, "Saints Row",
-                     "Mouse camera speed in percent (100 = 0.001 rad per mouse count); OPTIONS > DISPLAY")
-    .range(10, 1000);
+SR_SETTING(int32_t, mouse_sensitivity, 100,
+           "Mouse camera speed in percent (100 = 0.001 rad per mouse count); OPTIONS > DISPLAY", rex::Range{10, 1000});
 
 namespace {
 constexpr uint32_t kCamera = 0x827D9778, kSlowPanH = 0x827D9348, kSlowPanV = 0x827D934C, kFastPanThreshold = 0x827D9350;
@@ -91,7 +88,7 @@ bool KbmRadialActive();  // kbm_layout.cpp: the Q weapon wheel is open (the mous
 bool KbmMouseTaken();    // kbm_layout.cpp: the mouse is used by the wheel / the pause map
 
 REX_EXTERN(__imp__sub_8210D518);  // the original (recompiled) function
-REX_EXTERN(sub_8210D518) {
+REX_HOOK_RAW(sub_8210D518) {
   g_camera_last_ms.store(NowMs());
   if (KbmRadialActive()) {
     // Weapon wheel open: the right stick carries the mouse pointer, so the camera doesn't turn with it.
@@ -107,8 +104,8 @@ REX_EXTERN(sub_8210D518) {
     StoreF(base, kSlowPanH, 1.0f);
     StoreF(base, kSlowPanV, 1.0f);
     StoreF(base, kFastPanThreshold, 10.0f);
-    StoreF(base, kCamera + 320, float(dx * 0.001 * (REXCVAR_GET(mouse_sensitivity) / 100.0) / dt));
-    StoreF(base, kCamera + 336, float(dy * 0.001 * (REXCVAR_GET(mouse_sensitivity) / 100.0) / dt));
+    StoreF(base, kCamera + 320, float(dx * 0.001 * (SR_GET(mouse_sensitivity) / 100.0) / dt));
+    StoreF(base, kCamera + 336, float(dy * 0.001 * (SR_GET(mouse_sensitivity) / 100.0) / dt));
   }
   __imp__sub_8210D518(ctx, base);
   StoreF(base, kSlowPanH, slowH);

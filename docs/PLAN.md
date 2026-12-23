@@ -788,3 +788,63 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
   during cutscenes (theory: some cutscene draws of the lenses use another blend state, or both constant colour and
   alpha, where 0013 doesn't apply). Parked. Reinforcements (#74) and shop doors (#70): when reached.
 
+
+## R72 - roadmap step 4: ReXGlue SDK v0.10.0 -> v0.15.0 (user: "check for an update on rexglue ... implement it")
+- Latest release: v0.15.0, 13 Dec 2026, commit 0a5135fa (718 commits after v0.10.0). The unreleased development
+  branch isn't used. Branch rexglue-0.15; main stays on v0.10 until the PC test. Nothing is shared between the two
+  builds: ..\rex-sdk-0.15, rex\out\build-v15, rex\out\generated-v15; the shader cache is Documents\saintsrow\cache15.
+  main's saintsrow_options.txt is copied over once.
+- Saves, the game's own settings and achievements stay in Documents\saintsrow and both builds use them: compared the
+  code of both SDKs - same folders (profile B13EBABEBABEBABE), same file formats. To be safe, rex_setup.ps1 makes one
+  copy before the first start: Documents\saintsrow\saves before SDK v0.15.
+- Compiler: v0.15 needs Clang 22+ on Windows (its own releases: LLVM 22.1.8); Visual Studio 2022 has 19.
+  rex_setup.ps1 looks in Program Files\LLVM, Visual Studio and PATH, and stops with the winget line if there is none.
+  The PC already had LLVM 23: the whole SDK and game build with 23.1.8 here too, without a single warning.
+- Our code: most of what depends on the SDK is in rex/src/sdk.h (settings, hooks, game calls, memory). Settings
+  now have sections (saintsrow.*, gpu.xenos.*, ui.*); the old flat names still work (settings.cpp, "is now" lines in
+  the log). Order, low to high: SDK default, ours, saintsrow.toml, saintsrow_options.txt, command line, in-game menu.
+- SDK patches, 13 -> 8. Kept: 0001 white unbound textures, 0002 7e3 clamp, 0003 float24 depth, 0008 occlusion
+  queries without waiting, 0011 unknown calls return 0, 0012 live FXAA. Gone: 0004 (log noise), 0005 (modifier keys),
+  0006 (now gpu.xenos.present_aspect), 0007 (bulk register writes), 0009 (no wait for shader compiles), 0010 (timer
+  thread), 0013 (constant alpha) - v0.15 has its own; and the per-thread guest lock edit (v0.15 has no lock at all).
+  New: 0014, below, and 0015 (a warning only a newer compiler gives doesn't stop the SDK's build).
+- Freeze found and fixed (0014): about 1 start in 20 here stopped on a black screen after the intro logos, where the
+  game closes its first audio engine (sub_8260C5F8) and opens the next. XAudioUnregisterRenderDriverClient returned
+  while the audio callback (sub_8260D180) still ran; the game's audio thread (sub_8260CAD8) then took the "quit"
+  signal for one more frame (its busy flag, engine + 300, was still set) and waited forever, and the main thread for
+  it. Now the SDK waits for the running callback (at most 1 s). Proof, with a 3 ms test delay in the callback: 12 of
+  23 starts froze without the fix, 0 of 16 with it. v0.10, v0.15 and the SDK's development branch (22 Dec) all have
+  the bug - worth reporting to ReXGlue. The PC's logs show no sign of it.
+- Codegen: v0.15 missed eight functions v0.10 had. Five are 8-byte thunks in object tables (0x82608C98-CB8), now in
+  the manifest with their target 0x82608D68; the other three are labels / data. Compared all ~21,570 functions both
+  versions have: the same instructions in all but two, and those two are only cut at another place (0x82608D68,
+  0x827037D4). The translation differs where v0.15 fixed it: the carry of srad / sraw with large shifts, NaN in packed
+  normals, the saturation flag, memory barriers around locks.
+- Tested here (Linux, software Vulkan, the real start-up files, stand-ins for the big city files): logos, menu,
+  every OPTIONS > DISPLAY row plus Mouse Sensitivity, saved choices at the next start, old toml files, keyboard, clean
+  exit. All patched SDK files and all of our sources checked with Clang 22.1.8 for Windows: no new warnings (the SDK
+  stopped at any warning until 0015); Clang 23.1.8 says the same for all 40 files only Windows compiles. NOT tested:
+  Direct3D 12 at run time, the city, speed.
+- Open: here the main menu logs "null page: guest 00000001 = FF - something wrote near address 0". Theory: the
+  stand-in city file (AI walkable areas, sub_820E87C8); the audio fix doesn't change it. Logs 119-121 on the PC never
+  had it - look for it in the first v0.15 log.
+- PC test: same spot downtown (fps against main), a drive (stutters), lights behind buildings, shadows, characters,
+  menus, an old save, closing. Good -> merge into main. Bad -> git switch main still runs; fix on the branch.
+- Next, only if the test shows it's needed: gpu.xenos.exact_write_invalidation (streaming stutters),
+  gpu.d3d12.use_fuzzy_alpha_epsilon (lens flicker), codegen's *_as_local / forward_stack_stores options (CPU time).
+
+## R73 - first v0.15 run on the PC (log 001, 23 Dec; user: "It feels way smoother than version 0.10.0")
+- Built in 6 minutes with Clang 23.1.6 (SDK 5, game 1), nothing of note in the build logs. Ran 170 s: menu, on foot,
+  a drive, then closed by the player. No error while playing. No near-null write: the one in R72 came from the
+  stand-in city file - closed.
+- Crash report on closing (ACCESS_VIOLATION in saintsrow.exe reading 0xBE9096F0, just after the title's shutdown): the
+  button picture thread (kbm_glyphs.cpp) checks its textures every 100 ms, and v0.15 frees guest memory while the
+  program is still up. Fix: SaintsrowApp::OnTitleUnload (game threads stopped, memory still there) takes the thread
+  out of guest memory first; the profiler's thread is stopped there too. Reproduced here with the PC's
+  kbm_glyphs.bin: 5 of 5 closes crashed before, 0 of 5 after.
+- Frame rate in the log (shadows high, 2x, no limit), v0.10 logs 118 / 122 against this one: main menu 114 -> 126 fps
+  (the same picture); driving 85 / 89 -> 80, frames over 20 ms 21 / 20 -> 56 a minute. Not a fair comparison: v0.15
+  started with an empty shader cache and the routes differ. What feels smoother is probably how evenly frames reach
+  the screen (v0.15 presents from its own thread) - a theory, the log doesn't measure it.
+- Next run: --saintsrow.profile_log=true, a drive of a few minutes, close it. Shows: closes without a crash report?
+  fair frame rates with a warm shader cache; what the GPU command thread and the main thread spend their time on.
