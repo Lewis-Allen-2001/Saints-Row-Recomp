@@ -70,7 +70,7 @@ Then, in a PowerShell window in this folder:
 - `.\rex_setup.ps1` does the build and run on its own (`-Game <folder>`, `-Sdk <folder>`, `-Clang <folder>`,
   `-NoRun`).
 - `--saintsrow.profile_log=true` turns on the built-in sampling profiler (busy threads and functions in the log every
-  10 s).
+  10 s) and a log line for every frame over 20 ms that says what took the time.
 - Branch `sdk-0.10` is the last version on SDK v0.10.0, kept as a backup. It has its own SDK and build folders, so
   going back with `git switch sdk-0.10` is quick.
 

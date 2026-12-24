@@ -24,7 +24,7 @@ void LoadGameOptions();                                                    // st
 float CurrentFps();                                                        // frame_rate.cpp
 void CaptureAspectAtStartup();                                             // aspect_ratio.cpp
 bool KbmRebornLayout();                                                    // kbm_layout.cpp
-int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out);  // gpu_select_win.cpp
+int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out, int* memory_mb_out);  // gpu_select_win.cpp
 void NullPageAtStartup();                                                  // null_page.cpp
 void NullPageCommit(rex::kernel::TitleRuntime& title);                     // null_page.cpp
 void KbmGlyphsLeaveMemory();                                               // kbm_glyphs.cpp
@@ -74,8 +74,8 @@ class SaintsrowApp : public rex::app::TitleApp {
     sr::Default("gpu.xenos.depth_float24_round", "true");
     // Laptops with two graphics chips: use the faster one (gpu_select_win.cpp).
     std::string name;
-    int count = 0;
-    const int index = SrPickHighPerformanceAdapter(&name, &count);
+    int count = 0, memory_mb = 0;
+    const int index = SrPickHighPerformanceAdapter(&name, &count, &memory_mb);
     if (index >= 0) {
       sr::Default("gpu.d3d12.adapter", std::to_string(index));
       REXLOG_INFO("[saintsrow] graphics: {} Direct3D 12 chips - default is the faster one, {} (adapter {})", count,
@@ -83,6 +83,15 @@ class SaintsrowApp : public rex::app::TitleApp {
     } else if (count > 1) {
       REXLOG_INFO("[saintsrow] graphics: {} Direct3D 12 chips - the first, {}, is already the faster one", count,
                   name);
+    }
+    // Short stutters (R74): with 8 GB of video memory or more, do less in the middle of a frame when the city streams
+    // in. Keep more textures (the SDK: 384 / 768 MB), and set the memory for the console's 512 MB aside at the start
+    // instead of piece by piece while playing.
+    if (memory_mb >= 7500) {
+      sr::Default("gpu.xenos.texture_cache_memory_limit_soft", "1024");
+      sr::Default("gpu.xenos.texture_cache_memory_limit_hard", "2048");
+      sr::Default("gpu.d3d12.tiled_shared_memory", "false");
+      REXLOG_INFO("[saintsrow] graphics: {} MB of video memory - larger texture cache", memory_mb);
     }
     // The game's video mode must stay 1280 x 720: Saints Row hard-codes its frame size, and another mode (the F4
     // overlay's resolution setting) gave a black screen (2026-12-02). Sharpness comes from resolution_scale instead,
@@ -130,8 +139,10 @@ class SaintsrowApp : public rex::app::TitleApp {
           "gpu.xenos.present_letterbox", "gpu.xenos.depth_float24_convert_in_pixel_shader",
           "gpu.xenos.depth_float24_round", "gpu.xenos.async_shader_compilation", "gpu.xenos.occlusion_query_enable",
           "gpu.xenos.exact_write_invalidation", "gpu.d3d12.null_textures_white", "gpu.d3d12.rtv_clamp_7e3",
-          "gpu.d3d12.use_fuzzy_alpha_epsilon", "ui.fullscreen", "ui.video_mode_width", "ui.video_mode_height",
-          "hid.mnk_mode", "hid.mnk_mouse", "runtime.protect_zero", "app.user_root", "app.cache_root"})
+          "gpu.d3d12.use_fuzzy_alpha_epsilon", "gpu.d3d12.texture_heaps", "gpu.d3d12.tiled_shared_memory",
+          "gpu.xenos.texture_cache_memory_limit_soft", "gpu.xenos.texture_cache_memory_limit_hard", "ui.fullscreen",
+          "ui.video_mode_width", "ui.video_mode_height", "hid.mnk_mode", "hid.mnk_mouse", "runtime.protect_zero",
+          "app.user_root", "app.cache_root"})
       line += std::string(" ") + name + "=" + sr::Get(name);
     REXLOG_INFO("{}", line);
     return {};

@@ -860,3 +860,37 @@ OPTIONS > DISPLAY row Off / Low / Medium / High; F7 cycles high -> medium -> low
 - Merged into main on 23 Dec (user: "yes merge into main and keep sdk 0.10.0 as a backup branch"). Backup: branch
   sdk-0.10 = main before the merge (cbedaec), with its own SDK, build and generated folders. Roll back with
   "git switch sdk-0.10", return with "git switch main".
+
+## R74 - short stutters: less work in the middle of a frame, and a log that names the cause (24 Dec)
+- Log 002 looked at again: of the 7 driving windows (10 s each) with a frame over 50 ms, only 3 have more time than
+  usual in the NVIDIA driver (22-24% of the GPU command thread instead of 12-16%), and the highest share (28%) belongs
+  to a window whose slowest frame took 29 ms. So "the driver makes textures" is a theory for some of the stutters, not
+  a finding. The 10 s profile can't show it: a 70 ms frame is 0.7% of a window.
+- Changes that take work out of a frame when the city streams in (the theory's part; none is proven on the PC yet):
+  - SDK patch 0016: textures come from a few 64 MB heaps. Before, every texture was an allocation of its own from
+    Windows, made and freed on the GPU command thread in mid-frame. Off: --gpu.d3d12.texture_heaps=false.
+  - 8 GB of video memory or more: texture cache 1024 / 2048 MB instead of 384 / 768, so fewer textures are thrown away
+    and made again (--gpu.xenos.texture_cache_memory_limit_soft / _hard), and the graphics card's copy of the
+    console's 512 MB is one block from the start instead of 4 MB pieces made when first used
+    (--gpu.d3d12.tiled_shared_memory=true for the pieces).
+- The log (all of it only with --saintsrow.profile_log=true):
+  - SDK patch 0017, gpu.xenos.log_slow_frames_ms (profile_log sets 20): one line per slow frame with what the GPU
+    command thread spent it on: waiting for the game, waiting for the GPU, making / dropping / loading textures, adding
+    / copying memory, shaders, pipelines, render targets, submitting, frame end, drawing; plus the totals every 10 s to
+    compare with. It counts for itself: the SDK's own counters are left out of Release builds.
+  - profiler: for the main thread and the GPU command thread the stack comes along, so time in the driver or in Windows
+    is listed with the SDK function and the game function that called ("nvwgf2umx.dll < CreateTexture"), and each slow
+    frame gets its own lines: what both threads and the busiest others did in it, and how long both really ran.
+- Not used for now: gpu.xenos.exact_write_invalidation (the next step of R73). Off: a write by the game throws out the
+  256 KB around it, textures in there are loaded again. On: only the 4 KB page, but memory the game writes all the time
+  then faults up to 64 times as often, and each fault stops a game thread. The new log has both numbers ("loading
+  textures", "write faults") to decide with.
+- rex_setup.ps1: also removes the files our patches added before it applies them again. 0016 and 0017 are the first
+  with new files; without this, the next change to any patch would have stopped with "already exists".
+- Tested here: 0016 with real Direct3D 12 (Wine, software renderer): 3991 textures made, 2876 of them in reused memory,
+  720 read back, none wrong; the bookkeeping with 1.2 million random allocations. 0017 in the game (Linux, Vulkan). The
+  profiler as a Windows program under Wine: the right callers and shares for a made-up driver, SDK and game, also
+  through 40 KB stack frames. All patches on a clean v0.15.0, twice in a row, with the script's own commands. Clang 23
+  for Windows: no new warnings. NOT tested: the NVIDIA card.
+- PC test: .\rex_test.ps1 -GameArgs '--saintsrow.profile_log=true', about 5 minutes of driving, Alt+F4. Then in the
+  log: frames over 20 ms a minute (34 in log 002), and the "slow frame" lines.

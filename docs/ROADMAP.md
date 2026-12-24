@@ -54,11 +54,13 @@ build, so "git switch sdk-0.10" rolls back. How it was done and tested: docs/PLA
 | Item | Status |
 | --- | --- |
 | Our code, settings, menu rows, keyboard / mouse and scripts moved to v0.15 | in: starts, menus and saved options work on a test machine without a graphics card |
-| SDK patches: 13 down to 8: six carried over (v0.15 has the rest, or doesn't need them) and two new | in |
+| SDK patches: 13 down to 8: six carried over (v0.15 has the rest, or doesn't need them) and two new | in (0016 and 0017 came later, for the stutters) |
 | Freeze on a black screen right after the intro logos, now and then (an SDK bug, v0.10 has it too) | fixed: SDK patch 0014 |
 | Direct3D 12 picture, the city, driving, saves | first PC run fine (23 Dec): "way smoother than version 0.10.0" |
 | Crash report when closing the game (our button picture thread read memory v0.15 had already freed) | done (closes with code 0) |
-| Frame rate and stutters against v0.10 | done: driving 95 fps (v0.10: 85 / 89); short stutters over 20 ms 34 a minute (v0.10: about 20) - next |
+| Frame rate and stutters against v0.10 | done: driving 95 fps (v0.10: 85 / 89); short stutters over 20 ms 34 a minute (v0.10: about 20) |
+| Short stutters: textures from large memory heaps (SDK patch 0016); with 8 GB of video memory or more a larger texture cache and the console memory in one block | testing (theory: less work in mid-frame when the city streams in) |
+| Short stutters: a log line for every slow frame that says what took the time (SDK patch 0017, profiler) | testing |
 | Merge into main | done (23 Dec); the version before it is kept as branch sdk-0.10 |
 
 What v0.15 should bring: about ten speed-ups for the GPU command thread (our bottleneck on v0.10, 86-90% busy), sound
@@ -67,10 +69,8 @@ Clang 22 or newer (see README.md).
 
 After that, measured first, one at a time:
 
-- Remaining big stutters (0.1-0.35 s, about one every 3 minutes of driving, test 17 Dec on v0.10): not shader
-  compiles; the game waits for the GPU command thread while a new area streams in (theory: texture creation / upload
-  in the graphics driver). If v0.15 still has them, first try `--gpu.xenos.exact_write_invalidation=true` (fewer
-  texture reloads).
+- Stutters that are left after the test above: fix what the slow-frame log names. One candidate if it is texture
+  reloads: `--gpu.xenos.exact_write_invalidation=true` (fewer reloads, but more write faults - docs/PLAN.md R74).
 - Frame rate, if the GPU command thread is still the bottleneck. Saints Reborn's answers to try: a replay thread,
   batched uploads, a render-target fast path, a texture lookup cache, skipping uploads whose content didn't change,
   skipping cross transfers.

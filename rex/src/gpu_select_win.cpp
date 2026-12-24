@@ -34,10 +34,11 @@ std::string Narrow(const wchar_t* w) {
 }  // namespace
 
 // Returns the DXGI adapter index (counted the way the SDK counts: every adapter DXGI lists) to use, or -1 to leave
-// the SDK's own choice. name_out: the chosen (or default) adapter's name; count_out: hardware adapters that support
-// Direct3D 12.
-int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out) {
+// the SDK's own choice. name_out, memory_mb_out: the chosen (or default) adapter's name and dedicated video memory;
+// count_out: hardware adapters that support Direct3D 12.
+int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out, int* memory_mb_out) {
   if (count_out) *count_out = 0;
+  if (memory_mb_out) *memory_mb_out = 0;
   HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
   HMODULE d3d12 = LoadLibraryW(L"d3d12.dll");
   if (!dxgi || !d3d12) return -1;
@@ -77,6 +78,7 @@ int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out) {
   factory->Release();
 
   if (count_out) *count_out = count;
+  if (memory_mb_out) *memory_mb_out = int(best_memory >> 20);
   if (best < 0 || best == first) {
     if (name_out) *name_out = first_name;
     return -1;
@@ -85,9 +87,10 @@ int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out) {
   return best;
 }
 #else
-int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out) {
+int SrPickHighPerformanceAdapter(std::string* name_out, int* count_out, int* memory_mb_out) {
   (void)name_out;
   if (count_out) *count_out = 0;
+  if (memory_mb_out) *memory_mb_out = 0;
   return -1;
 }
 #endif

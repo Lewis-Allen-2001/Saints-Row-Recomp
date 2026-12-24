@@ -151,6 +151,7 @@ if (-not (Test-Path $stamp)) {
     & git cat-file -e "$SdkCommit^{commit}"
     if ($LASTEXITCODE -ne 0) { Must "git" @("fetch", "--tags", "origin") }
     Must "git" @("-c", "advice.detachedHead=false", "checkout", "--force", $SdkCommit)
+    Must "git" @("clean", "-fdq", "--", "src", "include")  # the files our patches added last time
     & git submodule update --init --recursive --force --depth 1
     if ($LASTEXITCODE -ne 0) { Must "git" @("submodule", "update", "--init", "--recursive", "--force") }
     foreach ($pt in $patches) {

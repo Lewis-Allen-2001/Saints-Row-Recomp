@@ -1,0 +1,517 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index f37f346f..2ab372ec 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -335,6 +335,7 @@ void CommandProcessor::WorkerThreadMain() {
+     u32 write_ptr_index = write_ptr_index_.load();
+     if (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index) {
+       REX_PROFILE_SCOPE_TEXT("gpu", "rex::gpu::CommandProcessor::Stall");
++      const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kIdle);
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+       const u64 idle_start = rex::Clock::GetHostTickCount();
+ #endif
+@@ -1025,6 +1026,7 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader,
+   }
+ #endif
+   rex::platform::Profiler::EndFrame();
++  slow_frames_.EndFrame(GetXenosSettings().log_slow_frames_ms.Get());
+ 
+   u32 magic = reader->ReadAndSwap<memory::FourCCT>();
+   REX_ASSERT(magic == kSwapSignature);
+@@ -1034,7 +1036,10 @@ bool CommandProcessor::ExecutePacketType3_XE_SWAP(memory::RingBuffer* reader,
+   u32 frontbuffer_height = reader->ReadAndSwap<u32>();
+   reader->AdvanceRead((count - 4) * sizeof(u32));
+ 
+-  IssueSwap(frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
++  {
++    const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kSwap);
++    IssueSwap(frontbuffer_ptr, frontbuffer_width, frontbuffer_height);
++  }
+   if (graphics_system_) {
+     graphics_system_->NotifySwap();
+   }
+@@ -1430,6 +1435,7 @@ bool CommandProcessor::ExecutePacketType3Draw(memory::RingBuffer* reader,
+     if (!(viz_query.viz_query_ena && viz_query.kill_pix_post_hi_z)) {
+       bool major_mode_explicit =
+           xenos::IsMajorModeExplicit(vgt_draw_initiator.major_mode, vgt_draw_initiator.prim_type);
++      SlowFrames::CountDraw();
+       draw_succeeded = IssueDraw(vgt_draw_initiator.prim_type, vgt_draw_initiator.num_indices,
+                                  is_indexed ? &index_buffer_info : nullptr, major_mode_explicit);
+       if (!draw_succeeded) {
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index a255c1e2..f38dd9e6 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -38,6 +38,7 @@
+ #include <rex/utility.h>
+ #include <rex/platform/sync.h>
+ #include "gpu/xenos/host/presenter.h"
++#include "gpu/xenos/slow_frames.h"
+ #include "gpu/xenos/xenos_export.h"
+ 
+ namespace rex::gpu {
+@@ -439,6 +440,8 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   Shader* active_pixel_shader_ = nullptr;
+ 
+   SwapPostEffect swap_post_effect_desired_ = SwapPostEffect::kNone;
++
++  SlowFrames slow_frames_; /**< Saints Row port (sdk-patches/0017). */
+   SwapPostEffect swap_post_effect_actual_ = SwapPostEffect::kNone;
+ 
+   const Setting<bool>* driver_readback_memexport_ = nullptr;
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 5a5464e0..ad8623c5 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -38,6 +38,7 @@
+ #include "gpu/xenos/host/present_policy.h"
+ #include "gpu/xenos/host/d3d12/d3d12_objects.h"
+ #include "gpu/xenos/host/renderdoc_api.h"
++#include "gpu/xenos/slow_frames.h"
+ 
+ namespace rex::gpu::d3d12 {
+ 
+@@ -2926,6 +2927,7 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+     const u64 wait_start = rex::Clock::GetHostTickCount();
+ #endif
++    const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kGPUWait);
+     WaitForSingleObject(fence_completion_event_, INFINITE);
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+     REX_PERF_ADD("gpu_wait_us", HostMicrosecondsSince(wait_start));
+@@ -3218,6 +3220,8 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+ 
+     pipeline_cache_->EndSubmission();
+ 
++    const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kSubmit);
++
+     // Resources with queued barriers may be destroyed between frames, so submit barriers now.
+     SubmitBarriers();
+ 
+diff --git a/src/gpu/xenos/d3d12/pipeline_cache.cpp b/src/gpu/xenos/d3d12/pipeline_cache.cpp
+index 9a700174..f2d5a58b 100644
+--- a/src/gpu/xenos/d3d12/pipeline_cache.cpp
++++ b/src/gpu/xenos/d3d12/pipeline_cache.cpp
+@@ -54,6 +54,7 @@
+ #include <rex/platform/sync.h>
+ #include <rex/types.h>
+ #include "gpu/xenos/host/d3d12/d3d12_objects.h"
++#include "gpu/xenos/slow_frames.h"
+ 
+ namespace rex::gpu::d3d12 {
+ 
+@@ -1036,6 +1037,7 @@ bool PipelineCache::TranslateAnalyzedShader(DXBCShaderTranslator& translator,
+                                             D3D12Shader::D3D12Translation& translation,
+                                             IDxbcConverter* dxbc_converter, IDxcUtils* dxc_utils,
+                                             IDxcCompiler* dxc_compiler) {
++  const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kShader);
+   D3D12Shader& shader = static_cast<D3D12Shader&>(translation.GetShader());
+ 
+   translator.SetOptions(GetDXBCOptions());
+@@ -2417,6 +2419,7 @@ const std::vector<u32>& PipelineCache::GetGeometryShader(GeometryShaderKey key)
+ 
+ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
+     const PipelineRuntimeDescription& runtime_description) {
++  const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kPipeline);
+   const PipelineDescription& description = runtime_description.description;
+ 
+   if (runtime_description.pixel_shader != nullptr) {
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
+index 2deb8af4..206f701c 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.cpp
++++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
+@@ -37,6 +37,7 @@
+ #include <rex/string/text.h>
+ #include "gpu/xenos/host/d3d12/d3d12_provider.h"
+ #include "gpu/xenos/host/d3d12/d3d12_objects.h"
++#include "gpu/xenos/slow_frames.h"
+ #include <rex/platform/perf.h>
+ 
+ namespace rex::gpu::d3d12 {
+@@ -1686,6 +1687,7 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+       return pipeline_it->second ? &pipeline_it->second : nullptr;
+     }
+   }
++  const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kPipeline);
+ 
+   u32 root_parameter_mask = kTransferUsedRootParameters[static_cast<size_t>(
+       use_stencil_reference_output_ ? mode.root_signature_with_stencil_reference
+diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
+index a439c304..711c82c6 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.cpp
++++ b/src/gpu/xenos/d3d12/texture_cache.cpp
+@@ -30,6 +30,7 @@
+ #include <rex/bit.h>
+ #include "gpu/xenos/host/d3d12/d3d12_upload_buffer_pool.h"
+ #include "gpu/xenos/host/d3d12/d3d12_objects.h"
++#include "gpu/xenos/slow_frames.h"
+ 
+ namespace rex::gpu::d3d12 {
+ 
+@@ -1117,6 +1118,7 @@ bool D3D12TextureCache::CommitScaledResolveMemory(u32 start_unscaled, u32 length
+     if (scaled_resolve_heaps_[i]) {
+       continue;
+     }
++    const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kMemoryMake);
+     auto direct_queue = provider.GetDirectQueue();
+     const D3D12_HEAP_DESC heap_desc = objects::BuildDefaultHeapDesc(
+         kScaledResolveHeapSize,
+diff --git a/src/gpu/xenos/host/graphics_upload_buffer_pool.cpp b/src/gpu/xenos/host/graphics_upload_buffer_pool.cpp
+index c45a749f..e059d9c8 100644
+--- a/src/gpu/xenos/host/graphics_upload_buffer_pool.cpp
++++ b/src/gpu/xenos/host/graphics_upload_buffer_pool.cpp
+@@ -16,6 +16,7 @@
+ #include <rex/bit.h>
+ #include "gpu/xenos/host/graphics_upload_buffer_pool.h"
+ #include "gpu/xenos/host/page_list.h"
++#include "gpu/xenos/slow_frames.h"
+ 
+ namespace rex {
+ namespace gpu {
+@@ -92,6 +93,7 @@ GraphicsUploadBufferPool::Page* GraphicsUploadBufferPool::Request(u64 submission
+       }
+     }
+     if (!writable_first_) {
++      const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kMemoryMake);
+       std::unique_ptr<Page> created = CreatePageImplementation();
+       if (!created) {
+         return nullptr;
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index 3dd26308..73b319d7 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -21,6 +21,7 @@
+ #include "gpu/xenos/pipeline/render_target/cache.h"
+ #include <rex/xenos/register.h>
+ #include "gpu/xenos/draw_state.h"
++#include "gpu/xenos/slow_frames.h"
+ #include <rex/xenos/fetch.h>
+ #include <rex/xenos/format.h>
+ #include <rex/xenos/state.h>
+@@ -971,6 +972,7 @@ RenderTargetCache::RenderTarget* RenderTargetCache::GetOrCreateRenderTarget(Rend
+   } else if (RenderTarget* reused = ReuseRenderTarget(key)) {
+     render_target = reused;
+   } else {
++    const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kRenderTarget);
+     std::unique_ptr<RenderTarget> created = CreateRenderTarget(key);
+     render_target = created.get();
+     u32 width = key.GetWidth();
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 8f921483..d73d6aef 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -18,6 +18,7 @@
+ #include <rex/chrono.h>
+ #include <rex/platform/perf.h>
+ #include "gpu/xenos/pipeline/texture/cache.h"
++#include "gpu/xenos/slow_frames.h"
+ #include <rex/xenos/texture.h>
+ #include <rex/xenos/register.h>
+ #include <rex/xenos/fetch.h>
+@@ -117,6 +118,7 @@ void TextureCache::CompletedSubmissionUpdated(u64 completed_submission_index) {
+     REX_ASSERT(found_texture_it != textures_.end());
+     if (found_texture_it != textures_.end()) {
+       REX_ASSERT(found_texture_it->second.get() == texture);
++      const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kTextureDrop);
+       textures_.erase(found_texture_it);
+     }
+   }
+@@ -235,6 +237,10 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
+   }
+ 
+   Texture& texture = *pending_load.texture;
++  const SlowFrames::Timer slow_frames_timer(
++      SlowFrames::Part::kTextureLoad,
++      u64{pending_load.load_base ? texture.GetGuestBaseSize() : 0u} +
++          u64{pending_load.load_mips ? texture.GetGuestMipsSize() : 0u});
+   TextureKey texture_key = texture.GetKey();
+   if (texture_key.scaled_resolve) {
+     // Padding not yet touched by a resolve counts in the texture size, so it must be resident.
+@@ -727,6 +733,7 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+ 
+   Texture* texture;
+   {
++    const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kTextureMake);
+     std::unique_ptr<Texture> new_texture = CreateTexture(key);
+     if (!new_texture) {
+       key.LogAction("Failed to create");
+diff --git a/src/gpu/xenos/shared_memory.cpp b/src/gpu/xenos/shared_memory.cpp
+index 480c0c6c..658c1cde 100644
+--- a/src/gpu/xenos/shared_memory.cpp
++++ b/src/gpu/xenos/shared_memory.cpp
+@@ -20,6 +20,7 @@
+ #include <rex/platform/perf.h>
+ #include <rex/logging/log_category.h>
+ #include "gpu/xenos/shared_memory.h"
++#include "gpu/xenos/slow_frames.h"
+ #include <rex/math.h>
+ #include <rex/memory.h>
+ 
+@@ -542,6 +543,12 @@ bool SharedMemory::UploadMergedRanges(const std::pair<u32, u32>* merged, size_t
+   REX_PERF_ADD("shared_memory_upload_ranges", static_cast<i64>(upload_ranges_.size()));
+ #endif
+ 
++  u64 slow_frames_pages = 0;
++  for (const std::pair<u32, u32>& upload_range : upload_ranges_) {
++    slow_frames_pages += upload_range.second;
++  }
++  const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kMemoryCopy,
++                                            slow_frames_pages << page_size_log2_);
+   return UploadRanges(upload_ranges_);
+ }
+ 
+@@ -597,6 +604,7 @@ PhysicalRange SharedMemory::OnPhysicalWrite(PhysicalRange range, bool exact_rang
+   // Only an access violation passes an inexact range.
+   if (!exact_range) {
+     REX_PERF_INC("shared_memory_write_faults");
++    SlowFrames::CountWriteFault();
+   }
+   for (u32 i = block_first; i <= block_last; ++i) {
+     u64 invalidate_bits = UINT64_MAX;
+@@ -637,6 +645,7 @@ bool SharedMemory::AllocateHostGPUMemory(u32 start, u32 length) {
+     if (!allocation_range.second) {
+       break;
+     }
++    const SlowFrames::Timer slow_frames_timer(SlowFrames::Part::kMemoryMake);
+     if (!AllocateSparseHostGPUMemoryRange(static_cast<u32>(allocation_range.first),
+                                           static_cast<u32>(allocation_range.second))) {
+       return false;
+diff --git a/src/gpu/xenos/slow_frames.h b/src/gpu/xenos/slow_frames.h
+new file mode 100644
+index 00000000..ee650d0b
+--- /dev/null
++++ b/src/gpu/xenos/slow_frames.h
+@@ -0,0 +1,218 @@
++/**
++ * @file        gpu/xenos/slow_frames.h
++ * @brief       Logs what the GPU command thread did in slow frames
++ *
++ * Saints Row port (sdk-patches/0017). gpu.xenos.log_slow_frames_ms turns it on. Only work that is
++ * rare and can take long is timed: waits, making and loading textures, adding and copying memory,
++ * shaders, pipelines, submissions. What is left of a frame is drawing.
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <format>
++#include <iterator>
++#include <optional>
++#include <string>
++
++#include <rex/chrono.h>
++#include <rex/logging/log_category.h>
++#include <rex/platform/perf.h>
++#include <rex/types.h>
++
++namespace rex::gpu {
++
++/** Belongs to a command processor. Everything runs on its thread. */
++class SlowFrames {
++ public:
++  enum class Part : u32 {
++    kIdle,
++    kGPUWait,
++    kTextureMake,
++    kTextureDrop,
++    kTextureLoad,
++    kMemoryMake,
++    kMemoryCopy,
++    kShader,
++    kPipeline,
++    kRenderTarget,
++    kSubmit,
++    kSwap,
++    kCount,
++  };
++
++  /**
++   * Times one piece of work until the end of its scope. Time in a timer inside another one counts
++   * for the inner one only. Does nothing on other threads and while the log is off.
++   */
++  class Timer {
++   public:
++    /** @param bytes How much memory the work is about, for the log. */
++    explicit Timer(Part part, u64 bytes = 0) : frames_(current_), part_(part) {
++      if (frames_) {
++        frames_->frame_.parts[static_cast<size_t>(part)].bytes += bytes;
++        outer_ = frames_->timer_;
++        frames_->timer_ = this;
++        start_ = Clock::GetHostTickCount();
++      }
++    }
++    ~Timer() {
++      if (frames_) {
++        const u64 ticks = Clock::GetHostTickCount() - start_;
++        Time& time = frames_->frame_.parts[static_cast<size_t>(part_)];
++        time.ticks += ticks - std::min(ticks, inner_ticks_);
++        ++time.count;
++        if (outer_) {
++          outer_->inner_ticks_ += ticks;
++        }
++        frames_->timer_ = outer_;
++      }
++    }
++    Timer(const Timer&) = delete;
++    Timer& operator=(const Timer&) = delete;
++
++   private:
++    SlowFrames* frames_;
++    Part part_;
++    Timer* outer_ = nullptr;
++    u64 start_ = 0;
++    u64 inner_ticks_ = 0;
++  };
++
++  /** Counts a draw of the frame. */
++  static void CountDraw() {
++    if (current_) {
++      ++current_->frame_.draws;
++    }
++  }
++
++  /** Counts a title's write to memory watched for changes, an access violation. Any thread. */
++  static void CountWriteFault() { write_faults_.fetch_add(1, std::memory_order_relaxed); }
++
++  /**
++   * Ends a frame and logs it if it was slow.
++   *
++   * @param slow_ms The time from which a frame is slow, or 0 to turn everything off.
++   */
++  void EndFrame(i32 slow_ms) {
++    const u64 now = Clock::GetHostTickCount();
++    const u32 write_faults = write_faults_.exchange(0, std::memory_order_relaxed);
++    if (slow_ms > 0 && current_ == this) {
++      frame_.ticks = now - frame_start_;
++      frame_.frames = 1;
++      frame_.write_faults = write_faults;
++      const f64 frame_ms = Milliseconds(frame_.ticks);
++      if (frame_ms >= slow_ms) {
++        ++slow_frames_;
++        // For a sampling profiler in the title's program, which can add where the time went.
++        Publish(slow_frame_us_, "slow_frame_us", static_cast<i64>(frame_ms * 1000.0));
++        Publish(slow_frame_count_, "slow_frames", slow_frames_);
++        if (slow_frames_ <= kMaxLines) {
++          REXGPU_INFO("slow frame: {:.1f} ms - {}", frame_ms, Describe(frame_));
++        }
++      }
++      total_ += frame_;
++      if (Milliseconds(total_.ticks) >= 10000.0) {
++        REXGPU_INFO("graphics thread, {} frames in {:.1f} s: ms for {}", total_.frames,
++                    Milliseconds(total_.ticks) / 1000.0, Describe(total_));
++        total_ = {};
++      }
++    } else {
++      total_ = {};
++    }
++    frame_ = {};
++    frame_start_ = now;
++    current_ = slow_ms > 0 ? this : nullptr;
++  }
++
++ private:
++  struct Time {
++    u64 ticks = 0;
++    u64 bytes = 0;
++    u32 count = 0;
++  };
++
++  static constexpr i64 kMaxLines = 400;
++
++  struct Frame {
++    std::array<Time, static_cast<size_t>(Part::kCount)> parts{};
++    u64 ticks = 0;
++    u32 frames = 0;
++    u32 draws = 0;
++    u32 write_faults = 0;
++
++    Frame& operator+=(const Frame& other) {
++      for (size_t i = 0; i < parts.size(); ++i) {
++        parts[i].ticks += other.parts[i].ticks;
++        parts[i].bytes += other.parts[i].bytes;
++        parts[i].count += other.parts[i].count;
++      }
++      ticks += other.ticks;
++      frames += other.frames;
++      draws += other.draws;
++      write_faults += other.write_faults;
++      return *this;
++    }
++  };
++
++  static f64 Milliseconds(u64 ticks) {
++    return static_cast<f64>(ticks) * 1000.0 / static_cast<f64>(Clock::GetHostTickFrequency());
++  }
++
++  static std::string Describe(const Frame& frame) {
++    u64 rest = frame.ticks;
++    auto part = [&frame, &rest](Part name) {
++      const Time& time = frame.parts[static_cast<size_t>(name)];
++      rest -= std::min(rest, time.ticks);
++      std::string value = std::format("{:.1f} ({}", Milliseconds(time.ticks), time.count);
++      if (time.bytes) {
++        std::format_to(std::back_inserter(value), ", {} KB", time.bytes >> 10);
++      }
++      return value + ")";
++    };
++    std::string text;
++    auto out = std::back_inserter(text);
++    std::format_to(out, "waiting for the game {}, ", part(Part::kIdle));
++    std::format_to(out, "waiting for the GPU {}, ", part(Part::kGPUWait));
++    std::format_to(out, "making textures {}, ", part(Part::kTextureMake));
++    std::format_to(out, "dropping textures {}, ", part(Part::kTextureDrop));
++    std::format_to(out, "loading textures {}, ", part(Part::kTextureLoad));
++    std::format_to(out, "adding memory {}, ", part(Part::kMemoryMake));
++    std::format_to(out, "copying memory {}, ", part(Part::kMemoryCopy));
++    std::format_to(out, "shaders {}, ", part(Part::kShader));
++    std::format_to(out, "pipelines {}, ", part(Part::kPipeline));
++    std::format_to(out, "render targets {}, ", part(Part::kRenderTarget));
++    std::format_to(out, "submitting {}, ", part(Part::kSubmit));
++    std::format_to(out, "frame end {}, ", part(Part::kSwap));
++    std::format_to(out, "drawing and the rest {:.1f} ({} draws, {} write faults)",
++                   Milliseconds(rest), frame.draws, frame.write_faults);
++    return text;
++  }
++
++  static void Publish(std::optional<platform::CounterID>& id, const char* name, i64 value) {
++    if (!id) {
++      if (auto counter = platform::RegisterCounter(name, platform::CounterType::kGauge)) {
++        id = *counter;
++      }
++    }
++    if (id) {
++      platform::SetCounter(*id, value);
++    }
++  }
++
++  /** The instance of this thread while the log is on. */
++  static inline thread_local SlowFrames* current_ = nullptr;
++  static inline std::atomic<u32> write_faults_ = 0;
++
++  Frame frame_;
++  Frame total_;
++  Timer* timer_ = nullptr;
++  u64 frame_start_ = 0;
++  i64 slow_frames_ = 0;
++  std::optional<platform::CounterID> slow_frame_us_;
++  std::optional<platform::CounterID> slow_frame_count_;
++};
++
++}  // namespace rex::gpu
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 917876c1..61274b2c 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -49,6 +49,10 @@ class XenosSettings : public SettingOwner {
+   REX_SETTING(bool, execute_unclipped_draw_vs_on_cpu_for_psi_render_backend, true,
+               "Execute the unclipped draw vertex shader on the CPU for the pixel shader interlock "
+               "render backend");
++  REX_SETTING(i32, log_slow_frames_ms, 0,
++              "Saints Row port: log what the graphics thread did in every frame that took at least "
++              "this many milliseconds, and the totals every 10 seconds. 0 for off",
++              Range{0, 1000});
+   REX_SETTING(i32, texture_cache_memory_limit_render_to_texture, 24,
+               "Texture cache memory limit for render to texture (MB)", Range{1, 256},
+               kRequiresRestart);
